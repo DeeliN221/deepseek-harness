@@ -46,6 +46,9 @@ export type { TurnGuardState, TurnGuardStatus } from './turn-guard.ts'
 export const name = 'goal-round-driver'
 export const inject = ['agents', 'goals', 'sessions', 'tools', 'systemPrompt']
 
+/** Consecutive truncated model outputs tolerated before a goal gives up. */
+const MAX_CONSECUTIVE_TRUNCATIONS = 3
+
 /** Turn-end self-check policy; goal-round scheduling itself remains config-free. */
 export interface Config {
   /** Enable the automatic turn-end self-check and its `turn_status` tool. */
@@ -88,6 +91,8 @@ interface DriverState {
   requested: boolean
   run: Promise<void> | undefined
   stopping: boolean
+  /** Consecutive turns ended by the model output limit, reset by any other end. */
+  truncated: number
   /** Turn-end self-check facts for the current human request. */
   readonly guard: TurnGuardState
 }
@@ -142,6 +147,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       requested: false,
       run: undefined,
       stopping: false,
+      truncated: 0,
       guard: createTurnGuardState(),
     }
     states.set(agent, state)
@@ -411,6 +417,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       state.attempt = undefined
       state.competingQueued = false
       state.needsCheckpoint = false
+      state.truncated = 0
     })
     ctx.on('agent/status', ({ agent, status }) => {
       const state = stateFor(agent)
@@ -503,9 +510,33 @@ export function apply(ctx: Context, config: Config = {}): void {
           return
         case 'turn/end':
           if (event.data.reason.kind === 'max-tokens') {
-            disarm(state)
+            // A truncated output is an automatic interruption, not a human stop:
+            // keep the goal armed so the next idle drives another round. Only a
+            // run of consecutive truncations gives up, so a model cannot burn the
+            // whole goal allowance on failed attempts forever.
+            state.truncated += 1
+            const truncatedGoal = currentGoal(state)
+            if (truncatedGoal !== undefined && state.truncated >= MAX_CONSECUTIVE_TRUNCATIONS) {
+              const attempts = state.truncated
+              // Session events must not append to their own log during publication,
+              // so the blocker settles on a later turn of the event loop.
+              queueMicrotask(() => {
+                const latest = currentGoal(state)
+                if (latest === undefined || latest.phase !== 'active') return
+                try {
+                  ctx.goals.block(state.agent, goalRef(latest), {
+                    code: 'max-tokens',
+                    message: `Model output was truncated ${attempts} consecutive times.`,
+                  })
+                } catch (error: unknown) {
+                  ctx.logger.warn(`goal-round-driver: could not block goal after truncation for agent "${state.agent.id}": ${renderThrown(error)}`)
+                }
+                disarm(state)
+              })
+            }
             return
           }
+          state.truncated = 0
           if (event.data.reason.kind !== 'aborted') return
           const abortReason = event.data.reason.reason
           // A human cancellation must not be answered by an automatic self-check.

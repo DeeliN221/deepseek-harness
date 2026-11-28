@@ -250,7 +250,6 @@ describe('same-session goal driving', () => {
   it.each([
     ['rate limit', new LlmError('slow down', 'RATE_LIMIT')],
     ['request error', new Error('provider broke')],
-    ['max tokens', maxTokensResponse('unfinished')],
   ] as const)('disarms automatic continuation after a %s', async (_label, response) => {
     const test = await harness([response])
     test.ctx.goals.create(test.agent, { objective: 'stop safely', maxGoalRounds: 8 })
@@ -260,6 +259,33 @@ describe('same-session goal driving', () => {
 
     expect(goal).toMatchObject({ roundsStarted: 1, activation: 'disarmed' })
     expect(test.adapter.requests).toHaveLength(1)
+  })
+
+  it('keeps continuing after a truncated output instead of disarming', async () => {
+    const test = await harness([maxTokensResponse('cut'), 'hang'])
+    test.ctx.goals.create(test.agent, { objective: 'survive truncation', maxGoalRounds: 8 })
+
+    await vi.waitFor(() => {
+      expect(test.adapter.requests.length).toBeGreaterThanOrEqual(2)
+    })
+    const goal = test.ctx.goals.get(test.agent)
+    expect(goal?.phase).toBe('active')
+    expect(goal?.activation).toBe('armed')
+    expect(goal?.roundsStarted).toBeGreaterThanOrEqual(2)
+  })
+
+  it('blocks after three consecutive truncated outputs', async () => {
+    const test = await harness([
+      maxTokensResponse('a'),
+      maxTokensResponse('b'),
+      maxTokensResponse('c'),
+    ])
+    test.ctx.goals.create(test.agent, { objective: 'stop after truncations', maxGoalRounds: 8 })
+
+    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+
+    expect(goal?.blockedReason?.code).toBe('max-tokens')
+    expect(test.adapter.requests).toHaveLength(3)
   })
 
   it('maps a downstream step rejection to blocked without entering the round', async () => {
