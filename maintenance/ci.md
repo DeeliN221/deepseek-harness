@@ -42,3 +42,14 @@ corepack pnpm test             # build:native-system + vitest
 CI 绿只是必要条件。涉及用户可见行为的改动（例如图片上传），合并后在设备上用真实页面验收：
 用 launch token 走 `POST /api/session/uploadFileBinary?mediaType=…` 传一张真实图片，或直接在 composer 上传，
 结果写进部署台账。
+
+## fork 侧一次性授权（2026-11-29 恢复）
+
+fork 上跑工作流还有一层仓库级授权：即使 workflow 状态是 `active`、`GET /actions/permissions` 返回
+`enabled: true`，只要 fork 授权未授予，任何 dispatch 都会返回 `422 Actions has been disabled for this repository`。
+
+- 解除方式（仅仓库所有者、仅一次）：打开 `https://github.com/DeeliN221/deepseek-harness/actions`，
+  点横幅里的 “I understand my workflows, go ahead and enable them”。
+- 2026-11-29 已恢复；恢复后 dispatch 的报错变为 `Workflow does not have \x27workflow_dispatch\x27 trigger`，
+  可作为“禁用层已解除”的判据。
+- 恢复只影响此后：2026-11-16T05:00Z 至 11-29 之间的合并仍无 CI 记录，不要在事后把它当作“CI 通过”。
