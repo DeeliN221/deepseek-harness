@@ -33,6 +33,8 @@ kind: "package-reference"
 
 带 `recovery: { endingSeq, throughSeq }` 的空排队提示请求无人工授权的自动续跑。准入要求日志仍处于观测切点、结尾明确属于崩溃或传输/超时中断、没有待处理交互或运行中的自有后台任务且会话未归档。已有持久化输入通过原生驱动器恢复，不追加重试消息；持久化的 `recovery/queued` 回执对唤醒去重，并保留各输入的身份与异步派发策略。人工取消即使发生在空闲期也会持久撤销恢复资格。工具结果未知、审批或问询活动、非活动目标、无效请求和终结状态均不符合条件。[单次巡检脚本](../../../scripts/session-recovery/README.zh.md) 通过已有脚本调度器提供持久去重与有限退避；接受入队仍区别于观测到执行。
 
+`bootRecovery` 策略让 Host 自己完成同样的续跑，不再依赖运维巡检脚本。每个进程只跑一次，且只重开由 Host 自己结束的最后一个回合：崩溃遗留的开放回合，或原因为 `disposed` 的 `aborted` 结算。它走普通恢复路径，只投递一条 `source.kind: 'boot-recovery'` 的`user/message`，其 `humanSeq` 记录它重开的人类请求，因此之后任何一次启动看到该消息都不会再续跑同一请求，重启循环无法重复消耗模型工作。已完成、被阻塞、被取消、被截断、因分叉或因失败结束的回合永不重开；待审批或待问询、工具结果未知、恢复已被撤销、会话已归档、绑定外部执行引擎，或目标处于暂停/阻塞状态时，会话保持空闲。该趟在宽限期后启动，受时间窗与会话预算约束，并在会话之间让出事件循环；带目标的会话同样被重开，但目标在重启后保持 disarmed，由 goal-round driver 负责。
+
 控制器通过可选服务方法 `agentPresets.presetForSession(session)` 读取 Session 已记录的预设。null 结果表示未记录预设；服务缺席表示控制器无法获知预设身份。
 
 历史页与 follow opening 快照为每个持久 Session 事件携带一条 `{ type: 'event', event: SessionWireEvent }` record。Client 把每条已接受 record 保留为一个持久 `SessionEventLikeEntry`；Assistant token 边界保留在 `assistant/message` 或 `assistant/attempt` 的紧凑流内。工具参数、结果内容、失败信息和 `tool/result.data.meta` 原样通过；控制器不解析工具定义、不运行展示转换器，也不附加 UI 数据。
@@ -110,6 +112,7 @@ GUI 模型选择要求确切提供方／模型对出现在可用目录中；不�
 | `nativeOpen` | 平台探测 | 是否能把 Session 工作区路径交给原生桌面打开器 |
 | `listWorkSliceMs` | `16` | 列表工作时间片，单位为毫秒，取正整数；在完整条目之间检查 |
 | `historyOpeningWindow` | `{ maxEvents: 500, maxMessages: 200, turnWindow: { minMessages: 20, minTurns: 1 } }` | 请求未指定窗口字段时 `session.follow` 使用的首屏历史窗口；请求可逐字段覆盖，翻页保留自己的更大预算 |
+| `bootRecovery` | `{ enabled: true, delayMs: 5000, windowMs: 1800000, maxSessions: 10, maxPerRequest: 1 }` | Host 停止所中断回合的自动续跑：`windowMs` 限定中断年龄，`maxSessions` 限定单趟会话数，`maxPerRequest` 限定每个人类请求的续跑次数 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-api-session-controller)是所有受支持字段及其 JSDoc 的完整来源。
 

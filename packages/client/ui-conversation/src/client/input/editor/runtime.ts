@@ -3,7 +3,7 @@ import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { LexicalEditor, NodeKey } from 'lexical'
 import type { QuoteSummary } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
-  $addUpdateTag, $createParagraphNode, $createTextNode, $getAdjacentNode, $isTextNode,
+  $addUpdateTag, $createParagraphNode, $createTextNode, $getAdjacentNode, $isElementNode, $isTextNode,
   $getRoot, $getSelection, $getNodeByKey, $isRangeSelection,
   BEFORE_INPUT_COMMAND, BLUR_COMMAND, CLEAR_HISTORY_COMMAND, COMPOSITION_END_TAG,
   COMPOSITION_START_COMMAND, CONTROLLED_TEXT_INSERTION_COMMAND,
@@ -62,6 +62,22 @@ function $appendParagraphs(text: string): void {
   root.selectEnd()
 }
 
+/**
+ * Whether the draft holds only plain paragraphs, i.e. the one shape a text-only rebuild
+ * may replace wholesale. A reference chip, command chip, quote, or text reference makes
+ * the draft structured and must survive a dictation repair.
+ * @returns true when every root child is a paragraph of plain text nodes.
+ */
+function $isPlainDraft(): boolean {
+  for (const paragraph of $getRoot().getChildren()) {
+    if (!$isElementNode(paragraph) || paragraph.getType() !== 'paragraph') return false
+    for (const child of paragraph.getChildren()) {
+      if (child.getType() !== 'text' || !$isTextNode(child)) return false
+    }
+  }
+  return true
+}
+
 /** Undo merge window for contiguous typing, in ms (the old machine's mergeWindowMs). */
 const HISTORY_MERGE_DELAY_MS = 1000
 
@@ -75,6 +91,8 @@ export class DraftEditorRuntime {
   private projected: EditorProjection = {
     detectText: '', clipboardText: '', occurrences: [], quotes: [], selection: null, caret: null, command: undefined,
   }
+  /** Draft text before the open IME dictation, plus the IME's own text, until it lands. */
+  private dictation: { snapshot: string; text: string } | null = null
   /** Stable occurrence ids per chip NodeKey (undo restores keys, so ids survive it too). */
   private readonly occurrenceIds = new Map<NodeKey, number>()
   private occurrenceSeq = 0
@@ -121,29 +139,25 @@ export class DraftEditorRuntime {
     // last paragraph as its composition node, and every earlier line is lost. Composition
     // input is not cancelable, so repair the draft from the IME's own text instead: keep
     // the draft at composition start, then rebuild it with the composing run on top.
-    let dictation: { snapshot: string; text: string } | null = null
-    const rebuildDictation = (text: string): void => {
-      this.editor.update(() => {
-        $getRoot().clear()
-        $appendParagraphs(text)
-      }, { discrete: true, tag: HISTORY_MERGE_TAG })
-    }
     const onDictationInput = (event: InputEvent): void => {
       if (event.inputType !== 'insertCompositionText' || event.data === null) return
-      const pending = dictation
+      const pending = this.dictation
       if (pending === null || (pending.text === '' && !event.data.includes('\n'))) return
       // Only the first observation can be verified: Lexical keeps a composition node beside
       // this text and surfaces it with a zero-width filler, so later projections never match
-      // the draft exactly. The IME re-sends the whole utterance, so its last text stays truth.
+      // the draft exactly.
       if (pending.text === '' && !this.projection.clipboardText.startsWith(pending.snapshot)) return
-      pending.text = event.data
+      // IMEs differ per update: Chrome resends the whole utterance, while WeChat/Sogou
+      // dictation and Android keyboards emit one new segment at a time. A longer text that
+      // still starts with the one already captured is a resend and supersedes it; anything
+      // else is a further segment and must be accumulated, or every segment but the last
+      // is dropped when the draft is rebuilt from this text.
+      const previous = pending.text
+      if (previous === '' || event.data === previous) pending.text = event.data
+      else if (event.data.length > previous.length && event.data.startsWith(previous)) pending.text = event.data
+      else pending.text = `${previous}${event.data}`
     }
-    const onDictationEnd = (): void => {
-      const pending = dictation
-      dictation = null
-      if (pending === null || pending.text === '') return
-      rebuildDictation(`${pending.snapshot}${pending.text}`)
-    }
+    const onDictationEnd = (): void => { this.flushDictation() }
     // The browser has already applied composition text before any listener runs, so the
     // guard watches the resulting events, ahead of Lexical's own reconciliation.
     let guardRoot: HTMLElement | null = null
@@ -165,7 +179,10 @@ export class DraftEditorRuntime {
         if (previous !== null && root !== previous) releaseCompositionNodes()
       }),
       this.editor.registerCommand(COMPOSITION_START_COMMAND, () => {
-        dictation = { snapshot: this.projection.clipboardText, text: '' }
+        // Chrome restarts a composition mid-utterance (after its own DOM rewrite) and its
+        // start must not overwrite the snapshot of the dictation that is still pending:
+        // that snapshot is the only record of the draft the whole utterance belongs to.
+        if (this.dictation === null) this.dictation = { snapshot: this.projection.clipboardText, text: '' }
         if (!/Android/u.test(navigator.userAgent) || this.editor.isComposing()) return false
         const selection = $getSelection()
         if (!$isRangeSelection(selection) || !selection.isCollapsed() || selection.anchor.type !== 'text') return false
@@ -236,6 +253,40 @@ export class DraftEditorRuntime {
   /** The latest committed editor projection. */
   get projection(): EditorProjection {
     return this.projected
+  }
+
+  /**
+   * Land an IME dictation that is still composing into the draft, then forget it.
+   * Chrome keeps a multi-line dictation out of the editor state until the composition
+   * ends, and even then commits only its last paragraph; a pointer send keeps the draft
+   * focused and never ends the composition, so a draft read at that moment is missing
+   * the utterance. Writing the IME's own text first keeps every line in the sent draft.
+   * A no-op when no dictation is pending, including after the composition already ended;
+   * clearing the pending state also stops a late composition end from rewriting a draft
+   * that was submitted in the meantime.
+   */
+  flushDictation(): void {
+    const pending = this.dictation
+    this.dictation = null
+    if (pending === null || pending.text === '') return
+    this.editor.update(() => {
+      if ($isPlainDraft()) {
+        $getRoot().clear()
+        $appendParagraphs(`${pending.snapshot}${pending.text}`)
+        return
+      }
+      // A structured draft (reference chip, command chip, quote) cannot be rebuilt from
+      // plain text: clearing the root would flatten those nodes into text, which loses
+      // more than the dictation itself. Land only the lines the IME added, in place.
+      const tail = pending.text.slice(pending.text.lastIndexOf('\n') + 1)
+      const missing = tail !== '' && this.projected.clipboardText.endsWith(tail)
+        ? pending.text.slice(0, pending.text.length - tail.length)
+        : pending.text
+      if (missing === '') return
+      const selection = $getSelection()
+      if ($isRangeSelection(selection)) selection.insertText(missing)
+      else $appendParagraphs(missing)
+    }, { discrete: true, tag: HISTORY_MERGE_TAG })
   }
 
   /**

@@ -7,8 +7,11 @@ vi.hoisted(() => {
   Range.prototype.getBoundingClientRect = () => new DOMRect()
   Range.prototype.getClientRects = () => Object.assign([], { item: () => null })
 })
+import { Context } from '@deepseek-ai/cordis'
 import { $getRoot, $isTextNode, REDO_COMMAND, UNDO_COMMAND } from 'lexical'
 import { DraftEditorRuntime } from '../src/client/input/editor/runtime.ts'
+import type { SessionInputDeps, SubmitOutcome } from '../src/client/contract/input.ts'
+import { SessionInputShell } from '../src/client/input/facade.ts'
 
 function bench() {
   const runtime = new DraftEditorRuntime({
@@ -310,5 +313,180 @@ describe('Android dictation DOM events', () => {
     b.root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '一\n二\n三' }))
     await b.flush()
     expect(b.runtime.projection.clipboardText).toBe('前文一\n二\n三')
+  })
+  it('accumulates dictation segments an IME emits one at a time', async () => {
+    const b = bench()
+    b.runtime.setDraft('前文')
+    await b.selectDOM(2)
+    b.root.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    await b.flush()
+    // WeChat/Sogou dictation sends one new segment per update instead of resending the
+    // utterance: the paragraph break starts the capture, the rest arrives incrementally.
+    for (const data of ['第一段\n', '第二段', '第三段']) {
+      b.root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data, isComposing: true }))
+      await b.flush()
+    }
+    b.root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '第三段' }))
+    await b.flush()
+    expect(b.runtime.projection.clipboardText).toBe('前文第一段\n第二段第三段')
+  })
+  it('keeps the resent whole utterance once instead of duplicating it', async () => {
+    const b = bench()
+    b.runtime.setDraft('前文')
+    await b.selectDOM(2)
+    b.root.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    await b.flush()
+    for (const data of ['一\n二', '一\n二\n三', '一\n二\n三\n四']) {
+      b.root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data, isComposing: true }))
+      await b.flush()
+    }
+    b.root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '一\n二\n三\n四' }))
+    await b.flush()
+    expect(b.runtime.projection.clipboardText).toBe('前文一\n二\n三\n四')
+  })
+  it('keeps a single-line dictation whether the IME resends it or adds segments', async () => {
+    for (const variant of ['resend', 'incremental'] as const) {
+      const b = bench()
+      b.runtime.setDraft('前文')
+      await b.selectDOM(2)
+      b.root.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+      await b.flush()
+      if (variant === 'resend') {
+        // Chrome resends the whole utterance and replaces the composing DOM text.
+        await b.native('insertCompositionText', '你好世界', '你好世界')
+        await b.native('insertCompositionText', '你好世界啊', '你好世界啊')
+      } else {
+        // Some IMEs append only the new segment to the composing DOM text.
+        await b.native('insertCompositionText', '你好世界')
+        await b.native('insertCompositionText', '啊')
+      }
+      b.root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '你好世界啊' }))
+      await b.flush()
+      expect({ variant, text: b.runtime.projection.clipboardText }).toEqual({ variant, text: '前文你好世界啊' })
+    }
+  })
+  it('keeps a reference chip when an open dictation is landed', async () => {
+    const b = bench()
+    b.runtime.setDraft('前后')
+    b.runtime.insertReference({ start: 1, end: 1 }, { source: 'file', ref: '/a', label: 'a', clipboardText: '@a' }, '后')
+    const texts = b.root.querySelectorAll('[data-lexical-text]')
+    const end = texts[texts.length - 1]!.textContent!.length
+    await b.selectDOM(end, end, texts.length - 1)
+    b.root.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    await b.flush()
+    for (const data of ['第一段\n', '第二段']) {
+      b.root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data, isComposing: true }))
+      await b.flush()
+    }
+    b.runtime.flushDictation()
+    await b.flush()
+    // A structured draft is never rebuilt from plain text: the chip and its occurrence
+    // must survive the landed dictation.
+    expect(b.runtime.projection.occurrences).toHaveLength(1)
+    expect(b.runtime.projection.occurrences[0]?.ref).toBe('/a')
+    expect(b.runtime.projection.clipboardText).toContain('第一段')
+    expect(b.runtime.projection.clipboardText).toContain('第二段')
+  })
+  it('lands an open dictation when the draft is read before the composition ends', async () => {
+    const b = bench()
+    b.runtime.setDraft('前文')
+    await b.selectDOM(2)
+    b.root.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    await b.flush()
+    b.root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: '第一行\n第二行', isComposing: true }))
+    await b.flush()
+    // Chrome keeps a multi-line dictation out of the editor state until composition end.
+    expect(b.runtime.projection.clipboardText).not.toContain('第一行')
+    b.runtime.flushDictation()
+    await b.flush()
+    expect(b.runtime.projection.clipboardText).toBe('前文第一行\n第二行')
+    // Idempotent: the composition end that follows must not append the utterance twice.
+    b.runtime.flushDictation()
+    b.root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '第一行\n第二行' }))
+    await b.flush()
+    expect(b.runtime.projection.clipboardText).toBe('前文第一行\n第二行')
+  })
+  it('keeps the dictation captured when Chrome restarts the composition', async () => {
+    const b = bench()
+    b.runtime.setDraft('前文')
+    await b.selectDOM(2)
+    b.root.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    await b.flush()
+    b.root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: '一\n二', isComposing: true }))
+    await b.flush()
+    // Chrome rewrites the composing DOM and restarts the composition before it ends.
+    b.root.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    await b.flush()
+    b.runtime.flushDictation()
+    await b.flush()
+    expect(b.runtime.projection.clipboardText).toBe('前文一\n二')
+  })
+})
+
+function shellBench() {
+  const context = new Context()
+  onTestFinished(() => context.fiber.dispose())
+  const sink = vi.fn<SessionInputDeps['defaultSink']>(() => Promise.resolve<SubmitOutcome>({ kind: 'success' }))
+  const shell = new SessionInputShell({
+    actx: context,
+    defaultSink: sink,
+    commandAttachments: {
+      serialize: () => Promise.resolve([]),
+      release: () => {},
+      unsupportedNotice: token => token,
+    },
+  })
+  onTestFinished(() => { shell.dispose() })
+  shell.refreshLexiconSubscription()
+  const root = document.createElement('div')
+  root.setAttribute('contenteditable', 'true')
+  document.body.append(root)
+  shell.editor.setRootElement(root)
+  shell.setDraft('')
+  root.focus()
+  onTestFinished(() => root.remove())
+  const flush = async () => {
+    await Promise.resolve()
+    shell.editor.update(() => {}, { discrete: true })
+    await Promise.resolve()
+  }
+  const selectDOM = async (start: number, end = start): Promise<void> => {
+    const text = root.querySelectorAll('[data-lexical-text]')[0]?.firstChild
+    if (!text) throw new Error('Missing text DOM')
+    window.getSelection()!.setBaseAndExtent(text, start, text, end)
+    document.dispatchEvent(new Event('selectionchange'))
+    await flush()
+  }
+  const dictate = async (text: string): Promise<void> => {
+    root.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    await flush()
+    root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: text, isComposing: true }))
+    await flush()
+  }
+  return { shell, sink, root, flush, selectDOM, dictate }
+}
+
+describe('sending during an open dictation', () => {
+  it('submits every line the IME produced, not just the last segment', async () => {
+    const b = shellBench()
+    b.shell.setDraft('前文')
+    await b.selectDOM(2)
+    await b.dictate('第一行\n第二行')
+    // The send button keeps the draft focused, so the composition is still open here.
+    b.shell.submit('queue', 'click')
+    await vi.waitFor(() => { expect(b.sink).toHaveBeenCalledOnce() })
+    expect(b.sink.mock.calls[0]?.[0]).toBe('前文第一行\n第二行')
+  })
+  it('does not restore the sent dictation when its composition ends afterwards', async () => {
+    const b = shellBench()
+    b.shell.setDraft('前文')
+    await b.selectDOM(2)
+    await b.dictate('第一行\n第二行')
+    b.shell.submit('queue', 'click')
+    await vi.waitFor(() => { expect(b.sink).toHaveBeenCalledOnce() })
+    expect(b.shell.snapshot.draft).toBe('')
+    b.root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '第一行\n第二行' }))
+    await b.flush()
+    expect(b.shell.snapshot.draft).toBe('')
   })
 })

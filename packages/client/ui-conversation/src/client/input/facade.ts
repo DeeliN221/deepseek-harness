@@ -401,6 +401,10 @@ export class SessionInputShell implements SessionInput {
    */
   submit(mode: InputSubmitMode = 'queue', source?: 'click' | 'enter', allowEmpty = false): void {
     if (this.disposed) return
+    // A pointer send keeps the draft focused, so a phone IME dictation can still be an open
+    // composition here and the projection would be missing its earlier lines. Land the IME
+    // text before the draft below is read; it is a no-op for ordinary typing.
+    this.draftEditor.flushDictation()
     const timestamp = Date.now()
     let state: MessageSubmissionState | undefined
     if (this.snapshot.phase === 'plain' && (this.snapshot.draft.trim() !== '' || this.attachmentIds.length > 0)) {

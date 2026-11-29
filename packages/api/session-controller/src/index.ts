@@ -21,6 +21,7 @@ import {
   ApiSessionAgentController,
   type ApiSessionAgentResult,
 } from './agent.ts'
+import { BootRecovery, type BootRecoveryPolicy, type BootRecoveryReport } from './boot-recovery.ts'
 import { SessionCommandController, hasPromptContent } from './commands.ts'
 import { SessionControlController } from './control.ts'
 import { HistoryController } from './history/controller.ts'
@@ -133,12 +134,34 @@ export interface Config {
       readonly minTurns?: number
     }
   }
+  /**
+   * Automatic continuation of the turns a Host stop interrupted. It reopens a
+   * Session whose last turn the Host itself ended (crash-orphaned, or aborted
+   * with the `disposed` cause) once per process, from the durable log alone, so
+   * a restart no longer waits for a person to type "继续".
+   */
+  readonly bootRecovery?: {
+    /** Enable the boot pass. @default true */
+    readonly enabled?: boolean
+    /** Grace before the pass starts, so boot-critical work settles first. @default 5000 */
+    readonly delayMs?: number
+    /**
+     * How old an interruption may be at boot and still be reopened. Zero
+     * disables the bound. @default 1800000
+     */
+    readonly windowMs?: number
+    /** Sessions one pass may continue; zero continues every eligible Session. @default 10 */
+    readonly maxSessions?: number
+    /** Recovery prompts one human request may receive; zero disables continuation. @default 1 */
+    readonly maxPerRequest?: number
+  }
 }
 
 /** Deployment policy after schema defaults have been applied. */
 type ResolvedConfig = Config & {
   readonly listWorkSliceMs: number
   readonly historyOpeningWindow: SessionFollowWindow
+  readonly bootRecovery: Required<NonNullable<Config['bootRecovery']>>
 }
 
 /** Host integrations replaceable by direct unit tests. */
@@ -184,6 +207,19 @@ export class SessionController extends TypertRemoteService {
         minTurns: z.natural().min(1).default(DEFAULT_FOLLOW_WINDOW.turnWindow.minTurns),
       }).default({ ...DEFAULT_FOLLOW_WINDOW.turnWindow }),
     }).default({ ...DEFAULT_FOLLOW_WINDOW }),
+    bootRecovery: z.object({
+      enabled: z.boolean().default(true),
+      delayMs: z.natural().default(5_000),
+      windowMs: z.natural().default(30 * 60_000),
+      maxSessions: z.natural().default(10),
+      maxPerRequest: z.natural().default(1),
+    }).default({
+      enabled: true,
+      delayMs: 5_000,
+      windowMs: 30 * 60_000,
+      maxSessions: 10,
+      maxPerRequest: 1,
+    }),
   })
 
   private historyController!: HistoryController
@@ -202,6 +238,8 @@ export class SessionController extends TypertRemoteService {
   private readonly listWorkSliceMs: number
   private readonly historyOpeningWindow: SessionFollowWindow
   private readonly promotions = new Set<Promise<void>>()
+  private readonly bootRecoveryPolicy: BootRecoveryPolicy | undefined
+  private bootRecovery: BootRecovery | undefined
 
   /**
    * @param ctx - Host context containing the Session capability assembly.
@@ -219,6 +257,8 @@ export class SessionController extends TypertRemoteService {
     this.revealPath = internals.revealPath ?? revealNativePath
     this.canOpenPath = internals.canOpenPath
       ?? (() => config.nativeOpen ?? (internals.openPath !== undefined || canOpenNativePath()))
+    const recovery = resolved.bootRecovery
+    this.bootRecoveryPolicy = recovery.enabled ? recovery : undefined
   }
 
   protected async [Service.init](): Promise<void> {
@@ -226,6 +266,13 @@ export class SessionController extends TypertRemoteService {
     ctx.typert.resources.register('session', { resolve: resolveSessionResource })
     this.agents = new ApiSessionAgentController(ctx)
     this.agents.initialize()
+    if (this.bootRecoveryPolicy !== undefined) {
+      this.bootRecovery = new BootRecovery(
+        ctx,
+        sessionId => this.agents.resolveAgent(sessionId),
+        this.bootRecoveryPolicy,
+      )
+    }
     this.commands = new SessionCommandController(ctx, this.agents, process.cwd())
     ctx.effect(() => ctx.fileUploads.registerAgentResolver(async (sessionId) => {
       const result = await this.agents.resolveAgent(sessionId)
@@ -281,6 +328,40 @@ export class SessionController extends TypertRemoteService {
       if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
       ctx.emit('api-session/activity', session.id, event.time)
     })
+    if (this.bootRecovery !== undefined) {
+      const recovery = this.bootRecovery
+      const boot = new AbortController()
+      ctx.effect(() => () => { boot.abort() }, 'session-controller.boot-recovery')
+      void recovery.run(boot.signal).then(
+        (report) => {
+          ctx.logger.info(
+            `boot recovery: scanned ${report.scanned} session(s), ${report.candidates} interrupted, `
+            + `${report.continued} continued, ${report.skipped.length} skipped, ${report.failures} failed`
+            + (report.truncated ? ', stopped on its budget' : ''),
+          )
+        },
+        (error: unknown) => {
+          ctx.logger.warn(`boot recovery: pass failed: ${errorChain(error)}`)
+        },
+      )
+    }
+  }
+
+  /**
+   * Run the boot continuation pass on demand, awaiting its report.
+   *
+   * The plugin already starts this pass once per process; callers use this
+   * entry point to observe that same settled pass, or to run one when the
+   * configured grace is what they are testing.
+   * @param signal - cancellation for the scan and its Session reads.
+   * @returns the settled report of the single pass this process runs.
+   */
+  recoverInterruptedTurns(signal: AbortSignal): Promise<BootRecoveryReport> {
+    const recovery = this.bootRecovery
+    if (recovery === undefined) {
+      return Promise.resolve({ scanned: 0, candidates: 0, continued: 0, skipped: [], failures: 0, truncated: false })
+    }
+    return recovery.run(signal)
   }
 
   /**

@@ -270,7 +270,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-session-controller`
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `fs` · `llm` · `remoteAccess` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `typertGateway` · `workspaceRegistry`
-- `source`: [`packages/api/session-controller/src/index.ts:113`](../packages/api/session-controller/src/index.ts)
+- `source`: [`packages/api/session-controller/src/index.ts:114`](../packages/api/session-controller/src/index.ts)
 
 ```ts config-catalog
 /** Session Controller deployment policy. */
@@ -296,6 +296,27 @@ export interface Config {
       /** Turn starts the opening page must cross. @default 1 */
       readonly minTurns?: number
     }
+  }
+  /**
+   * Automatic continuation of the turns a Host stop interrupted. It reopens a
+   * Session whose last turn the Host itself ended (crash-orphaned, or aborted
+   * with the `disposed` cause) once per process, from the durable log alone, so
+   * a restart no longer waits for a person to type "继续".
+   */
+  readonly bootRecovery?: {
+    /** Enable the boot pass. @default true */
+    readonly enabled?: boolean
+    /** Grace before the pass starts, so boot-critical work settles first. @default 5000 */
+    readonly delayMs?: number
+    /**
+     * How old an interruption may be at boot and still be reopened. Zero
+     * disables the bound. @default 1800000
+     */
+    readonly windowMs?: number
+    /** Sessions one pass may continue; zero continues every eligible Session. @default 10 */
+    readonly maxSessions?: number
+    /** Recovery prompts one human request may receive; zero disables continuation. @default 1 */
+    readonly maxPerRequest?: number
   }
 }
 ```
@@ -1712,6 +1733,27 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-goal -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-goal-round-driver -->
+<a id="deepseek-aidsh-goal-round-driver"></a>
+
+## `@deepseek-ai/dsh-goal-round-driver`
+
+- `inject`: `agents` · `goals` · `sessions` · `tools` · `systemPrompt`
+- `source`: [`packages/goal/goal-round-driver/src/index.ts:53`](../packages/goal/goal-round-driver/src/index.ts)
+
+```ts config-catalog
+/** Turn-end self-check policy; goal-round scheduling itself remains config-free. */
+export interface Config {
+  /** Enable the automatic turn-end self-check and its `turn_status` tool. */
+  turnGuardEnabled?: boolean
+  /** Maximum automatic self-check rounds admitted for one human request. */
+  turnGuardMaxRounds?: number
+  /** Question injected when a turn ends with work still in progress. */
+  turnGuardQuestion?: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-goal-round-driver -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-headless -->
 <a id="deepseek-aidsh-headless"></a>
@@ -4803,7 +4845,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-todo`
 
 - `inject`: `tools` · `sessionProjections`
-- `source`: [`packages/todo/tool-todo/src/index.ts:29`](../packages/todo/tool-todo/src/index.ts)
+- `source`: [`packages/todo/tool-todo/src/index.ts:37`](../packages/todo/tool-todo/src/index.ts)
 
 ```ts config-catalog
 /** Model-facing todo tool configuration. */
@@ -5307,7 +5349,6 @@ export interface Config {
 | `@deepseek-ai/dsh-experimental-tool-worktree` | `tools` · `worktrees` | [`packages/experimental/tool-worktree/src/index.ts`](../packages/experimental/tool-worktree/src/index.ts) |
 | `@deepseek-ai/dsh-fs-observation-policy` | — | [`packages/fs/fs-observation-policy/src/index.ts`](../packages/fs/fs-observation-policy/src/index.ts) |
 | `@deepseek-ai/dsh-fs-ssh` | `ssh` · `sandboxPolicy` | [`packages/ssh/fs-ssh/src/index.ts`](../packages/ssh/fs-ssh/src/index.ts) |
-| `@deepseek-ai/dsh-goal-round-driver` | `agents` · `goals` · `sessions` | [`packages/goal/goal-round-driver/src/index.ts`](../packages/goal/goal-round-driver/src/index.ts) |
 | `@deepseek-ai/dsh-harness-dev-context` | `systemPrompt` · `sessionProjections` · `webApp` | [`packages/context/harness-dev-context/src/index.ts`](../packages/context/harness-dev-context/src/index.ts) |
 | `@deepseek-ai/dsh-host-directory-picker-auto` | `webServer` · `connection` · `loader` | [`packages/host/directory-picker-auto/src/index.ts`](../packages/host/directory-picker-auto/src/index.ts) |
 | `@deepseek-ai/dsh-host-directory-picker-native` | — | [`packages/host/directory-picker-native/src/index.ts`](../packages/host/directory-picker-native/src/index.ts) |

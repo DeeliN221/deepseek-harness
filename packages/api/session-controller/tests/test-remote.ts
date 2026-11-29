@@ -1,5 +1,5 @@
 /** Test-only direct Remote face over the Session Controller's internal controllers. */
-import type { SessionControllerInternals } from '../src/index.ts'
+import type { Config, SessionControllerInternals } from '../src/index.ts'
 
 import { SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { Service, type Context } from '@deepseek-ai/cordis'
@@ -108,6 +108,8 @@ export interface TestSessionRemoteDefaults {
   readonly revealPath?: (path: string, signal: AbortSignal) => Promise<void>
   readonly canOpenPath?: () => boolean
   readonly listWorkSliceMs?: number
+  /** Boot continuation policy; tests opt in explicitly, so the default keeps the pass off. */
+  readonly bootRecovery?: Config['bootRecovery']
 }
 
 const installed = new WeakMap<Context, SessionController>()
@@ -310,6 +312,9 @@ async function installControllers(
       {
         ...defaults.nativeOpen === undefined ? {} : { nativeOpen: defaults.nativeOpen },
         ...defaults.listWorkSliceMs === undefined ? {} : { listWorkSliceMs: defaults.listWorkSliceMs },
+        // Existing controller tests never opt in: their Sessions are fixtures,
+        // not logs a Host stop interrupted.
+        bootRecovery: defaults.bootRecovery ?? { enabled: false },
       },
       {
         ...defaults.openPath === undefined ? {} : { openPath: defaults.openPath },
