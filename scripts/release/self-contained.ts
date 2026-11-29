@@ -59,6 +59,14 @@ export interface RegistryException {
   readonly version: string
   /** Why this release cannot ship it, and what makes the registry acceptable. */
   readonly reason: string
+  /**
+   * The `@deepseek-ai/` packages this exception itself pulls, name to declared
+   * range. A package the artifact does not ship has no packed manifest to read,
+   * so its own closure has to be declared here; that is what makes the
+   * exception ledger platform-independent — every platform prebuilt a consumer
+   * might resolve is named, not just the ones the packing host happened to get.
+   */
+  readonly dependencies: Readonly<Record<string, string>>
 }
 
 /**
@@ -77,17 +85,41 @@ const OFFICE_KIT = 'built and published by the Office kit repository, which this
 /** Why a native platform prebuilt stays registry-sourced: one runner builds each architecture. */
 const NATIVE_PREBUILT = 'native platform prebuilt, optional, and only built per architecture on its own release runner'
 
+/**
+ * The five engine packages `@deepseek-ai/libreoffice-kit@0.2.3` declares as its
+ * own optional dependencies, copied from its published manifest. Every one of
+ * them resolves from the registry on whichever platform selects it, so all five
+ * belong in the ledger even though a linux-x64 install only takes the wasm one.
+ */
+const OFFICE_KIT_ENGINES: Readonly<Record<string, string>> = {
+  '@deepseek-ai/libreoffice-kit-darwin-arm64': '0.2.3',
+  '@deepseek-ai/libreoffice-kit-darwin-x64': '0.2.3',
+  '@deepseek-ai/libreoffice-kit-win32-arm64': '0.2.3',
+  '@deepseek-ai/libreoffice-kit-win32-x64': '0.2.3',
+  '@deepseek-ai/libreoffice-kit-wasm': '0.2.3',
+}
+
 export const REGISTRY_EXCEPTIONS: Readonly<Record<string, RegistryException>> = {
-  '@deepseek-ai/libreoffice-kit': { version: '0.2.3', reason: OFFICE_KIT },
-  '@deepseek-ai/libreoffice-kit-darwin-arm64': { version: '0.2.3', reason: `${OFFICE_KIT}; platform prebuilt` },
-  '@deepseek-ai/libreoffice-kit-darwin-x64': { version: '0.2.3', reason: `${OFFICE_KIT}; platform prebuilt` },
-  '@deepseek-ai/libreoffice-kit-win32-arm64': { version: '0.2.3', reason: `${OFFICE_KIT}; platform prebuilt` },
-  '@deepseek-ai/libreoffice-kit-win32-x64': { version: '0.2.3', reason: `${OFFICE_KIT}; platform prebuilt` },
-  '@deepseek-ai/libreoffice-kit-wasm': { version: '0.2.3', reason: `${OFFICE_KIT}; the cross-platform fallback engine` },
-  '@deepseek-ai/node-addon-system-darwin-arm64': { version: '0.1.2', reason: NATIVE_PREBUILT },
-  '@deepseek-ai/node-addon-system-darwin-x64': { version: '0.1.2', reason: NATIVE_PREBUILT },
-  '@deepseek-ai/node-addon-system-linux-arm64': { version: '0.1.2', reason: NATIVE_PREBUILT },
-  '@deepseek-ai/node-addon-system-linux-x64': { version: '0.1.2', reason: NATIVE_PREBUILT },
+  '@deepseek-ai/libreoffice-kit': { version: '0.2.3', reason: OFFICE_KIT, dependencies: OFFICE_KIT_ENGINES },
+  '@deepseek-ai/libreoffice-kit-darwin-arm64': {
+    version: '0.2.3', reason: `${OFFICE_KIT}; platform prebuilt`, dependencies: {},
+  },
+  '@deepseek-ai/libreoffice-kit-darwin-x64': {
+    version: '0.2.3', reason: `${OFFICE_KIT}; platform prebuilt`, dependencies: {},
+  },
+  '@deepseek-ai/libreoffice-kit-win32-arm64': {
+    version: '0.2.3', reason: `${OFFICE_KIT}; platform prebuilt`, dependencies: {},
+  },
+  '@deepseek-ai/libreoffice-kit-win32-x64': {
+    version: '0.2.3', reason: `${OFFICE_KIT}; platform prebuilt`, dependencies: {},
+  },
+  '@deepseek-ai/libreoffice-kit-wasm': {
+    version: '0.2.3', reason: `${OFFICE_KIT}; the cross-platform fallback engine`, dependencies: {},
+  },
+  '@deepseek-ai/node-addon-system-darwin-arm64': { version: '0.1.2', reason: NATIVE_PREBUILT, dependencies: {} },
+  '@deepseek-ai/node-addon-system-darwin-x64': { version: '0.1.2', reason: NATIVE_PREBUILT, dependencies: {} },
+  '@deepseek-ai/node-addon-system-linux-arm64': { version: '0.1.2', reason: NATIVE_PREBUILT, dependencies: {} },
+  '@deepseek-ai/node-addon-system-linux-x64': { version: '0.1.2', reason: NATIVE_PREBUILT, dependencies: {} },
 }
 
 /** One `@deepseek-ai/` name a packed set references without shipping. */
@@ -192,6 +224,24 @@ export function installClosureGaps(packages: ReadonlyMap<string, PackedPackage>,
   if (root === undefined) throw new Error(`${entryName} is not among the shipped packages`)
   const seen = new Set<string>([entryName])
   const gaps = new Map<string, { ranges: string[]; consumers: Set<string>; required: boolean }>()
+  const expanded = new Set<string>()
+  const admit = (name: string, range: string, required: boolean, consumer: string): void => {
+    const gap = gaps.get(name) ?? { ranges: [], consumers: new Set<string>(), required: false }
+    if (!gap.ranges.includes(range)) gap.ranges.push(range)
+    if (required) gap.required = true
+    gap.consumers.add(consumer)
+    gaps.set(name, gap)
+    if (expanded.has(name)) return
+    expanded.add(name)
+    // A package the artifact does not ship has no packed manifest here, so the
+    // ledger carries its own closure. Walking it is what names every platform
+    // prebuilt, including the ones this host never selects: `libreoffice-kit`
+    // resolves exactly one engine, but a consumer on another platform resolves
+    // a different one, and the manifest has to admit all of them up front.
+    for (const [child, childRange] of Object.entries(REGISTRY_EXCEPTIONS[name]?.dependencies ?? {})) {
+      admit(child, childRange, false, name)
+    }
+  }
   const queue = [root]
   for (const packed of queue) {
     for (const { section, name, range } of declaredDependencies(packed.manifest)) {
@@ -205,11 +255,7 @@ export function installClosureGaps(packages: ReadonlyMap<string, PackedPackage>,
         }
         continue
       }
-      const gap = gaps.get(target) ?? { ranges: [], consumers: new Set<string>(), required: false }
-      if (!gap.ranges.includes(range)) gap.ranges.push(range)
-      if (section !== 'optionalDependencies') gap.required = true
-      gap.consumers.add(`${packed.name}@${packed.version}`)
-      gaps.set(target, gap)
+      admit(target, range, section !== 'optionalDependencies', `${packed.name}@${packed.version}`)
     }
   }
   return [...gaps]
@@ -248,11 +294,41 @@ export function assertSelfContained(
     const pinned = gap.exception.version
     return gap.ranges.some(range => range !== pinned && range !== `=${pinned}`)
   })
-  if (refused.length > 0 || inexact.length > 0) {
-    const lines = [exitDetail(refused), inexactDetail(inexact)].filter(line => line !== '')
+  const admitted = new Set(gaps.map(gap => gap.name))
+  const undeclared = ledgerProblems(packages, admitted)
+  if (refused.length > 0 || inexact.length > 0 || undeclared.length > 0) {
+    const lines = [exitDetail(refused), inexactDetail(inexact), undeclared.join('\n')].filter(line => line !== '')
     throw new Error(`release artifact is not self-contained:\n${lines.join('\n')}`)
   }
   return gaps
+}
+
+/**
+ * Check the exception ledger against the artifact both ways: every package an
+ * exception pulls must itself be shipped or declared, and every declared
+ * exception must be reachable. A ledger that drifts from the artifact stops
+ * being evidence, and "no registry source is unaccounted for" is the claim the
+ * manifest makes to the person installing it.
+ * @param packages - the shipped packages by name.
+ * @param admitted - the `@deepseek-ai/` names the closure reached.
+ * @returns The ledger's own defects, rendered for the operator.
+ */
+function ledgerProblems(packages: ReadonlyMap<string, PackedPackage>, admitted: ReadonlySet<string>): string[] {
+  const problems: string[] = []
+  for (const [name, exception] of Object.entries(REGISTRY_EXCEPTIONS)) {
+    for (const child of Object.keys(exception.dependencies)) {
+      if (packages.has(child) || REGISTRY_EXCEPTIONS[child] !== undefined) continue
+      problems.push(`  exception ${name} pulls ${child}, which is neither shipped nor declared as an exception`)
+    }
+  }
+  const stale = Object.keys(REGISTRY_EXCEPTIONS)
+    .filter(name => !packages.has(name) && !admitted.has(name))
+    .sort()
+  if (stale.length > 0) {
+    problems.push(`  ${String(stale.length)} declared exception(s) no shipped package reaches; drop them from the ledger:`)
+    for (const name of stale) problems.push(`  ${name}`)
+  }
+  return problems
 }
 
 /** How many declaring packages to name before summarising the rest. */
@@ -296,6 +372,52 @@ export interface RegistrySourced {
   readonly resolved: string | undefined
   /** `integrity` the install recorded, when the gate could read it. */
   readonly integrity: string | undefined
+}
+
+/**
+ * Order every tarball in an artifact so each package follows the packages it
+ * needs, which is what `publish-order.txt` promises its readers.
+ *
+ * The family's own publish order is a preference, not the answer: an artifact
+ * carries packages from sequences the family knows nothing about (the vendored
+ * framework, the native entry), and a list that omits them is worse than no list
+ * at all — an installer working from it silently leaves them out.
+ * @param packages - every package the artifact ships, by name.
+ * @param preferred - the family's own order, used to break ties.
+ * @returns Tarball filenames, dependencies first, covering every shipped package.
+ */
+export function publishOrder(packages: ReadonlyMap<string, PackedPackage>, preferred: readonly string[]): string[] {
+  const rank = new Map(preferred.flatMap((name, index) => packages.has(name) ? [[name, index] as const] : []))
+  const compare = (left: string, right: string): number => {
+    const leftRank = rank.get(left) ?? -1
+    const rightRank = rank.get(right) ?? -1
+    return leftRank === rightRank ? left.localeCompare(right) : leftRank - rightRank
+  }
+  const needs = new Map<string, Set<string>>()
+  for (const [name, packed] of packages) {
+    needs.set(name, new Set(declaredDependencies(packed.manifest)
+      .map(({ name: declared }) => declared.startsWith('npm:') ? declared.slice(4).split('@')[0] ?? '' : declared)
+      .filter(declared => packages.has(declared) && declared !== name)))
+  }
+  const order: string[] = []
+  const emitted = new Set<string>()
+  const remaining = new Set(packages.keys())
+  while (remaining.size > 0) {
+    const ready = [...remaining].filter(name => [...(needs.get(name) ?? [])].every(dependency => emitted.has(dependency)))
+    // A cycle in the declared graph leaves nothing ready; emit the next name anyway
+    // and keep going, because a complete list beats a truncated one.
+    const next = (ready.length > 0 ? ready : [...remaining]).sort(compare)[0]
+    if (next === undefined) break
+    order.push(next)
+    emitted.add(next)
+    remaining.delete(next)
+  }
+  // The file names tarballs, not packages: it is the installer's copy list.
+  return order.map((name) => {
+    const packed = packages.get(name)
+    if (packed === undefined || !packed.fileName.endsWith('.tgz')) throw new Error(`${name} has no tarball to list`)
+    return packed.fileName
+  })
 }
 
 /** One `@deepseek-ai/` tarball an install fetched from a registry. */
