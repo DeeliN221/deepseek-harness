@@ -29,9 +29,12 @@ type AttentionSnapshot = Parameters<Parameters<SidebarRootComponentProps['useSes
 const noAttention: AttentionSnapshot = new Map()
 const useSessionStatus: SidebarRootComponentProps['useSessionStatus'] = selector => selector(noAttention)
 /** Seat-occupancy hooks: both holes claim a registrant, so the strip draws its tools. */
+// Selector hooks are generic (`<S>(sel) => S`); the fixtures must match that shape,
+// otherwise every direct render fails the client aggregate typecheck.
+const seatHook = (occupied: boolean) => <S,>(selector: (value: boolean) => S): S => selector(occupied)
 const seatHooks = (occupied = true) => ({
-  useSettingsSeats: (selector: (value: boolean) => boolean) => selector(occupied),
-  useFooterActions: (selector: (value: boolean) => boolean) => selector(occupied),
+  useSettingsSeats: seatHook(occupied),
+  useFooterActions: seatHook(occupied),
 })
 
 afterEach(() => {

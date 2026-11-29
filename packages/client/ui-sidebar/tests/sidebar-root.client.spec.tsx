@@ -44,9 +44,12 @@ const useSessionStatus: SidebarRootComponentProps['useSessionStatus'] = selector
  * so the strip renders its settings / achievements tool. The production renderer
  * synthesizes these from the slot registry; these direct renders state them.
  */
+// Selector hooks are generic (`<S>(sel) => S`); the fixtures must match that shape,
+// otherwise every direct render fails the client aggregate typecheck.
+const seatHook = (occupied: boolean) => <S,>(selector: (value: boolean) => S): S => selector(occupied)
 const seatHooks = (occupied = true) => ({
-  useSettingsSeats: (selector: (value: boolean) => boolean) => selector(occupied),
-  useFooterActions: (selector: (value: boolean) => boolean) => selector(occupied),
+  useSettingsSeats: seatHook(occupied),
+  useFooterActions: seatHook(occupied),
 })
 
 function makeHeaderProps(): HeaderLeadingControlsProps {
@@ -56,6 +59,7 @@ function makeHeaderProps(): HeaderLeadingControlsProps {
     usePanelInfo, useResource, useWorkspaces: neverHook, ...allowAllAccess,
     usePanels: selector => selector([]), useShortcuts: selector => selector([]),
     useEntryPins: selector => selector([]), useEntryActions: selector => selector(false),
+    ...seatHooks(),
     selectPanel: vi.fn(), setPinned: vi.fn(), toggleSidebar: vi.fn(),
     startSession: vi.fn(), trackEntryClick: vi.fn(), t,
   }
