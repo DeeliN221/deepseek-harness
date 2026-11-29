@@ -8,7 +8,10 @@
  * person to type "继续". This pass runs once per process: it finds the Sessions
  * whose latest turn was ended by the Host rather than by the model or the
  * person, and queues one recovery prompt through the ordinary resume path a
- * client uses.
+ * client uses. One human request may receive a bounded number of those prompts,
+ * and every prompt after the first needs the previous one to have advanced the
+ * turn, so repeated restarts keep the work moving while a restart loop that
+ * makes no progress stops instead of spinning.
  * @module @deepseek-ai/dsh-api-session-controller/boot-recovery
  */
 
@@ -50,7 +53,11 @@ export interface BootRecoveryPolicy {
   readonly windowMs: number
   /** Sessions this pass may continue; zero continues every eligible Session. */
   readonly maxSessions: number
-  /** Recovery prompts one human request may receive, counted over the durable log. */
+  /**
+   * Recovery prompts one human request may receive, counted over the durable log.
+   * Every prompt after the first also needs the previous one to have advanced the
+   * turn, so a request that keeps dying without progress stops before this bound.
+   */
   readonly maxPerRequest: number
 }
 
@@ -83,6 +90,18 @@ const TAIL_EVENTS = 200
 
 /** Tools that park a turn on a question a person must answer. */
 const HUMAN_INPUT_TOOLS: ReadonlySet<string> = new Set(['ask_user_question', 'request_user_input'])
+
+/**
+ * Durable events that prove a resumed turn did work rather than only being woken.
+ *
+ * A continuation the Host kills before any of them lands changed nothing: the
+ * same prompt would be queued again and killed again, so the pass stops instead.
+ */
+const PROGRESS_EVENTS: ReadonlySet<SessionEvent['type']> = new Set([
+  'step/start',
+  'assistant/message',
+  'tool/call',
+])
 
 /** The ended turn a boot pass may reopen. */
 export interface InterruptedTurn {
@@ -136,7 +155,9 @@ export function renderBootRecoveryPrompt(reason: BootRecoveryReason): ContentBlo
  * The skip counts are the diagnosis: `scanned` proves the pass ran at all,
  * `eligible` how many interrupted Sessions it found, and each `reason:count`
  * names the durable fact that stopped the rest, so a later incident is read
- * from the journal instead of re-derived from the Session store.
+ * from the journal instead of re-derived from the Session store. `max-per-request`
+ * and `no-progress` are the continuation budget and its progress guard; the other
+ * reasons are durable facts of the Session itself.
  * @param report - the settled pass.
  * @returns one line, without a trailing newline.
  */
@@ -206,6 +227,8 @@ export interface RecoveryFacts {
   readonly humanSeq: number | undefined
   /** Automatic continuations already recorded for that human request. */
   readonly continuations: number
+  /** A step of model work followed the latest of those continuations. */
+  readonly progressed: boolean
   /** An approval request is still unanswered. */
   readonly approvalsPending: boolean
   /** The turn parked on a question only a person can answer. */
@@ -227,7 +250,11 @@ export interface RecoveryFacts {
  * outcome, revocation — reset when that message arrives, because the person
  * has since spoken. Approvals pair by identity, so an already decided request
  * never protects the Session. An automatic continuation is counted instead of
- * counted as human authority, which keeps it from renewing its own budget.
+ * counted as human authority, which keeps it from renewing its own budget; both
+ * the count and its progress belong to the request that is still open, so a new
+ * human message starts a fresh budget. Progress is a durable step of model work
+ * after the latest continuation, which is what separates a resumed turn that
+ * advanced from one the Host killed before it did anything.
  * @param events - the Session's durable log.
  * @returns the safety facts as of the log's end.
  */
@@ -238,20 +265,26 @@ export function recoveryFacts(events: readonly SessionEvent[]): RecoveryFacts {
   let unknownOutcome = false
   let recoveryRevoked = false
   let continuations = 0
+  let progressed = false
   let externalExecution = false
   let goalHeld = false
   for (const event of events) {
+    if (continuations > 0 && PROGRESS_EVENTS.has(event.type)) progressed = true
     switch (event.type) {
       case 'user/message': {
         if (event.surfaceOp !== 'append') break
         const source = event.data.source
         if (source.kind === 'user') {
           humanSeq = event.seq
+          // A new human request owns a fresh continuation budget.
+          continuations = 0
+          progressed = false
           waitingForHuman = false
           unknownOutcome = false
           recoveryRevoked = false
         } else if (source.kind === 'boot-recovery' || source.kind === 'retry') {
           continuations += 1
+          progressed = false
         }
         break
       }
@@ -273,6 +306,7 @@ export function recoveryFacts(events: readonly SessionEvent[]): RecoveryFacts {
       case 'recovery/queued':
         // The operator scanner already woke durable input for this interruption.
         continuations += 1
+        progressed = false
         break
       case 'execution/bound':
         externalExecution = event.data.execution === 'acp'
@@ -288,6 +322,7 @@ export function recoveryFacts(events: readonly SessionEvent[]): RecoveryFacts {
   return {
     humanSeq,
     continuations,
+    progressed,
     approvalsPending: approvals.size > 0,
     waitingForHuman,
     unknownOutcome,
@@ -299,6 +334,11 @@ export function recoveryFacts(events: readonly SessionEvent[]): RecoveryFacts {
 
 /**
  * Decide whether one durable log may receive an automatic continuation.
+ *
+ * The bound is per human request, and every continuation after the first needs
+ * the previous one to have produced a durable step: a Host that keeps stopping
+ * mid-work keeps its work moving, while a restart that interrupts the same
+ * prompt before it does anything stops with `no-progress` instead of looping.
  * @param events - the Session's durable log.
  * @param maxPerRequest - recovery prompts one human request may receive.
  * @returns the owning human message and any durable refusal.
@@ -306,14 +346,15 @@ export function recoveryFacts(events: readonly SessionEvent[]): RecoveryFacts {
 export function recoveryPlan(events: readonly SessionEvent[], maxPerRequest: number): RecoveryPlan | undefined {
   const facts = recoveryFacts(events)
   if (facts.humanSeq === undefined) return undefined
-  const refusal = facts.continuations >= maxPerRequest ? 'already-continued'
-    : facts.approvalsPending ? 'approval-pending'
-      : facts.waitingForHuman ? 'question-pending'
-        : facts.unknownOutcome ? 'unknown-tool-outcome'
-          : facts.recoveryRevoked ? 'recovery-revoked'
-            : facts.externalExecution ? 'external-execution'
-              : facts.goalHeld ? 'goal-held'
-                : undefined
+  const refusal = facts.continuations >= maxPerRequest ? 'max-per-request'
+    : facts.continuations > 0 && !facts.progressed ? 'no-progress'
+      : facts.approvalsPending ? 'approval-pending'
+        : facts.waitingForHuman ? 'question-pending'
+          : facts.unknownOutcome ? 'unknown-tool-outcome'
+            : facts.recoveryRevoked ? 'recovery-revoked'
+              : facts.externalExecution ? 'external-execution'
+                : facts.goalHeld ? 'goal-held'
+                  : undefined
   return { humanSeq: facts.humanSeq, ...refusal === undefined ? {} : { refusal } }
 }
 
@@ -322,9 +363,9 @@ export function recoveryPlan(events: readonly SessionEvent[], maxPerRequest: num
  *
  * The pass lists stored headers only, probes each tail for an interrupted
  * turn, and reads one complete log per candidate before it decides, so a
- * Session that already carries a continuation for the same human request stays
- * untouched across restarts. Every failure stays local to its Session: one
- * unreadable log never stops the pass.
+ * Session whose human request spent its continuation budget — or whose latest
+ * continuation made no progress — stays untouched across restarts. Every
+ * failure stays local to its Session: one unreadable log never stops the pass.
  */
 export class BootRecovery {
   private pass: Promise<BootRecoveryReport> | undefined

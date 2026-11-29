@@ -1,6 +1,7 @@
 /**
- * Boot continuation of turns a Host stop interrupted: durable eligibility,
- * exactly one continuation per human request, and the real resume path.
+ * Boot continuation of turns a Host stop interrupted: durable eligibility, the
+ * per-request continuation budget with its no-progress guard, and the real
+ * resume path.
  */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,7 +10,7 @@ import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createMessage, createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SESSION_FORMAT_VERSION, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader, SessionId, TurnEndReason, UserMessage } from '@deepseek-ai/dsh-session'
@@ -32,7 +33,7 @@ import {
 } from '../src/boot-recovery.ts'
 import type { BootRecoveryPolicy, BootRecoveryReport } from '../src/boot-recovery.ts'
 import { createSessionTestController } from './test-remote.ts'
-import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 
 const roots: Context[] = []
 const dirs: string[] = []
@@ -232,8 +233,113 @@ function longTurn(reason: TurnEndReason, human = 'long task'): SessionEvent[] {
   ]
 }
 
-/** The policy every test uses unless it overrides one field. */
-const POLICY: BootRecoveryPolicy = { delayMs: 0, windowMs: 30 * 60_000, maxSessions: 10, maxPerRequest: 1 }
+/** The recovery prompt one pass recorded for a human request, exactly as the log stores it. */
+function continuationMessage(humanSeq: number, seq: number, time = NOW): SessionEvent<'user/message'> {
+  return {
+    type: 'user/message',
+    seq: SessionSeq(seq),
+    time,
+    surfaceOp: 'append',
+    data: createUserMessage({
+      content: [{ type: 'text', text: '<boot_recovery>continue</boot_recovery>' }],
+      source: { kind: 'boot-recovery', humanSeq, reason: 'shutdown' },
+    }),
+  }
+}
+
+/** One durable step of model work. */
+function stepStart(turn: number, step: number, seq: number, time = NOW): SessionEvent<'step/start'> {
+  return { type: 'step/start', seq: SessionSeq(seq), time, data: { turn, step } }
+}
+
+/** One durable assistant message. */
+function assistantMessage(turn: number, step: number, seq: number, time = NOW): SessionEvent<'assistant/message'> {
+  return {
+    type: 'assistant/message',
+    seq: SessionSeq(seq),
+    time,
+    surfaceOp: 'append',
+    data: {
+      turn,
+      step,
+      stream: [],
+      message: createMessage({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'continuing' }],
+        source: { kind: 'model', provider: 'mock', model: 'mock' },
+      }),
+    },
+  }
+}
+
+/**
+ * One turn that carried an automatic continuation, exactly as the production log
+ * records it: the turn and its first step open, the recovery message is
+ * admitted, and the model either did durable work before the Host ended the turn
+ * or did not.
+ *
+ * Progress is counted after the recovery message — the step that opens the
+ * carrying turn precedes it — so a continuation the Host killed before the model
+ * produced anything has no progress at all.
+ * @param turn - turn number of the carrying turn.
+ * @param humanSeq - seq of the human request the continuation reopens.
+ * @param progressed - whether the model produced durable work after the message.
+ * @param end - how the Host ended the carrying turn.
+ * @param time - event time of this turn.
+ */
+function recoveryTurn(
+  turn: number,
+  humanSeq: number,
+  progressed: boolean,
+  end: TurnEndReason = { kind: 'aborted', reason: { kind: 'disposed' } },
+  time = NOW,
+): SessionEvent[] {
+  const events: SessionEvent[] = [
+    { type: 'turn/start', seq: SessionSeq(0), time, data: { turn } },
+    stepStart(turn, 1, 1, time),
+    continuationMessage(humanSeq, 2, time),
+  ]
+  if (progressed) {
+    events.push(
+      assistantMessage(turn, 1, 3, time),
+      { type: 'step/end', seq: SessionSeq(4), time, data: { turn, step: 1 } },
+      stepStart(turn, 2, 5, time),
+      { type: 'step/end', seq: SessionSeq(6), time, data: { turn, step: 2 } },
+    )
+  } else {
+    events.push({ type: 'step/end', seq: SessionSeq(3), time, data: { turn, step: 1 } })
+  }
+  events.push({ type: 'turn/end', seq: SessionSeq(events.length), time, data: { turn, reason: end } })
+  return events
+}
+
+/**
+ * Wait until the running Agent loop reaches one test condition.
+ * @param predicate - condition the loop satisfies once it has advanced.
+ * @param timeoutMs - bound for a stuck generation.
+ */
+async function until(predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
+  const started = Date.now()
+  while (!predicate()) {
+    if (Date.now() - started > timeoutMs) throw new Error('timed out waiting for the Agent loop')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+}
+
+/**
+ * Compose turn fragments into one contiguous log, re-sequencing each.
+ * @param time - event time every fragment records.
+ * @param fragments - turns in log order.
+ * @returns the log with monotonically increasing seqs.
+ */
+function logAt(time: number, ...fragments: readonly (readonly SessionEvent[])[]): SessionEvent[] {
+  const events: SessionEvent[] = []
+  for (const fragment of fragments) events.push(...offset(fragment, events.length, time))
+  return events
+}
+
+/** The policy every test uses unless it overrides one field; the cap mirrors the deployment default. */
+const POLICY: BootRecoveryPolicy = { delayMs: 0, windowMs: 30 * 60_000, maxSessions: 10, maxPerRequest: 3 }
 
 /**
  * Run the Host generation's single pass, exactly as the plugin starts it.
@@ -326,18 +432,52 @@ describe('recoveryPlan', () => {
     expect(recoveryPlan([{ ...human[0]!, seq: SessionSeq(0) }], 1)).toBeUndefined()
   })
 
-  it('refuses one human request that already carries its continuation', () => {
-    const continued: SessionEvent = {
+  it('refuses a request that already spent its only continuation', () => {
+    expect(recoveryPlan([...human, continuationMessage(3, 5)], 1)?.refusal).toBe('max-per-request')
+  })
+
+  it('refuses a request that spent its budget, however much it achieved', () => {
+    const first = continuationMessage(3, 5)
+    const more = stepStart(2, 2, 8)
+    expect(recoveryPlan([...human, first, stepStart(2, 2, 6), continuationMessage(3, 7), more], 2)?.refusal)
+      .toBe('max-per-request')
+    expect(recoveryPlan([...human, first, stepStart(2, 2, 6)], 3)).toEqual({ humanSeq: 3 })
+  })
+
+  it('allows another continuation only when the previous one made progress', () => {
+    const continued = continuationMessage(3, 5)
+    expect(recoveryPlan([...human, continued], 3)?.refusal).toBe('no-progress')
+    // A step that opens after the message, an assistant answer, or a tool call
+    // each prove the resumed turn did something the next one can build on.
+    const call: SessionEvent = {
+      type: 'tool/call',
+      seq: SessionSeq(6),
+      time: NOW,
+      data: {
+        turn: 2,
+        step: 1,
+        callId: brandString<ToolCallId>('call-progress'),
+        name: 'bash',
+        arguments: '{}',
+      },
+    }
+    expect(recoveryPlan([...human, continued, stepStart(2, 1, 6)], 3)).toEqual({ humanSeq: 3 })
+    expect(recoveryPlan([...human, continued, assistantMessage(2, 1, 6)], 3)).toEqual({ humanSeq: 3 })
+    expect(recoveryPlan([...human, continued, call], 3)).toEqual({ humanSeq: 3 })
+  })
+
+  it('starts a fresh budget at the next human message', () => {
+    // The production shape: the previous request was continued once, the person
+    // then sent a new message, and that new request owes its own budget.
+    const nextRequest: SessionEvent = {
       type: 'user/message',
-      seq: SessionSeq(5),
+      seq: SessionSeq(9),
       time: NOW,
       surfaceOp: 'append',
-      data: createUserMessage({
-        content: [{ type: 'text', text: 'continue' }],
-        source: { kind: 'boot-recovery', humanSeq: 3, reason: 'interrupted' },
-      }),
+      data: createUserMessage({ content: [{ type: 'text', text: 'again' }], source: { kind: 'user' } }),
     }
-    expect(recoveryPlan([...human, continued], 1)?.refusal).toBe('already-continued')
+    const log = [...human, continuationMessage(3, 5), stepStart(2, 2, 6), nextRequest]
+    expect(recoveryPlan(log, 1)).toEqual({ humanSeq: 9 })
   })
 
   it('refuses a turn that waits for a person', () => {
@@ -417,6 +557,18 @@ describe('renderBootRecoverySummary', () => {
   it('counts every skip reason and names the continued Sessions', () => {
     expect(renderBootRecoverySummary(settled))
       .toBe('boot recovery: scanned=7 eligible=2 continued=1 skipped={archived:1,subagent:1,settled:2} continued=[session-a]')
+  })
+
+  it('names the continuation budget and its progress guard', () => {
+    expect(renderBootRecoverySummary({
+      ...settled,
+      continued: 0,
+      continuedSessionIds: [],
+      skipped: [
+        { sessionId: brandString<SessionId>('session-f'), reason: 'max-per-request' },
+        { sessionId: brandString<SessionId>('session-g'), reason: 'no-progress' },
+      ],
+    })).toBe('boot recovery: scanned=7 eligible=2 continued=0 skipped={max-per-request:1,no-progress:1}')
   })
 
   it('marks failures and a pass stopped on its budget', () => {
@@ -516,31 +668,24 @@ describe('BootRecovery pass', () => {
     expect(report.skipped).toEqual([{ sessionId: meta.id, reason: 'outside-window' }])
   })
 
-  it('refuses a log whose interruption already carries its continuation', async () => {
+  it('stops a continuation the Host killed before the model did any work', async () => {
     const stack = await freshRoot()
     const meta = header('session-marker')
     // A Host killed during its own continuation leaves exactly this shape: the
-    // recovery message claimed by an open turn, with the human request before it.
-    await seed(stack.ctx, meta, [
+    // recovery message claimed by an open turn, with the human request before it
+    // and no durable step of model work after the message.
+    await seed(stack.ctx, meta, logAt(NOW, [
       ...settledTurn({ kind: 'completed' }, 'long task'),
       ...offset([
         { type: 'turn/start', seq: SessionSeq(0), time: NOW, data: { turn: 2 } },
-        { type: 'step/start', seq: SessionSeq(1), time: NOW, data: { turn: 2, step: 1 } },
-        {
-          type: 'user/message',
-          seq: SessionSeq(2),
-          time: NOW,
-          surfaceOp: 'append',
-          data: createUserMessage({
-            content: [{ type: 'text', text: 'continue' }],
-            source: { kind: 'boot-recovery', humanSeq: 3, reason: 'interrupted' },
-          }),
-        },
+        stepStart(2, 1, 1),
+        continuationMessage(3, 2),
       ], 6),
-    ])
+    ]))
     const report = await pass(stack)
     expect(report).toMatchObject({ candidates: 1, continued: 0 })
-    expect(report.skipped).toEqual([{ sessionId: meta.id, reason: 'already-continued' }])
+    expect(report.skipped).toEqual([{ sessionId: meta.id, reason: 'no-progress' }])
+    expect(stack.notices.at(-1)).toBe('boot recovery: scanned=1 eligible=1 continued=0 skipped={no-progress:1}')
     expect(stack.adapter.requests).toHaveLength(0)
   })
 
@@ -671,36 +816,144 @@ describe('BootRecovery pass', () => {
     expect(stack.adapter.requests).toHaveLength(0)
   })
 
-  it('stays already-continued when the Host stops again after its recovery prompt', async () => {
+  it('stops when the Host stops again after a recovery that made no progress', async () => {
     const stack = await freshRoot()
     const meta = header('session-killed-again')
-    const human = settledTurn({ kind: 'completed' }, 'human request')
-    // A resumed Session whose recovery prompt was killed inside its own turn.
-    await seed(stack.ctx, meta, [
-      ...human,
-      ...offset([{ type: 'turn/start', seq: SessionSeq(0), time: NOW, data: { turn: 2 } }], human.length),
-      ...offset([{
-        type: 'user/message',
-        seq: SessionSeq(0),
-        time: NOW,
-        surfaceOp: 'append',
-        data: createUserMessage({
-          content: [{ type: 'text', text: '<boot_recovery>continue</boot_recovery>' }],
-          source: { kind: 'boot-recovery', humanSeq: 3, reason: 'shutdown' },
-        }),
-      }], human.length + 1),
-      ...offset([{
-        type: 'turn/end',
-        seq: SessionSeq(0),
-        time: NOW,
-        data: { turn: 2, reason: { kind: 'aborted', reason: { kind: 'disposed' } } },
-      }], human.length + 2),
-      ...offset([endSeed()], human.length + 3),
-    ])
+    // The request was continued once; the Host stopped again before the model
+    // produced a durable step for that continuation, so continuing would only
+    // repeat the same restart.
+    await seed(stack.ctx, meta, logAt(NOW,
+      settledTurn({ kind: 'completed' }, 'human request'),
+      recoveryTurn(2, 3, false),
+      [endSeed()],
+    ))
     const report = await pass(stack)
     expect(report).toMatchObject({ candidates: 1, continued: 0 })
-    expect(report.skipped).toEqual([{ sessionId: meta.id, reason: 'already-continued' }])
+    expect(report.skipped).toEqual([{ sessionId: meta.id, reason: 'no-progress' }])
+    expect(stack.notices.at(-1)).toBe('boot recovery: scanned=1 eligible=1 continued=0 skipped={no-progress:1}')
     expect(stack.adapter.requests).toHaveLength(0)
+  })
+
+  it('continues the same human request again after a second Host stop', async () => {
+    const stack = await freshRoot()
+    const meta = header('session-second-stop')
+    // One continuation is already durable and the recovery turn it carried did
+    // real work before the Host ended it: the budget is not spent and the guard
+    // passes, so this interruption is continued instead of waiting for a person.
+    await seed(stack.ctx, meta, logAt(NOW,
+      settledTurn({ kind: 'completed' }, 'human request'),
+      recoveryTurn(2, 3, true),
+      [endSeed()],
+    ))
+    const report = await pass(stack)
+    expect(report).toMatchObject({ scanned: 1, candidates: 1, continued: 1, failures: 0 })
+    expect(report.skipped).toEqual([])
+    expect(stack.notices.at(-1))
+      .toBe('boot recovery: scanned=1 eligible=1 continued=1 skipped={} continued=[session-second-stop]')
+    const agent = stack.ctx.agents.get(meta.id) as Agent
+    await agent.whenIdle()
+    const recorded = await continuations(stack.ctx, meta.id)
+    expect(recorded).toHaveLength(2)
+    expect(recorded[1]?.data.source).toMatchObject({ kind: 'boot-recovery', humanSeq: 3, reason: 'shutdown' })
+  })
+
+  it('continues a second real Host stop of the same request', async () => {
+    // Generation 1: the Host stops for real while the recovery turn is running,
+    // after the model has already produced a durable step.
+    const first = await freshRoot(new MockAdapter([
+      toolCallResponse('call-progress', 'bash', { command: 'true' }),
+      'hang',
+    ]))
+    const meta = header('session-two-restarts')
+    const ended = settledTurn({ kind: 'aborted', reason: { kind: 'disposed' } })
+    await seed(first.ctx, meta, [...ended, ...offset([endSeed()], ended.length)])
+    expect((await pass(first)).continued).toBe(1)
+    await until(() => first.adapter.requests.length >= 2)
+    await first.ctx.fiber.dispose()
+    roots.splice(roots.indexOf(first.ctx), 1)
+    // Generation 2 reads the log the stopped Host left: the recovery turn was
+    // aborted by the Host after real work, so the request may be continued again.
+    const reopened = await mount(first.dir, new MockAdapter([textResponse('again')]))
+    const report = await pass(reopened)
+    expect(report).toMatchObject({ candidates: 1, continued: 1, failures: 0 })
+    expect(report.skipped).toEqual([])
+    const agent = reopened.ctx.agents.get(meta.id) as Agent
+    await agent.whenIdle()
+    const recorded = await continuations(reopened.ctx, meta.id)
+    expect(recorded).toHaveLength(2)
+    expect(recorded.map(event => event.data.source)).toEqual([
+      { kind: 'boot-recovery', humanSeq: 3, reason: 'shutdown' },
+      { kind: 'boot-recovery', humanSeq: 3, reason: 'shutdown' },
+    ])
+  })
+
+  it('stops a request that spent its continuation budget', async () => {
+    const stack = await freshRoot()
+    const meta = header('session-budget')
+    await seed(stack.ctx, meta, logAt(NOW,
+      settledTurn({ kind: 'completed' }, 'human request'),
+      recoveryTurn(2, 3, true),
+      recoveryTurn(3, 3, true),
+      recoveryTurn(4, 3, true),
+      [endSeed()],
+    ))
+    const report = await pass(stack)
+    expect(report).toMatchObject({ candidates: 1, continued: 0 })
+    expect(report.skipped).toEqual([{ sessionId: meta.id, reason: 'max-per-request' }])
+    expect(stack.notices.at(-1))
+      .toBe('boot recovery: scanned=1 eligible=1 continued=0 skipped={max-per-request:1}')
+    // The three continuations already in the log are untouched.
+    expect(await continuations(stack.ctx, meta.id)).toHaveLength(3)
+    expect(stack.adapter.requests).toHaveLength(0)
+  })
+
+  it('leaves a turn a person stopped alone even with budget and progress left', async () => {
+    const stack = await freshRoot()
+    const meta = header('session-person-stop')
+    await seed(stack.ctx, meta, logAt(NOW,
+      settledTurn({ kind: 'completed' }, 'human request'),
+      recoveryTurn(2, 3, true, { kind: 'aborted', reason: { kind: 'user' } }),
+      [endSeed()],
+    ))
+    const report = await pass(stack)
+    expect(report).toMatchObject({ candidates: 0, continued: 0 })
+    expect(report.skipped).toEqual([{ sessionId: meta.id, reason: 'settled' }])
+    expect(await continuations(stack.ctx, meta.id)).toHaveLength(1)
+    expect(stack.adapter.requests).toHaveLength(0)
+  })
+
+  it('uses the deployment default of three continuations per human request', async () => {
+    const stack = await freshRoot()
+    const wall = Date.now() - 10_000
+    const under = header('default-under')
+    const over = header('default-over')
+    // Two continuations are still inside the default bound; three spend it.
+    await seed(stack.ctx, under, logAt(wall,
+      settledTurn({ kind: 'aborted', reason: { kind: 'disposed' } }, 'human request'),
+      recoveryTurn(2, 3, true),
+      recoveryTurn(3, 3, true),
+      [endSeed()],
+    ))
+    await seed(stack.ctx, over, logAt(wall,
+      settledTurn({ kind: 'aborted', reason: { kind: 'disposed' } }, 'human request'),
+      recoveryTurn(2, 3, true),
+      recoveryTurn(3, 3, true),
+      recoveryTurn(4, 3, true),
+      [endSeed()],
+    ))
+    // The wired plugin resolves the config defaults itself, so pinning both ends
+    // pins the shipped bound: two continuations continue, three do not.
+    const controller = await createSessionTestController(stack.ctx, {
+      defaultModelSelection: () => ({ provider: 'mock', model: 'mock' }),
+      cwd: '/workspace',
+      bootRecovery: { enabled: true, delayMs: 0 },
+    })
+    const report = await controller.recoverInterruptedTurns(new AbortController().signal)
+    expect(report.continuedSessionIds).toEqual([under.id])
+    expect(report.skipped).toEqual([{ sessionId: over.id, reason: 'max-per-request' }])
+    const agent = stack.ctx.agents.get(under.id) as Agent
+    await agent.whenIdle()
+    expect(await continuations(stack.ctx, under.id)).toHaveLength(3)
   })
 
   it('reports one summary line per pass', async () => {
