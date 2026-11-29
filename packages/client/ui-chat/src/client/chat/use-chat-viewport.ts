@@ -857,8 +857,14 @@ export class ChatViewport {
   }
 
   private retain(row: HTMLElement, position?: ChatScrollPosition): PagingPosition | null {
-    const paging = this.measurePaging(row, position)
-    if (paging === null) return null
+    // The retained screen offset is measured now: a stored reading position can trail the reader by
+    // one sampling interval, and holding such an offset still would pull the transcript back to it.
+    // Only the semantic identity of the stored memory is adopted.
+    const measured = this.measurePaging(row)
+    if (measured === null) return null
+    const windowAnchorKey = position?.windowAnchorKey
+    const paging = windowAnchorKey === undefined ? measured
+      : { ...measured, position: { ...measured.position, windowAnchorKey } }
     this.retainPaging(paging)
     return paging
   }
@@ -1095,12 +1101,56 @@ export class ChatViewport {
     if (this.elements === null || event.target !== this.elements.scroller) return
     if (this.observation.landing !== null && this.elements.scroller.scrollTop === this.observation.top) return
     this.invalidate()
+    // A one-shot prepend anchor captured before the page commits drifts with the reader as well:
+    // its correction must compensate the mounted page, not the distance the reader covered while
+    // waiting for it.
+    const rebasedPrepend = this.rebaseAnchor(this.historyPrepend)
+    if (rebasedPrepend !== null) this.historyPrepend = rebasedPrepend
     if (this.paging !== null) {
+      // A delivered offset this view did not write re-bases the retained anchor onto the reader's
+      // position: its own writes are recognised by the acknowledged observation, while every other
+      // delivery — the reader's scroll or the browser's own scroll anchoring — is the offset the
+      // reader actually sees. The compensation of a later size observation then starts there
+      // instead of writing back the offset captured before the movement. Re-basing happens only on
+      // delivery, so a size observation that runs before the movement is delivered still
+      // compensates it.
+      this.rebasePaging()
       this.events?.resize()
       return
     }
     const scroll = this.readScroll()
     if (scroll !== null) this.events?.scroll(scroll)
+  }
+
+  /**
+   * Move a retained paging anchor onto the position the reader moved it to.
+   * The anchored row keeps the screen offset it has now; content growth and later layout changes
+   * then compensate from that offset, so the reader is never pulled back to a stale one.
+   */
+  private rebasePaging(): void {
+    const rebased = this.rebaseAnchor(this.paging)
+    if (rebased !== null) this.paging = rebased
+  }
+
+  /**
+   * Re-base one anchor onto its row's current screen offset, keeping both container offsets.
+   * @param paging - retained anchor whose stored offset is stale.
+   * @returns the anchor measured now, or null when its row left this view.
+   */
+  private rebaseAnchor(paging: PagingPosition | null): PagingPosition | null {
+    const elements = this.elements
+    if (elements === null || paging === null || !elements.list.contains(paging.row)) return null
+    const top = paging.row.getBoundingClientRect().top
+    const group = paging.group
+    return {
+      row: paging.row,
+      group: group === null ? null : { ...group, top: top - group.body.getBoundingClientRect().top },
+      position: {
+        ...paging.position,
+        anchorTop: top - elements.scroller.getBoundingClientRect().top,
+        scrollTop: elements.scroller.scrollTop,
+      },
+    }
   }
 
   private readonly onScrollEnd = (event: Event): void => {

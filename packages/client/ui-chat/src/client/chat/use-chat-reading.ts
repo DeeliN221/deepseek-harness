@@ -175,6 +175,13 @@ export class ChatReading {
       this.sampled?.({ position: null, movedByReader: scroll.movedByReader, followingTail: true })
       return
     }
+    // A reader who left the follow band stops following new content at once: content arriving
+    // while the position sample is still pending must not pull the transcript back to the floor.
+    // Movement inside the band keeps the documented pending contract, so growth cannot erase a
+    // small gesture; the sample settles it as before.
+    if (scroll.movedByReader && this.state.followingTail && !this.follow.nearBottom(scroll.metrics)) {
+      this.publish({ ...this.state, followingTail: false })
+    }
     this.sampleTimer ??= window.setTimeout(this.flushSample, SCROLL_SAMPLE_INTERVAL_MS)
   }
 
