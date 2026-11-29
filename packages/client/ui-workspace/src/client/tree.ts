@@ -716,3 +716,75 @@ export function owningParentFolder(path: string, parents: readonly string[]): st
   }
   return owner
 }
+
+/**
+ * Deepest node common to every ancestry chain. Each chain runs from the node
+ * itself to its component root, so the first shared node is the deepest one.
+ * @param chains - non-empty ancestry chains of one containment component.
+ * @returns the deepest common Workspace identity.
+ */
+function deepestCommonAncestor(chains: readonly (readonly string[])[]): string {
+  /* v8 ignore next -- a component is always built from at least one session-bearing Workspace. */
+  const head = chains[0] ?? []
+  for (const node of head) {
+    if (chains.every(chain => chain.includes(node))) return node
+  }
+  /* v8 ignore next -- a component shares its own root, so the head chain always yields the anchor. */
+  throw new Error('containment component without a common ancestor')
+}
+
+/**
+ * Flatten grouped views to the session-bearing root of every containment
+ * component.
+ *
+ * A component's **anchor** is the deepest registered Workspace that contains —
+ * as ancestor or self — every Workspace of the component holding at least one
+ * Session. That anchor is the directory work actually happens in; the path
+ * ancestors above it are registration noise, so grouped views stop rendering
+ * them. When the anchor has registered children it is dropped too: those
+ * children take over the top level and the anchor's own Sessions lose their
+ * account, which is what rolls them into the browser's Ungrouped bucket. An
+ * anchor without children is kept, because hiding it would empty the tree
+ * instead of flattening it; only its ancestors go away.
+ *
+ * Components are independent, so unrelated roots (directories with no common
+ * ancestor) flatten side by side rather than being forced under one another,
+ * and a tree without any session-bearing Workspace is left untouched.
+ * @param workspaces - registered Workspaces in Host order.
+ * @returns the Workspaces grouped views still account for, in the supplied order.
+ */
+export function flattenWorkspaceRoots(workspaces: readonly WorkspaceView[]): WorkspaceView[] {
+  const idByPath = new Map(workspaces.map(workspace => [workspace.path, workspace.workspaceId]))
+  const paths = workspaces.map(workspace => workspace.path)
+  const parentOf = new Map<string, string | undefined>()
+  const withChildren = new Set<string>()
+  for (const workspace of workspaces) {
+    const parentPath = owningParentFolder(workspace.path, paths)
+    const parentId = parentPath === undefined ? undefined : idByPath.get(parentPath)
+    parentOf.set(workspace.workspaceId, parentId)
+    if (parentId !== undefined) withChildren.add(parentId)
+  }
+  /** Self-to-root ancestry; containment cannot cycle, so the walk always ends. */
+  const ancestry = (id: string): string[] => {
+    const chain = [id]
+    for (let parent = parentOf.get(id); parent !== undefined; parent = parentOf.get(parent)) chain.push(parent)
+    return chain
+  }
+  const components = new Map<string, string[]>()
+  for (const workspace of workspaces) {
+    if (workspace.sessionIds.length === 0) continue
+    const chain = ancestry(workspace.workspaceId)
+    // A chain starts at the Workspace itself, so its last node is this component's root.
+    const root = chain[chain.length - 1] as string
+    const members = components.get(root)
+    if (members === undefined) components.set(root, [workspace.workspaceId])
+    else members.push(workspace.workspaceId)
+  }
+  const hidden = new Set<string>()
+  for (const members of components.values()) {
+    const anchor = deepestCommonAncestor(members.map(id => ancestry(id)))
+    const chain = ancestry(anchor)
+    for (const node of withChildren.has(anchor) ? chain : chain.slice(1)) hidden.add(node)
+  }
+  return workspaces.filter(workspace => !hidden.has(workspace.workspaceId))
+}
