@@ -27,6 +27,7 @@
     "src/archived-session-gate.ts",
     "src/skill-catalog.ts",
     "src/continuation.ts",
+    "src/boot-recovery.ts",
     "src/recovery.ts",
     "src/external-agents.ts"
   ],
