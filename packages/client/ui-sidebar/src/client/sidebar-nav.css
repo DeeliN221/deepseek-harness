@@ -369,28 +369,6 @@ html[data-sidebar-collapsed='true'] .dshsn-tools {
   max-height: none;
 }
 
-/* Menu rows for the seats that moved out of the footer. */
-.dshsn-moreItem {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-
-.dshsn-moreItem:hover,
-.dshsn-moreItem:focus-visible {
-  background: var(--dsw-alias-bg-layer-2);
-  outline: none;
-}
-
 /* ── 工作区 / 智能体团队 segmented switch (0.2.12) ───────────────────────── */
 .dshsn-switch {
   display: flex;
