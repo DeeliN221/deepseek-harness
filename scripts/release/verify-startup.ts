@@ -22,7 +22,7 @@
 
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -340,6 +340,33 @@ export function countInstalledPackages(nodeModules: string): number {
   return Number.parseInt(listing, 10)
 }
 
+/**
+ * Verify that a packed directory's `publish-order.txt` names every tarball in it.
+ *
+ * An order file shorter than the directory is the quiet form of an incomplete
+ * artifact: the set is right, the installer that follows the order is not.
+ * @param directory - absolute packed directory.
+ * @throws When the order omits a tarball, or names one the directory lacks.
+ */
+function assertPublishOrderCoverage(directory: string): void {
+  const orderPath = join(directory, 'publish-order.txt')
+  if (!existsSync(orderPath)) return
+  const listed = readFileSync(orderPath, 'utf8').split('\n').filter(line => line.trim() !== '')
+  const tarballs = new Set(readdirSync(directory).filter(name => name.endsWith('.tgz')))
+  const missing = [...tarballs].filter(name => !listed.includes(name)).sort()
+  const phantom = listed.filter(name => !tarballs.has(name))
+  if (missing.length === 0 && phantom.length === 0) {
+    console.log(`release startup gate: publish-order covers all ${String(tarballs.size)} tarball(s) in ${directory}`)
+    return
+  }
+  throw new Error(
+    `publish-order.txt in ${directory} lists ${String(listed.length)} of ${String(tarballs.size)} tarball(s):\n`
+    + (missing.length === 0 ? '' : `  not listed: ${missing.join(', ')}\n`)
+    + (phantom.length === 0 ? '' : `  not in the directory: ${phantom.join(', ')}\n`)
+    + 'An installer following that order would leave packages out.',
+  )
+}
+
 /** Run the gate for the family named by `--family`. */
 async function main(): Promise<void> {
   const { values } = parseArgs({
@@ -365,7 +392,9 @@ async function main(): Promise<void> {
     return
   }
   const root = process.cwd()
-  const packages = packedPackages(values.from.map(directory => resolve(root, directory)))
+  const directories = values.from.map(directory => resolve(root, directory))
+  for (const directory of directories) assertPublishOrderCoverage(directory)
+  const packages = packedPackages(directories)
   const delivered = assertSelfContained(packages, entry.packageName)
   const gaps = installClosureGaps(packages, entry.packageName)
   console.log(

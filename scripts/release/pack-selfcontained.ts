@@ -30,6 +30,7 @@ import {
   assertSelfContained,
   installClosureGaps,
   packedPackages,
+  publishOrder,
   readPackedDirectory,
   type PackedPackage,
   type ReleaseManifest,
@@ -157,6 +158,38 @@ async function fillClosure(root: string, destination: string, entryName: string)
 }
 
 /**
+ * Write the artifact's `publish-order.txt`, covering every tarball it ships.
+ *
+ * The family's own order only describes that family. An artifact also carries the
+ * packages another sequence built, so the file is composed over the packed
+ * directory and the family order is merely the tie-break. The count assertion is
+ * the point of the step: a list shorter than the artifact is an installer that
+ * silently skips packages, which is how a "self-contained" set installs
+ * incompletely.
+ * @param root - repository root, for the family's own order.
+ * @param family - the release family whose order is preferred.
+ * @param destination - absolute artifact directory.
+ * @returns The written order.
+ * @throws When the composed order does not cover every tarball in the directory.
+ */
+function writePublishOrder(
+  root: string, family: ReturnType<typeof releaseFamily>, destination: string,
+): string[] {
+  const packages = packedPackages([destination])
+  const preferred = family.publishOrder(family.members(root)).order.map(member => member.name)
+  const order = publishOrder(packages, preferred)
+  const tarballs = readdirSync(destination).filter(name => name.endsWith('.tgz')).length
+  if (order.length !== tarballs) {
+    throw new Error(
+      `publish-order would list ${String(order.length)} of ${String(tarballs)} tarballs in ${destination};`
+      + ' an installer reading it would leave packages out',
+    )
+  }
+  writeFileSync(join(destination, PUBLISH_ORDER_FILE), `${order.join('\n')}\n`)
+  return order
+}
+
+/**
  * Write `SHA256SUMS` in the `sha256sum -c` format the release tooling reads.
  * @param destination - absolute artifact directory.
  * @returns The manifest entries, in filename order, and the manifest's own digest pair.
@@ -269,12 +302,15 @@ async function main(): Promise<void> {
   if (!values['manifest-only']) {
     const concurrency = Number.parseInt(values.concurrency ?? '8', 10)
     family.verifyBuildArtifacts(root)
-    const order = await packFamilyMembers(root, family, destination, concurrency)
+    const members = await packFamilyMembers(root, family, destination, concurrency)
     const added = await fillClosure(root, destination, entry.packageName)
     assertSelfContained(packedPackages([destination]), entry.packageName)
-    writeFileSync(join(destination, PUBLISH_ORDER_FILE), `${order.join('\n')}\n`)
-    console.log(`release pack self-contained: ${String(order.length)} ${family.id} tarball(s) + ${String(added.length)} closure tarball(s) in ${destination}`)
+    console.log(`release pack self-contained: ${String(members.length)} ${family.id} tarball(s) + ${String(added.length)} closure tarball(s) in ${destination}`)
   }
+  // Written in both modes: a manifest-only run over an existing artifact still
+  // owns the order file, because the defect this step fixes ships in that file.
+  const order = writePublishOrder(root, family, destination)
+  console.log(`release pack self-contained: publish-order lists ${String(order.length)} tarball(s)`)
 
   const members = family.members(root)
   const version = members[0]?.version ?? '0.0.0'
