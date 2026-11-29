@@ -13,6 +13,7 @@ const ANIMATED_GLYPHS: Readonly<Record<string, NavGlyphName>> = {
   'task-board': 'task-board',
   'dsh-context': 'context-insight',
   'bot-team': 'bot-team',
+  plugins: 'plugins',
 }
 
 /**

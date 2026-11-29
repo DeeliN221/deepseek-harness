@@ -39,6 +39,16 @@ type AttentionSnapshot = Parameters<Parameters<SidebarRootComponentProps['useSes
 const noAttention: AttentionSnapshot = new Map()
 const useSessionStatus: SidebarRootComponentProps['useSessionStatus'] = selector => selector(noAttention)
 
+/**
+ * The shell's seat-occupancy hooks: `true` = the parked hole holds a registrant,
+ * so the strip renders its settings / achievements tool. The production renderer
+ * synthesizes these from the slot registry; these direct renders state them.
+ */
+const seatHooks = (occupied = true) => ({
+  useSettingsSeats: (selector: (value: boolean) => boolean) => selector(occupied),
+  useFooterActions: (selector: (value: boolean) => boolean) => selector(occupied),
+})
+
 function makeHeaderProps(): HeaderLeadingControlsProps {
   return {
     useContextMenu: contextMenuHook(),
@@ -81,6 +91,7 @@ function mountShell({ collapsed = false, width = 360, drawer = false, shortcuts 
       useShortcuts={selector => selector(shortcuts)}
       useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...allowAllAccess}
+      {...seatHooks()}
       startSession={startSession} toggleSidebar={toggleSidebar} trackEntryClick={trackEntryClick} t={t}
       renderFactorySlot={() => null}
       renderSlot={((
@@ -152,9 +163,10 @@ describe('SidebarRoot shell', () => {
     const tools = screen.getByRole('navigation', { name: 'Global panels' })
     expect(tools.closest('[data-sidebar-scrollport]')).toBeNull()
     expect(viewport.contains(screen.getByTestId('region'))).toBe(true)
-    for (const button of screen.getAllByRole('button', { name: 'New session' })) {
-      expect(viewport.contains(button)).toBe(false)
-    }
+    // The strip no longer carries a New-session control; it and the parked
+    // seats stay above the viewport so the browser keeps the whole column.
+    expect(screen.queryByRole('button', { name: 'New session' })).toBeNull()
+    expect(viewport.contains(tools)).toBe(false)
     expect(viewport.contains(screen.getByTestId('settings-seat'))).toBe(false)
     expect(viewport.contains(screen.getByTestId('footer-action-seat'))).toBe(false)
   })
@@ -203,6 +215,7 @@ describe('SidebarRoot shell', () => {
       usePanelInfo={neverHook} useSessions={neverHook} useSessionStatus={neverHook}
       useSessionRetainInfo={neverHook} useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...allowAllAccess}
+      {...seatHooks()}
       usePanels={select => select([])} useEntryPins={select => select([])}
       useEntryActions={select => select(false)} setPinned={vi.fn()} useShortcuts={select => select([shortcut])} />)
     const button = screen.getByRole('button', { name: 'New session' })
@@ -232,11 +245,21 @@ describe('SidebarRoot shell', () => {
     expect(b.trackEntryClick).toHaveBeenCalledTimes(2)
   })
 
-  it('reports the collapsed rail New Session as a sidebar click outside the Windows caption', () => {
-    const b = mountShell({ collapsed: true, width: 56 })
-    fireEvent.click(screen.getByRole('button', { name: 'New session' }))
-    expect(b.startSession).toHaveBeenCalledOnce()
-    expect(b.trackEntryClick).toHaveBeenCalledExactlyOnceWith({ menu_name: 'new_session', position: 'sidebar' })
+  it('reports the collapsed rail plugins entry and starts no Session from the strip', () => {
+    const shortcut: ShortcutCatalogEntry = { id: 'session.new' as ShortcutCommandId, label: 'New', aliases: [],
+      binding: null, modified: true, conflicts: [], issue: null, keys: ['Ctrl', 'N'], aria: 'Control+N' }
+    const b = mountShell({
+      collapsed: true, width: 56, shortcuts: [shortcut],
+      panels: [{ id: 'plugins' as SidebarPanelMetadata['id'], order: 0, label: 'Plugins' }],
+    })
+    // The session.new binding still exists in the catalog, but the rail neither
+    // renders nor advertises a New-session control: the shortcut rides the
+    // window-chrome occupant (HeaderLeadingControls), not this strip.
+    expect(screen.queryByRole('button', { name: 'New session' })).toBeNull()
+    expect(document.querySelector('[aria-keyshortcuts="Control+N"]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Plugins' }))
+    expect(b.trackEntryClick).toHaveBeenCalledExactlyOnceWith({ menu_name: 'plugin', position: 'sidebar' })
+    expect(b.startSession).not.toHaveBeenCalled()
   })
 
   it('offers no New Session control while the access snapshot excludes session/create', () => {
@@ -251,6 +274,7 @@ describe('SidebarRoot shell', () => {
       useShortcuts={selector => selector([])}
       useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...allowAllAccess}
+      {...seatHooks()}
       useRemoteAccess={useRemoteAccess}
       startSession={startSession} toggleSidebar={toggleSidebar} trackEntryClick={vi.fn()} t={t}
       renderFactorySlot={() => null}
@@ -284,6 +308,7 @@ describe('SidebarRoot shell', () => {
       useShortcuts={selector => selector([])}
       useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...allowAllAccess}
+      {...seatHooks()}
       startSession={vi.fn()} toggleSidebar={vi.fn()} trackEntryClick={vi.fn()} t={t}
       renderFactorySlot={() => null}
       renderSlot={((_key: string, _owner: unknown, options?: { fallback?: ReactNode }) =>
@@ -309,6 +334,7 @@ describe('SidebarRoot shell', () => {
       useShortcuts={selector => selector([])}
       useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...allowAllAccess}
+      {...seatHooks()}
       startSession={vi.fn()} toggleSidebar={vi.fn()} trackEntryClick={vi.fn()} t={t}
       renderFactorySlot={() => null}
       renderSlot={((_key: string, _owner: unknown, options?: { fallback?: ReactNode }) =>
@@ -338,6 +364,7 @@ describe('SidebarRoot shell', () => {
       useShortcuts={selector => selector([])}
       useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...allowAllAccess}
+      {...seatHooks()}
       startSession={startSession} toggleSidebar={vi.fn()} trackEntryClick={trackEntryClick} t={t}
       renderFactorySlot={() => null}
       renderSlot={((_key: string, _owner: unknown, options?: { fallback?: ReactNode }) =>
@@ -390,6 +417,7 @@ describe('SidebarRoot shell', () => {
       useShortcuts={selector => selector([])}
       useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...allowAllAccess}
+      {...seatHooks()}
       startSession={vi.fn()} toggleSidebar={vi.fn()} trackEntryClick={vi.fn()} t={t}
       renderFactorySlot={() => null}
       renderSlot={((_key: string, _owner: unknown, options?: { fallback?: ReactNode }) =>
@@ -426,7 +454,8 @@ describe('SidebarRoot shell', () => {
     b.rerender({})
     expect(b.regionOwner().wide).toBe(false)
     expect(b.footerActionOwner().wide).toBe(false)
-    expect(b.sessionActionOwner().wide).toBe(false)
+    // The session-action hole has no render site, so no owner arrives here.
+    expect(screen.queryByTestId('session-action-seat')).toBeNull()
     expect(screen.getByTestId('region')).toBeTruthy()
     b.regionOwner().expandSidebar()
     expect(b.toggleSidebar).toHaveBeenCalledOnce()
@@ -445,7 +474,8 @@ describe('SidebarRoot shell', () => {
     b.rerender({ drawer: false, collapsed: true, width: 56 })
     expect(b.regionOwner().wide).toBe(false)
     expect(b.settingsOwner().wide).toBe(false)
-    expect(screen.getAllByRole('button', { name: 'New session' })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Open sidebar' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'New session' })).toBeNull()
     const root = screen.getByTestId('region').closest<HTMLElement>('[class*="root"]')!
     expect(root.style.width).toBe('')
     expect(root.className).not.toMatch(/fading|railIn/)
@@ -462,6 +492,7 @@ describe('SidebarRoot shell', () => {
       useShortcuts={selector => selector([])}
       useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...allowAllAccess}
+      {...seatHooks()}
       startSession={vi.fn()} toggleSidebar={vi.fn()} trackEntryClick={vi.fn()} t={t}
       renderFactorySlot={() => null}
       renderSlot={((key: string) => key === 'sidebar.toggle.badge'
@@ -535,12 +566,16 @@ it.each([undefined, 'darwin', 'win32'] as const)('shows the collapsed-header New
 describe('Windows caption New Session analytics', () => {
   afterEach(() => { document.documentElement.removeAttribute('data-windows-titlebar') })
 
-  it('reports the collapsed caption New Session as a titlebar click', () => {
+  it('keeps the caption strip free of New Session reporting', () => {
     document.documentElement.setAttribute('data-windows-titlebar', '')
     const b = mountShell({ collapsed: true, width: 0 })
-    fireEvent.click(screen.getByRole('button', { name: 'New session' }))
-    expect(b.startSession).toHaveBeenCalledOnce()
-    expect(b.trackEntryClick).toHaveBeenCalledExactlyOnceWith({ menu_name: 'new_session', position: 'titlebar' })
+    // New Session moved out of the sidebar: the caption keeps only the toggle,
+    // which never reports a New-session click.
+    expect(screen.queryByRole('button', { name: 'New session' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open sidebar' }))
+    expect(b.trackEntryClick).not.toHaveBeenCalled()
+    expect(b.toggleSidebar).toHaveBeenCalledOnce()
+    expect(b.startSession).not.toHaveBeenCalled()
   })
 
   it('reports the expanded brand and New Session button as sidebar clicks', () => {
@@ -576,11 +611,12 @@ describe('Windows caption tooltips', () => {
     },
   )
 
-  it('drops the collapsed New Session bubble below the caption as well', () => {
+  it('drops the collapsed strip tool bubble below the caption as well', () => {
     vi.useFakeTimers()
     document.documentElement.setAttribute('data-windows-titlebar', '')
     mountShell({ collapsed: true, width: 0 })
-    hover(screen.getByRole('button', { name: 'New session' }))
+    expect(screen.queryByRole('button', { name: 'New session' })).toBeNull()
+    hover(screen.getByRole('button', { name: 'Settings' }))
     expect(screen.getByRole('tooltip').getAttribute('data-side')).toBe('bottom')
   })
 
@@ -668,7 +704,6 @@ it('moves focus to the rail toggle when the drawer opener unmounts', () => {
     opener.remove()
     h.rerender({ drawer: false, collapsed: true, width: 56 })
     act(() => { vi.advanceTimersByTime(150) })
-    expect(screen.getAllByRole('button', { name: 'New session' })).toHaveLength(1)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open sidebar' }))
   } finally {
     opener.remove()
