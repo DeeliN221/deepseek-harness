@@ -71,11 +71,16 @@ export function SidebarRoot({
   const panels = usePanels(snapshot => snapshot)
   const activePanelId = usePanelInfo(info => info.activePanelId)
   const pluginsPanel = panels.find(({ id }) => id === FIXED_PANEL_ID)
-  // 常驻工具行：任务中心、任务看板与上下文洞察（面板注册顺序即行序），
-  // 后面接设置/成就两个 parked 座位代理。插件入口固定在 logo 行左侧，
+  // 常驻工具行：上下文洞察排在行首，后面是任务中心、任务看板（其余按面板注册顺序），
+  // 再接设置/成就两个 parked 座位代理。插件入口固定在 logo 行左侧，
   // Bot Team 走第二行的视图页签，都不在这里重复。
   const TOOL_PANEL_IDS = new Set(['dsh-task-center', 'task-board', 'dsh-context'])
-  const toolPanels = panels.filter(({ id }) => TOOL_PANEL_IDS.has(id))
+  // 上下文洞察是"看当前上下文"的入口，比任务类面板更常用，固定在最左（2026-11-29 用户要求）。
+  const TOOL_PANEL_FIRST = new Set(['dsh-context'])
+  const toolPanels = panels
+    .filter(({ id }) => TOOL_PANEL_IDS.has(id))
+    .slice()
+    .sort((a, b) => Number(TOOL_PANEL_FIRST.has(b.id)) - Number(TOOL_PANEL_FIRST.has(a.id)))
   // 设置/成就的常驻入口只在座位真有注册者时才渲染（槽订阅的布尔快照），
   // 设置还额外跟随访问快照——工具行绝不出现点不到东西的图标。
   const canSettings = useRemoteAccess('settings/describe')
