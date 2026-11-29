@@ -62,6 +62,35 @@ function $appendParagraphs(text: string): void {
   root.selectEnd()
 }
 
+/** Shortest replay that reads as an IME re-sending text the draft already holds. */
+const RESEND_OVERLAP_MIN = 2
+
+/**
+ * Length of the longest suffix of `draft` that is also a prefix of `imeText`.
+ * WeChat dictation opens a new composition after every dictated pause and re-sends the
+ * whole utterance, so the text of a later composition opens with what an earlier one
+ * already committed; that opening is the replay to strip.
+ * @param draft - the draft text at composition start.
+ * @param imeText - the IME's whole text for the composition.
+ * @returns the overlapping length in code units, 0 when there is no overlap.
+ */
+function replayLength(draft: string, imeText: string): number {
+  for (let n = Math.min(draft.length, imeText.length); n > 0; n -= 1) {
+    if (draft.endsWith(imeText.slice(0, n))) return n
+  }
+  return 0
+}
+
+/**
+ * Concatenate a draft with IME text without replaying the overlap the IME re-sent.
+ * @param draft - the draft text at composition start.
+ * @param imeText - the IME's whole text for the composition.
+ * @returns the draft followed by only the text it does not already end with.
+ */
+export function dedupeConcat(draft: string, imeText: string): string {
+  return `${draft}${imeText.slice(replayLength(draft, imeText))}`
+}
+
 /**
  * Whether the draft holds only plain paragraphs, i.e. the one shape a text-only rebuild
  * may replace wholesale. A reference chip, command chip, quote, or text reference makes
@@ -142,11 +171,24 @@ export class DraftEditorRuntime {
     const onDictationInput = (event: InputEvent): void => {
       if (event.inputType !== 'insertCompositionText' || event.data === null) return
       const pending = this.dictation
-      if (pending === null || (pending.text === '' && !event.data.includes('\n'))) return
-      // Only the first observation can be verified: Lexical keeps a composition node beside
-      // this text and surfaces it with a zero-width filler, so later projections never match
-      // the draft exactly.
-      if (pending.text === '' && !this.projection.clipboardText.startsWith(pending.snapshot)) return
+      if (pending === null) return
+      if (pending.text === '') {
+        if (!event.data.includes('\n')) {
+          // A plain single-line composition belongs to Lexical: its text is already in the
+          // DOM, and rebuilding the draft would fight the IME. A re-send is the exception —
+          // text opening with what an earlier composition committed — because Lexical only
+          // appends it beside that committed text and the draft ends up holding it twice.
+          // Only a plain draft can be repaired by rebuilding it from text, so a structured
+          // draft keeps Lexical's own handling instead of landing the re-send twice.
+          const replay = replayLength(pending.snapshot, event.data)
+          if (replay < RESEND_OVERLAP_MIN || replay === event.data.length) return
+          if (!this.editor.getEditorState().read(() => $isPlainDraft())) return
+        }
+        // Only the first observation can be verified: Lexical keeps a composition node beside
+        // this text and surfaces it with a zero-width filler, so later projections never match
+        // the draft exactly.
+        if (!this.projection.clipboardText.startsWith(pending.snapshot)) return
+      }
       // IMEs differ per update: Chrome resends the whole utterance, while WeChat/Sogou
       // dictation and Android keyboards emit one new segment at a time. A longer text that
       // still starts with the one already captured is a resend and supersedes it; anything
@@ -271,17 +313,20 @@ export class DraftEditorRuntime {
     if (pending === null || pending.text === '') return
     this.editor.update(() => {
       if ($isPlainDraft()) {
+        // A re-sent utterance already prefixes the draft with its first part; strip that
+        // replay so the rebuilt draft holds the IME's text once.
         $getRoot().clear()
-        $appendParagraphs(`${pending.snapshot}${pending.text}`)
+        $appendParagraphs(dedupeConcat(pending.snapshot, pending.text))
         return
       }
       // A structured draft (reference chip, command chip, quote) cannot be rebuilt from
       // plain text: clearing the root would flatten those nodes into text, which loses
-      // more than the dictation itself. Land only the lines the IME added, in place.
-      const tail = pending.text.slice(pending.text.lastIndexOf('\n') + 1)
+      // more than the dictation itself. Land only the text the IME added, in place.
+      const added = dedupeConcat(pending.snapshot, pending.text).slice(pending.snapshot.length)
+      const tail = added.slice(added.lastIndexOf('\n') + 1)
       const missing = tail !== '' && this.projected.clipboardText.endsWith(tail)
-        ? pending.text.slice(0, pending.text.length - tail.length)
-        : pending.text
+        ? added.slice(0, added.length - tail.length)
+        : added
       if (missing === '') return
       const selection = $getSelection()
       if ($isRangeSelection(selection)) selection.insertText(missing)

@@ -8,8 +8,8 @@ vi.hoisted(() => {
   Range.prototype.getClientRects = () => Object.assign([], { item: () => null })
 })
 import { Context } from '@deepseek-ai/cordis'
-import { $getRoot, $isTextNode, REDO_COMMAND, UNDO_COMMAND } from 'lexical'
-import { DraftEditorRuntime } from '../src/client/input/editor/runtime.ts'
+import { $getRoot, $getSelection, $isRangeSelection, $isTextNode, REDO_COMMAND, UNDO_COMMAND } from 'lexical'
+import { dedupeConcat, DraftEditorRuntime } from '../src/client/input/editor/runtime.ts'
 import type { SubmitOutcome } from '../src/client/contract/input.ts'
 import { SessionInputShell } from '../src/client/input/facade.ts'
 import type { SessionInputDeps } from '../src/client/input/facade.ts'
@@ -422,6 +422,115 @@ describe('Android dictation DOM events', () => {
     await b.flush()
     expect(b.runtime.projection.clipboardText).toBe('前文一\n二')
   })
+  it('keeps a whole utterance re-sent by a later composition once', async () => {
+    const b = bench()
+    b.runtime.setDraft('前文')
+    await b.selectDOM(2)
+    // WeChat input method opens a new composition after every dictated pause and re-sends
+    // the whole utterance, whose prefix is the text the draft already holds.
+    for (const data of ['第一段', '第一段第二段', '第一段第二段第三段']) await b.composition(data)
+    expect(b.runtime.projection.clipboardText).toBe('前文第一段第二段第三段')
+  })
+  it('keeps a multi-segment utterance re-sent by a later composition once', async () => {
+    const b = bench()
+    b.runtime.setDraft('前文')
+    await b.selectDOM(2)
+    // A dictated pause between segments opens a new composition, and the IME re-sends
+    // everything recognized so far, including the part already committed to the draft.
+    for (const data of ['第一段\n第二段', '第一段\n第二段\n第三段']) {
+      b.root.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+      await b.flush()
+      b.root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data, isComposing: true }))
+      await b.flush()
+      b.root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data }))
+      await b.flush()
+    }
+    expect(b.runtime.projection.clipboardText).toBe('前文第一段\n第二段\n第三段')
+  })
+  it('keeps a whole utterance re-sent after a mid-composition restart once', async () => {
+    const b = bench()
+    b.runtime.setDraft('前文')
+    await b.selectDOM(2)
+    b.root.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    await b.flush()
+    b.root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: '第一段\n第二段', isComposing: true }))
+    await b.flush()
+    // Chrome rewrites the composing DOM and restarts the composition mid-utterance.
+    b.root.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    await b.flush()
+    // The restarted composition re-sends the whole utterance, prefix included.
+    b.root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: '第一段\n第二段\n第三段', isComposing: true }))
+    await b.flush()
+    b.root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '第一段\n第二段\n第三段' }))
+    await b.flush()
+    expect(b.runtime.projection.clipboardText).toBe('前文第一段\n第二段\n第三段')
+  })
+  it('accumulates segments committed by separate incremental compositions', async () => {
+    const b = bench()
+    b.runtime.setDraft('前文')
+    await b.selectDOM(2)
+    // The other dialect: every composition only carries its own new segment.
+    for (const data of ['第一段', '第二段', '第三段']) await b.composition(data)
+    expect(b.runtime.projection.clipboardText).toBe('前文第一段第二段第三段')
+  })
+  it('leaves an exact single-line re-send to Lexical', async () => {
+    const b = bench()
+    b.runtime.setDraft('前文第一段')
+    await b.selectDOM(5)
+    b.root.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    await b.flush()
+    // The composition text is exactly the draft's tail, so there is nothing new to land.
+    b.root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: '第一段', isComposing: true }))
+    await b.flush()
+    b.root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '第一段' }))
+    await b.flush()
+    expect(b.runtime.projection.clipboardText).toBe('前文第一段')
+  })
+  it('leaves a single-line re-send on a structured draft to Lexical', async () => {
+    const b = bench()
+    b.runtime.setDraft('前后')
+    b.runtime.insertReference({ start: 1, end: 1 }, { source: 'file', ref: '/a', label: 'a', clipboardText: '@a' }, '后')
+    b.runtime.editor.update(() => {
+      $getRoot().selectEnd()
+      const selection = $getSelection()
+      if ($isRangeSelection(selection)) selection.insertText('第一段')
+    }, { discrete: true })
+    await b.flush()
+    b.root.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    await b.flush()
+    // A structured draft cannot be rebuilt from text, so a single-line re-send stays with
+    // Lexical and the flush lands nothing of its own (multi-segment dictation is still
+    // repaired by the structured branch below).
+    b.root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: '第一段第二段', isComposing: true }))
+    await b.flush()
+    b.root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '第一段第二段' }))
+    await b.flush()
+    expect(b.runtime.projection.occurrences).toHaveLength(1)
+    expect(b.runtime.projection.clipboardText).toBe('前@a 后第一段')
+  })
+  it('keeps a reference chip and skips the replayed part of a dictation', async () => {
+    const b = bench()
+    b.runtime.setDraft('前后')
+    b.runtime.insertReference({ start: 1, end: 1 }, { source: 'file', ref: '/a', label: 'a', clipboardText: '@a' }, '后')
+    // The structured draft already ends with the first recognized segment.
+    b.runtime.editor.update(() => {
+      $getRoot().selectEnd()
+      const selection = $getSelection()
+      if ($isRangeSelection(selection)) selection.insertText('第一段')
+    }, { discrete: true })
+    await b.flush()
+    // The next composition re-sends that segment in front of its own text; only the new
+    // part may land, in place, without flattening the chip.
+    b.root.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    await b.flush()
+    b.root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: '第一段\n第二段', isComposing: true }))
+    await b.flush()
+    b.root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '第一段\n第二段' }))
+    await b.flush()
+    expect(b.runtime.projection.occurrences).toHaveLength(1)
+    expect(b.runtime.projection.occurrences[0]?.ref).toBe('/a')
+    expect(b.runtime.projection.clipboardText).toBe('前@a 后第一段\n第二段')
+  })
 })
 
 function shellBench() {
@@ -489,5 +598,29 @@ describe('sending during an open dictation', () => {
     b.root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '第一行\n第二行' }))
     await b.flush()
     expect(b.shell.snapshot.draft).toBe('')
+  })
+})
+
+describe('dictation replay dedupe', () => {
+  it('appends a pure incremental segment without overlap', () => {
+    expect(dedupeConcat('前文', '第一段')).toBe('前文第一段')
+  })
+  it('strips a whole-utterance replay', () => {
+    expect(dedupeConcat('第一段', '第一段第二段')).toBe('第一段第二段')
+    expect(dedupeConcat('第一段\n第二段', '第一段\n第二段\n第三段')).toBe('第一段\n第二段\n第三段')
+  })
+  it('strips a nested multi-level replay at the longest overlap', () => {
+    expect(dedupeConcat('第一段', '第一段第二段第三段')).toBe('第一段第二段第三段')
+    expect(dedupeConcat('甲乙', '乙丙丁')).toBe('甲乙丙丁')
+    expect(dedupeConcat('甲乙丙', '丙丁')).toBe('甲乙丙丁')
+  })
+  it('keeps an exact re-send once', () => {
+    expect(dedupeConcat('第一段', '第一段')).toBe('第一段')
+    expect(dedupeConcat('一第一段', '第一段')).toBe('一第一段')
+  })
+  it('handles an empty draft, empty IME text, and empty draft with empty text', () => {
+    expect(dedupeConcat('', '第一段')).toBe('第一段')
+    expect(dedupeConcat('前文', '')).toBe('前文')
+    expect(dedupeConcat('', '')).toBe('')
   })
 })
