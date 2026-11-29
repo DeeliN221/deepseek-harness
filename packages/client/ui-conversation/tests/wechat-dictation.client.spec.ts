@@ -10,8 +10,9 @@ vi.hoisted(() => {
 import { Context } from '@deepseek-ai/cordis'
 import { $getRoot, $isTextNode, REDO_COMMAND, UNDO_COMMAND } from 'lexical'
 import { DraftEditorRuntime } from '../src/client/input/editor/runtime.ts'
-import type { SessionInputDeps, SubmitOutcome } from '../src/client/contract/input.ts'
+import type { SubmitOutcome } from '../src/client/contract/input.ts'
 import { SessionInputShell } from '../src/client/input/facade.ts'
+import type { SessionInputDeps } from '../src/client/input/facade.ts'
 
 function bench() {
   const runtime = new DraftEditorRuntime({
