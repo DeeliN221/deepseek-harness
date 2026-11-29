@@ -7,7 +7,7 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, within } from '@testing-library/react'
+import { cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
@@ -86,7 +86,7 @@ async function mountSeats(runtime: SlotTestRuntime, on: {
   footer?: () => void
   teams?: () => void
 } = {}) {
-  await runtime.mount({
+  return runtime.mount({
     inject: ['slots'],
     apply(ctx: Context) {
       ctx.slots.inject('sidebar.settings', () => ctx.slots.register({ name: 'sidebar.settings' }, () => (
@@ -103,6 +103,21 @@ async function mountSeats(runtime: SlotTestRuntime, on: {
 }
 
 describe('sidebar resident tool strip', () => {
+  it('renders each parked tool only while its hole has a registrant', async () => {
+    const { runtime, view } = await bench()
+    const nav = strip(view)
+    // No registrant for sidebar.settings / sidebar.footer.action yet: no tools.
+    expect(within(nav).queryAllByRole('button')).toHaveLength(0)
+    const seats = await mountSeats(runtime)
+    await waitFor(() => {
+      expect(within(nav).getAllByRole('button').map(button => button.getAttribute('aria-label')))
+        .toEqual(['Achievements', 'Settings'])
+    })
+    // Disposing the registrants takes the tools back out with them.
+    await seats.dispose()
+    await waitFor(() => { expect(within(nav).queryAllByRole('button')).toHaveLength(0) })
+  })
+
   it('drives the parked settings and achievements seats from resident buttons', async () => {
     const settings = vi.fn()
     const footer = vi.fn()

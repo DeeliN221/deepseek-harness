@@ -28,6 +28,11 @@ const neverHook = (() => { throw new Error('shell must not read global hooks') }
 type AttentionSnapshot = Parameters<Parameters<SidebarRootComponentProps['useSessionStatus']>[0]>[0]
 const noAttention: AttentionSnapshot = new Map()
 const useSessionStatus: SidebarRootComponentProps['useSessionStatus'] = selector => selector(noAttention)
+/** Seat-occupancy hooks: both holes claim a registrant, so the strip draws its tools. */
+const seatHooks = (occupied = true) => ({
+  useSettingsSeats: (selector: (value: boolean) => boolean) => selector(occupied),
+  useFooterActions: (selector: (value: boolean) => boolean) => selector(occupied),
+})
 
 afterEach(() => {
   cleanup()
@@ -49,6 +54,7 @@ function mountColumn(): { column: HTMLElement; quiet: () => boolean } {
       useShortcuts={selector => selector([])}
       useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...allowAllAccess}
+      {...seatHooks()}
       startSession={vi.fn()} toggleSidebar={vi.fn()} trackEntryClick={vi.fn()} t={t}
       renderFactorySlot={() => null}
       renderSlot={((_key: string, owner: SidebarSectionOwnerProps) =>

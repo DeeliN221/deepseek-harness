@@ -1,7 +1,7 @@
 /** Registers the sidebar shell and global panel navigation. */
 import type {} from '@deepseek-ai/dsh-client-product-analytics/client'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { createSnapshotStore, type ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
@@ -73,6 +73,14 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.slots.subscribe('sidebar.panellist', syncPanels), 'ui-sidebar: panel entries')
   ctx.effect(() => ctx.locale.subscribe(syncPanels), 'ui-sidebar: panel labels')
   const panelPins = createPanelPins()
+  // 常驻工具行的设置/成就入口只在对应槽真有注册者时出现：快照直接由槽的
+  // subscribe 驱动（注册/注销即时生效），不新增轮询。
+  const seatOccupancy = (name: 'sidebar.settings' | 'sidebar.footer.action'): ObservableSnapshot<boolean> => ({
+    getSnapshot: () => ctx.slots.entriesOfSlot(name).length > 0,
+    subscribe: (listener: () => void) => ctx.slots.subscribe(name, listener),
+  })
+  const settingsSeats = seatOccupancy('sidebar.settings')
+  const footerActions = seatOccupancy('sidebar.footer.action')
   const entryActions = {
     getSnapshot: () => ctx.slots.entriesOfSlot('sidebar.panellist.actions').length > 0,
     subscribe: (listener: () => void) => ctx.slots.subscribe('sidebar.panellist.actions', listener),
@@ -86,7 +94,14 @@ export function apply(ctx: ClientContext): void {
     selectPanel: (id) => { ctx.layout.selectPanel(id) },
     setPinned: panelPins.setPinned,
     trackEntryClick: (attributes) => { ctx.get('productAnalytics')?.track('sidebar_menu_click', attributes) },
-    hooks: { panels, shortcuts: ctx.shortcuts.catalog, entryPins: panelPins.unpinned, entryActions },
+    hooks: {
+      panels,
+      shortcuts: ctx.shortcuts.catalog,
+      entryPins: panelPins.unpinned,
+      entryActions,
+      settingsSeats,
+      footerActions,
+    },
   })
   ctx.slots.inject('sidebar', function* () {
     yield ctx.slots.registerFactory({

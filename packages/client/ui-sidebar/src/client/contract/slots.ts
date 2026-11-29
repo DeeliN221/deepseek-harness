@@ -95,7 +95,9 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      * row without adding a wrapper element. Occupants nest around the content
      * instead of rendering beside it: one that adds nothing must return
      * `children`, and with no occupant the content renders unchanged.
-     * Declared by this package's 'sidebar' entry.
+     * Declared by this package's 'sidebar' entry. The shell renders no
+     * New-session row today, so this hole currently has no render site:
+     * the declaration is kept for third-party registrants only.
      */
     'sidebar.session.action': { kind: 'hoc'; scope: 'root'; owner: SidebarSessionActionOwnerProps }
   }
@@ -254,6 +256,10 @@ export type SidebarRootInjected = {
     entryPins: ObservableSnapshot<readonly string[]>
     /** Whether `sidebar.panellist.actions` has registrations. */
     entryActions: ObservableSnapshot<boolean>
+    /** Whether `sidebar.settings` has an occupant (the strip's settings gear). */
+    settingsSeats: ObservableSnapshot<boolean>
+    /** Whether `sidebar.footer.action` has registrations (the strip's achievements gear). */
+    footerActions: ObservableSnapshot<boolean>
   }
 }
 

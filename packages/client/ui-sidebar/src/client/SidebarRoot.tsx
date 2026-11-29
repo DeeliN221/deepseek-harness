@@ -60,6 +60,8 @@ export function SidebarRoot({
   trackEntryClick,
   useRemoteAccess,
   usePanels,
+  useSettingsSeats,
+  useFooterActions,
   useShortcuts,
   usePanelInfo,
   t,
@@ -74,9 +76,11 @@ export function SidebarRoot({
   // Bot Team 走第二行的视图页签，都不在这里重复。
   const TOOL_PANEL_IDS = new Set(['dsh-task-center', 'task-board', 'dsh-context'])
   const toolPanels = panels.filter(({ id }) => TOOL_PANEL_IDS.has(id))
-  // The settings seat mounts only while the peer may read the settings
-  // description; the strip mirrors that so it never shows a dead trigger.
+  // 设置/成就的常驻入口只在座位真有注册者时才渲染（槽订阅的布尔快照），
+  // 设置还额外跟随访问快照——工具行绝不出现点不到东西的图标。
   const canSettings = useRemoteAccess('settings/describe')
+  const hasSettingsSeat = useSettingsSeats(occupied => occupied)
+  const hasFooterAction = useFooterActions(occupied => occupied)
   const toolsRef = useRef<HTMLElement | null>(null)
   const [toolsOverflow, setToolsOverflow] = useState<'none' | 'start' | 'end' | 'both'>('none')
   useEffect(() => {
@@ -100,7 +104,7 @@ export function SidebarRoot({
       observer.disconnect()
       node.removeEventListener('scroll', update)
     }
-  }, [canSettings, panels, width])
+  }, [canSettings, hasFooterAction, hasSettingsSeat, panels, width])
   const shortcut = useShortcuts(rows => rows.find(row => row.id === 'sidebar.left.toggle'))
   const toggleLabel = collapsed ? t('toggle.open') : t('toggle.collapse')
   // Wide content stays mounted while the collapse animates (fading via
@@ -312,20 +316,22 @@ export function SidebarRoot({
             </span>
           </button>
         ))}
-        <Tooltip label={t('tools.achievements')} delayMs={400} side="bottom">
-          <button
-            type="button"
-            className="dshsn-icon"
-            aria-label={t('tools.achievements')}
-            data-dshsn-tool="achievements"
-            onClick={() => { clickParked('sidebar.footer.action', [t('tools.achievements'), '成就']) }}
-          >
-            <span className="dshsn-glyph" aria-hidden="true">
-              <NavGlyph name="achievements" size={16} />
-            </span>
-          </button>
-        </Tooltip>
-        {canSettings && (
+        {hasFooterAction && (
+          <Tooltip label={t('tools.achievements')} delayMs={400} side="bottom">
+            <button
+              type="button"
+              className="dshsn-icon"
+              aria-label={t('tools.achievements')}
+              data-dshsn-tool="achievements"
+              onClick={() => { clickParked('sidebar.footer.action', [t('tools.achievements'), '成就']) }}
+            >
+              <span className="dshsn-glyph" aria-hidden="true">
+                <NavGlyph name="achievements" size={16} />
+              </span>
+            </button>
+          </Tooltip>
+        )}
+        {canSettings && hasSettingsSeat && (
           <Tooltip label={t('tools.settings')} delayMs={400} side="bottom">
             <button
               type="button"
