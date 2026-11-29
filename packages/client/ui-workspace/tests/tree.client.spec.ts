@@ -11,7 +11,8 @@ import type { SessionProjectionSnapshot } from '@deepseek-ai/dsh-api-session-con
 import {
   type ArchivedFilter,
   deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, sessionSearchIndex, owningGroupKey, owningParentFolder,
-  pinCurrentBlank, reconcileManualOrder, sessionMemberIds, visibleSessionIds, workspaceLabel, UNGROUPED_KEY,
+  flattenWorkspaceRoots, pinCurrentBlank, reconcileManualOrder, sessionMemberIds, visibleSessionIds, workspaceLabel,
+  UNGROUPED_KEY,
 } from '../src/client/tree.ts'
 import { createWorkspaceViewStore } from '../src/client/stores.ts'
 
@@ -1003,6 +1004,81 @@ describe('parent folder membership', () => {
     ['/Git/app', ['/git'], undefined],
   ])('groups %s under its nearest registered ancestor', (path, parents, expected) => {
     expect(owningParentFolder(path, parents)).toBe(expected)
+  })
+})
+
+describe('flattenWorkspaceRoots', () => {
+  /** One registered Workspace at an explicit directory. */
+  const folder = (id: string, path: string, sessions: readonly string[] = []): WorkspaceView => ({
+    ...workspace(id, [...sessions]),
+    path,
+  })
+  const kept = (workspaces: readonly WorkspaceView[]): string[] =>
+    flattenWorkspaceRoots(workspaces).map(workspace => workspace.workspaceId as string)
+
+  it('drops the session-bearing root and its ancestors so direct children lead', () => {
+    const tree = [
+      folder('home', '/home/u/ws', ['home-1']),
+      folder('advisor', '/home/u/ws/advisors/project-manager', ['pm-1']),
+      folder('advisors', '/home/u/ws/advisors'),
+      folder('scheduled', '/home/u/ws/scheduled', ['cron-1']),
+      folder('host', '/home/u'),
+    ]
+    expect(kept(tree)).toEqual(['advisor', 'advisors', 'scheduled'])
+  })
+
+  it('keeps a childless root as the top-level group and drops only its ancestors', () => {
+    expect(kept([
+      folder('host', '/home/u'),
+      folder('project', '/home/u/app', ['p-1']),
+    ])).toEqual(['project'])
+  })
+
+  it('leaves a lone Workspace, an empty tree, and a session-free tree untouched', () => {
+    const lone = [workspace('alpha', ['a-1'])]
+    expect(kept(lone)).toEqual(['alpha'])
+    expect(kept([])).toEqual([])
+    expect(kept([
+      folder('outer', '/home/u'),
+      folder('inner', '/home/u/app'),
+    ])).toEqual(['outer', 'inner'])
+  })
+
+  it('lifts sibling branches beside the shared ancestor it drops', () => {
+    expect(kept([
+      folder('root', '/w'),
+      folder('alpha', '/w/alpha', ['a-1']),
+      folder('beta', '/w/beta', ['b-1']),
+    ])).toEqual(['alpha', 'beta'])
+  })
+
+  it('anchors on the deepest Workspace every session-bearing descendant sits under', () => {
+    // Both nested Workspaces hold Sessions, so the outer one is the anchor.
+    expect(kept([
+      folder('outer', '/w', ['outer-1']),
+      folder('inner', '/w/inner', ['inner-1']),
+      folder('deep', '/w/inner/deep', ['deep-1']),
+    ])).toEqual(['inner', 'deep'])
+  })
+
+  it('flattens unrelated roots side by side', () => {
+    expect(kept([
+      folder('left-host', '/left'),
+      folder('left-work', '/left/ws', ['l-1']),
+      folder('left-sub', '/left/ws/sub', ['ls-1']),
+      folder('right-host', '/torrents'),
+      folder('right-work', '/torrents/ws', ['r-1']),
+    ])).toEqual(['left-sub', 'right-work'])
+  })
+
+  it('matches Windows containment without rewriting the supplied records', () => {
+    const tree = [
+      folder('host', String.raw`C:\work`),
+      folder('project', String.raw`C:\work\app`, ['p-1']),
+    ]
+    const original = structuredClone(tree)
+    expect(kept(tree)).toEqual(['project'])
+    expect(tree).toEqual(original)
   })
 })
 
