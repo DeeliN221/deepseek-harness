@@ -10,9 +10,9 @@ import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SESSION_FORMAT_VERSION, SessionSeq } from '@deepseek-ai/dsh-session'
-import type { SessionEvent, SessionHeader, SessionId, TurnEndReason } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionHeader, SessionId, TurnEndReason, UserMessage } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionQueryEngine from '@deepseek-ai/dsh-session-query'
@@ -22,14 +22,15 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ApprovalRequestId } from '@deepseek-ai/dsh-user-approval/types'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   BootRecovery,
   interruptedTurn,
   recoveryPlan,
   renderBootRecoveryPrompt,
+  renderBootRecoverySummary,
 } from '../src/boot-recovery.ts'
-import type { BootRecoveryPolicy } from '../src/boot-recovery.ts'
+import type { BootRecoveryPolicy, BootRecoveryReport } from '../src/boot-recovery.ts'
 import { createSessionTestController } from './test-remote.ts'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 
@@ -60,6 +61,8 @@ interface Stack {
   readonly dir: string
   /** The single pass instance the plugin owns for this Host generation. */
   readonly recovery: BootRecovery
+  /** Every summary line the generation's passes reported. */
+  readonly notices: string[]
 }
 
 /** Mount one Host generation over a persistent Session root. */
@@ -79,23 +82,28 @@ async function mount(dir: string, adapter: MockAdapter): Promise<Stack> {
   ctx.provide('workspaceRegistry', { archivedSessionIds: [], list: () => [] } as never)
   ctx.provide('typertGateway', { getPendingRemoteEvents: () => [] } as never)
   ctx.llm.registerAdapter(['mock'], adapter)
-  const recovery = new BootRecovery(
-    ctx,
-    async (sessionId) => {
-      try {
-        const handle = await ctx.agentLoop.resume(ctx, {
-          resumeSessionId: sessionId,
-          agentOptions: { provider: 'mock', model: 'mock' },
-        })
-        return { agent: handle.agent }
-      } catch (error: unknown) {
-        return { error: { code: 'gateway/internal', message: String(error), data: {} } as never }
-      }
-    },
-    POLICY,
-    () => NOW + 1_000,
-  )
-  return { ctx, adapter, dir, recovery }
+  const notices: string[] = []
+  const recovery = new BootRecovery(ctx, resumer(ctx), POLICY, () => NOW + 1_000, line => notices.push(line))
+  return { ctx, adapter, dir, recovery, notices }
+}
+
+/**
+ * The ordinary resume path a client uses, with the test model.
+ * @param ctx - Host generation holding the Agent loop.
+ * @returns a resolver the pass can call for one stored Session.
+ */
+function resumer(ctx: Context): (sessionId: SessionId) => Promise<{ agent: Agent } | { error: never }> {
+  return async (sessionId) => {
+    try {
+      const handle = await ctx.agentLoop.resume(ctx, {
+        resumeSessionId: sessionId,
+        agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      return { agent: handle.agent }
+    } catch (error: unknown) {
+      return { error: { code: 'gateway/internal', message: String(error), data: {} } as never }
+    }
+  }
 }
 
 /** Create a fresh Session root and its first Host generation. */
@@ -169,6 +177,61 @@ function offset(events: readonly SessionEvent[], by: number, time = NOW): Sessio
   return events.map(event => ({ ...event, seq: SessionSeq(event.seq + by), time }))
 }
 
+/** One queued next turn, exactly as a durable inbox splice records it. */
+function queuedNextTurn(message: UserMessage): SessionEvent {
+  return {
+    type: 'agent/inbox/spliced',
+    seq: SessionSeq(0),
+    time: NOW,
+    data: { target: 'next-turn', start: 0, inserted: [message] },
+  }
+}
+
+/**
+ * The self-check prompt the goal driver queued while the Host was stopping.
+ *
+ * Its source is not a person's, and no client is left to wake it, so an idle
+ * resumed Agent would keep it forever.
+ */
+function queuedTurnGuard(): UserMessage {
+  return {
+    id: brandString<MessageId>('message-turn-guard'),
+    role: 'user',
+    content: [{ type: 'text', text: '<turn_guard>\n任务自检（第 1/8 轮）\n</turn_guard>' }],
+    source: { kind: 'turn-guard', round: 1 },
+  } as unknown as UserMessage
+}
+
+/** A person's message a client queued but the Host never started. */
+function queuedHuman(text = '继续'): UserMessage {
+  return createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+}
+
+/** The marker a later resume appends after restoring a log. */
+function endSeed(): SessionEvent {
+  return { type: 'session/end-seed', seq: SessionSeq(0), time: NOW, data: {} }
+}
+
+/**
+ * A turn longer than one probe window, so a tail read opens inside it.
+ * @param reason - how the turn ended.
+ * @param human - the admitted human request that owns the turn.
+ * @returns the turn as one contiguous log from seq 0.
+ */
+function longTurn(reason: TurnEndReason, human = 'long task'): SessionEvent[] {
+  const head = openTurn(human)
+  const padding: SessionEvent[] = []
+  for (let step = 2; step <= 130; step++) {
+    padding.push({ type: 'step/start', seq: SessionSeq(padding.length), time: NOW, data: { turn: 1, step } })
+    padding.push({ type: 'step/end', seq: SessionSeq(padding.length), time: NOW, data: { turn: 1, step } })
+  }
+  return [
+    ...head,
+    ...offset(padding, head.length),
+    { type: 'turn/end', seq: SessionSeq(head.length + padding.length), time: NOW, data: { turn: 1, reason } },
+  ]
+}
+
 /** The policy every test uses unless it overrides one field. */
 const POLICY: BootRecoveryPolicy = { delayMs: 0, windowMs: 30 * 60_000, maxSessions: 10, maxPerRequest: 1 }
 
@@ -191,18 +254,12 @@ async function passWith(
   stack: Stack,
   overrides: Partial<BootRecoveryPolicy>,
 ): Promise<Awaited<ReturnType<BootRecovery['run']>>> {
-  const ctx = stack.ctx
   const recovery = new BootRecovery(
-    ctx,
-    async (sessionId) => {
-      const handle = await ctx.agentLoop.resume(ctx, {
-        resumeSessionId: sessionId,
-        agentOptions: { provider: 'mock', model: 'mock' },
-      })
-      return { agent: handle.agent }
-    },
+    stack.ctx,
+    resumer(stack.ctx),
     { ...POLICY, ...overrides },
     () => NOW + 1_000,
+    line => stack.notices.push(line),
   )
   return await recovery.run(new AbortController().signal)
 }
@@ -223,6 +280,23 @@ describe('interruptedTurn', () => {
   it('reads a disposed abort as a Host shutdown', () => {
     const turn = interruptedTurn(settledTurn({ kind: 'aborted', reason: { kind: 'disposed' } }))
     expect(turn).toMatchObject({ reason: 'shutdown', turn: 1, endingSeq: 5 })
+  })
+
+  it('reads a Host-ended turn a tail window opens inside', () => {
+    const log = longTurn({ kind: 'aborted', reason: { kind: 'disposed' } })
+    // The window cannot see the turn/start; the Host's own turn/end still proves it.
+    expect(log.slice(-200).some(event => event.type === 'turn/start')).toBe(false)
+    expect(interruptedTurn(log.slice(-200))).toEqual({
+      reason: 'shutdown',
+      turn: 1,
+      endingSeq: log.length - 1,
+      time: NOW,
+    })
+  })
+
+  it('leaves a long completed turn alone when its window opens inside', () => {
+    const log = longTurn({ kind: 'completed' })
+    expect(interruptedTurn(log.slice(-200))).toBeUndefined()
   })
 
   it.each<TurnEndReason>([
@@ -320,6 +394,40 @@ describe('renderBootRecoveryPrompt', () => {
     expect(value).toContain('服务重启')
     expect(value).toContain('不要重复已经完成并验证过的步骤')
     expect(value).toContain('方向性决策')
+  })
+})
+
+describe('renderBootRecoverySummary', () => {
+  /** One settled pass whose fields each test overrides as needed. */
+  const settled: BootRecoveryReport = {
+    scanned: 7,
+    candidates: 2,
+    continued: 1,
+    continuedSessionIds: [brandString<SessionId>('session-a')],
+    skipped: [
+      { sessionId: brandString<SessionId>('session-b'), reason: 'settled' },
+      { sessionId: brandString<SessionId>('session-c'), reason: 'settled' },
+      { sessionId: brandString<SessionId>('session-d'), reason: 'subagent' },
+      { sessionId: brandString<SessionId>('session-e'), reason: 'archived' },
+    ],
+    failures: 0,
+    truncated: false,
+  }
+
+  it('counts every skip reason and names the continued Sessions', () => {
+    expect(renderBootRecoverySummary(settled))
+      .toBe('boot recovery: scanned=7 eligible=2 continued=1 skipped={archived:1,subagent:1,settled:2} continued=[session-a]')
+  })
+
+  it('marks failures and a pass stopped on its budget', () => {
+    expect(renderBootRecoverySummary({
+      ...settled,
+      continued: 0,
+      continuedSessionIds: [],
+      skipped: [],
+      failures: 1,
+      truncated: true,
+    })).toBe('boot recovery: scanned=7 eligible=2 continued=0 skipped={} failed=1 truncated')
   })
 })
 
@@ -468,6 +576,7 @@ describe('BootRecovery pass', () => {
     for (const id of ['budget-a', 'budget-b']) await seed(stack.ctx, header(id), openTurn('work'))
     const report = await passWith(stack, { maxSessions: 1 })
     expect(report).toMatchObject({ continued: 1, truncated: true })
+    expect(stack.notices.at(-1)).toBe('boot recovery: scanned=1 eligible=1 continued=1 skipped={} truncated continued=[budget-a]')
   })
 
   it('keeps two interrupted Sessions independent', async () => {
@@ -480,5 +589,196 @@ describe('BootRecovery pass', () => {
     await Promise.all([...stack.ctx.agents.list()].map(agent => agent.whenIdle()))
     expect(await continuations(stack.ctx, brandString<SessionId>('session-a'))).toHaveLength(1)
     expect(await continuations(stack.ctx, brandString<SessionId>('session-b'))).toHaveLength(1)
+  })
+
+  it('continues a Host-ended turn a later resume stamped with an end seed', async () => {
+    const stack = await freshRoot()
+    const meta = header('session-end-seed')
+    const ended = settledTurn({ kind: 'aborted', reason: { kind: 'disposed' } })
+    await seed(stack.ctx, meta, [...ended, ...offset([endSeed()], ended.length)])
+    const report = await pass(stack)
+    expect(report).toMatchObject({ scanned: 1, candidates: 1, continued: 1, failures: 0 })
+    const agent = stack.ctx.agents.get(meta.id) as Agent
+    await agent.whenIdle()
+    expect(await continuations(stack.ctx, meta.id)).toHaveLength(1)
+  })
+
+  it('continues a Host-ended turn whose start a probe window cannot see', async () => {
+    const stack = await freshRoot()
+    const meta = header('session-long-turn')
+    const ended = longTurn({ kind: 'aborted', reason: { kind: 'disposed' } })
+    await seed(stack.ctx, meta, [...ended, ...offset([endSeed()], ended.length)])
+    const report = await pass(stack)
+    expect(report).toMatchObject({ scanned: 1, candidates: 1, continued: 1, failures: 0 })
+    const agent = stack.ctx.agents.get(meta.id) as Agent
+    await agent.whenIdle()
+    expect(await continuations(stack.ctx, meta.id)).toHaveLength(1)
+  })
+
+  it('continues past the self-check prompt the Host queued as it stopped', async () => {
+    // The production shape: a disposed turn, the queued turn guard, an end seed.
+    const adapter = new MockAdapter([textResponse('self-check'), textResponse('recovered')])
+    const stack = await freshRoot(adapter)
+    const meta = header('session-turn-guard')
+    const ended = settledTurn({ kind: 'aborted', reason: { kind: 'disposed' } })
+    await seed(stack.ctx, meta, [
+      ...ended,
+      ...offset([queuedNextTurn(queuedTurnGuard())], ended.length),
+      ...offset([endSeed()], ended.length + 1),
+    ])
+    const report = await pass(stack)
+    expect(report).toMatchObject({ scanned: 1, candidates: 1, continued: 1, failures: 0 })
+    expect(report.skipped).toEqual([])
+    const agent = stack.ctx.agents.get(meta.id) as Agent
+    await agent.whenIdle()
+    const recorded = await continuations(stack.ctx, meta.id)
+    expect(recorded).toHaveLength(1)
+    expect(recorded[0]?.data.source).toMatchObject({ kind: 'boot-recovery', humanSeq: 3, reason: 'shutdown' })
+    // The queued guard runs first, then the recovery prompt; nothing is lost.
+    expect(adapter.requests).toHaveLength(2)
+  })
+
+  it("leaves a Session whose queued next turn is a person's message alone", async () => {
+    const stack = await freshRoot()
+    const meta = header('session-human-queued')
+    const ended = settledTurn({ kind: 'aborted', reason: { kind: 'disposed' } })
+    await seed(stack.ctx, meta, [...ended, ...offset([queuedNextTurn(queuedHuman())], ended.length)])
+    const report = await pass(stack)
+    expect(report).toMatchObject({ scanned: 1, candidates: 1, continued: 0 })
+    expect(report.skipped).toEqual([{ sessionId: meta.id, reason: 'busy' }])
+    expect(await continuations(stack.ctx, meta.id)).toHaveLength(0)
+    expect(stack.adapter.requests).toHaveLength(0)
+  })
+
+  it('leaves a turn the person cancelled alone', async () => {
+    const stack = await freshRoot()
+    const meta = header('session-user-stop')
+    await seed(stack.ctx, meta, settledTurn({ kind: 'aborted', reason: { kind: 'user' } }))
+    const report = await pass(stack)
+    expect(report).toMatchObject({ candidates: 0, continued: 0 })
+    expect(report.skipped).toEqual([{ sessionId: meta.id, reason: 'settled' }])
+    expect(stack.adapter.requests).toHaveLength(0)
+  })
+
+  it('leaves a completed turn alone even when its window cannot see the start', async () => {
+    const stack = await freshRoot()
+    const meta = header('session-completed-long')
+    const completed = longTurn({ kind: 'completed' })
+    await seed(stack.ctx, meta, [...completed, ...offset([endSeed()], completed.length)])
+    const report = await pass(stack)
+    expect(report).toMatchObject({ candidates: 0, continued: 0 })
+    expect(report.skipped).toEqual([{ sessionId: meta.id, reason: 'settled' }])
+    expect(stack.adapter.requests).toHaveLength(0)
+  })
+
+  it('stays already-continued when the Host stops again after its recovery prompt', async () => {
+    const stack = await freshRoot()
+    const meta = header('session-killed-again')
+    const human = settledTurn({ kind: 'completed' }, 'human request')
+    // A resumed Session whose recovery prompt was killed inside its own turn.
+    await seed(stack.ctx, meta, [
+      ...human,
+      ...offset([{ type: 'turn/start', seq: SessionSeq(0), time: NOW, data: { turn: 2 } }], human.length),
+      ...offset([{
+        type: 'user/message',
+        seq: SessionSeq(0),
+        time: NOW,
+        surfaceOp: 'append',
+        data: createUserMessage({
+          content: [{ type: 'text', text: '<boot_recovery>continue</boot_recovery>' }],
+          source: { kind: 'boot-recovery', humanSeq: 3, reason: 'shutdown' },
+        }),
+      }], human.length + 1),
+      ...offset([{
+        type: 'turn/end',
+        seq: SessionSeq(0),
+        time: NOW,
+        data: { turn: 2, reason: { kind: 'aborted', reason: { kind: 'disposed' } } },
+      }], human.length + 2),
+      ...offset([endSeed()], human.length + 3),
+    ])
+    const report = await pass(stack)
+    expect(report).toMatchObject({ candidates: 1, continued: 0 })
+    expect(report.skipped).toEqual([{ sessionId: meta.id, reason: 'already-continued' }])
+    expect(stack.adapter.requests).toHaveLength(0)
+  })
+
+  it('reports one summary line per pass', async () => {
+    const stack = await freshRoot()
+    await seed(stack.ctx, header('summary-continued'), openTurn('work'))
+    await seed(stack.ctx, header('summary-delegated', { origin: 'subagent' }), openTurn('delegated'))
+    await seed(stack.ctx, header('summary-settled'), settledTurn({ kind: 'completed' }))
+    await pass(stack)
+    expect(stack.notices).toEqual([
+      'boot recovery: scanned=3 eligible=1 continued=1 skipped={settled:1,subagent:1} continued=[summary-continued]',
+    ])
+  })
+
+  it('reports a pass whose continuations all failed', async () => {
+    const stack = await freshRoot()
+    for (const id of ['failure-a', 'failure-b']) await seed(stack.ctx, header(id), openTurn('work'))
+    const failing = new BootRecovery(
+      stack.ctx,
+      async () => ({ error: { code: 'gateway/internal', message: 'no resume', data: {} } } as never),
+      POLICY,
+      () => NOW + 1_000,
+      line => stack.notices.push(line),
+    )
+    const report = await failing.run(new AbortController().signal)
+    expect(report).toMatchObject({ candidates: 2, continued: 0, failures: 2 })
+    expect(stack.notices).toEqual(['boot recovery: scanned=2 eligible=2 continued=0 skipped={} failed=2'])
+  })
+
+  it('reports a pass its boot cancelled between Sessions', async () => {
+    const stack = await freshRoot()
+    for (const id of ['abort-a', 'abort-b']) await seed(stack.ctx, header(id), openTurn('work'))
+    const boot = new AbortController()
+    const recovery = new BootRecovery(
+      stack.ctx,
+      async () => {
+        boot.abort()
+        return { error: { code: 'gateway/internal', message: 'aborted resume', data: {} } } as never
+      },
+      POLICY,
+      () => NOW + 1_000,
+      line => stack.notices.push(line),
+    )
+    const report = await recovery.run(boot.signal)
+    expect(report).toMatchObject({ scanned: 1, candidates: 1, continued: 0, failures: 1, truncated: true })
+    expect(stack.notices).toEqual(['boot recovery: scanned=1 eligible=1 continued=0 skipped={} failed=1 truncated'])
+  })
+
+  it('reports a pass cancelled before its first scan', async () => {
+    const stack = await freshRoot()
+    await seed(stack.ctx, header('grace'), openTurn('work'))
+    const recovery = new BootRecovery(
+      stack.ctx,
+      resumer(stack.ctx),
+      { ...POLICY, delayMs: 60_000 },
+      () => NOW + 1_000,
+      line => stack.notices.push(line),
+    )
+    const boot = new AbortController()
+    const settled = recovery.run(boot.signal)
+    boot.abort()
+    await expect(settled).resolves.toMatchObject({ scanned: 0, continued: 0 })
+    expect(stack.notices).toEqual(['boot recovery: pass cancelled before its first scan'])
+  })
+
+  it('prints the summary on the host console, where the service journal reads it', async () => {
+    const stack = await freshRoot()
+    await seed(stack.ctx, header('console-line'), openTurn('work'))
+    const lines: string[] = []
+    const printed = vi.spyOn(console, 'info').mockImplementation((...args: unknown[]) => {
+      lines.push(args.map(String).join(' '))
+    })
+    try {
+      // No injected sink: the deployment's own default must reach the console.
+      await new BootRecovery(stack.ctx, resumer(stack.ctx), POLICY, () => NOW + 1_000)
+        .run(new AbortController().signal)
+    } finally {
+      printed.mockRestore()
+    }
+    expect(lines).toEqual(['boot recovery: scanned=1 eligible=1 continued=1 skipped={} continued=[console-line]'])
   })
 })

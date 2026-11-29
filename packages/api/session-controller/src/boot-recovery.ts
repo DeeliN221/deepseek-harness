@@ -68,6 +68,8 @@ export interface BootRecoveryReport {
   readonly candidates: number
   /** Sessions that received a recovery prompt. */
   readonly continued: number
+  /** Identities of the continued Sessions, in the order the pass visited them. */
+  readonly continuedSessionIds: readonly SessionId[]
   /** Sessions that were considered and left alone. */
   readonly skipped: readonly BootRecoverySkip[]
   /** Sessions whose recovery failed; a later boot retries them, never this process. */
@@ -129,6 +131,34 @@ export function renderBootRecoveryPrompt(reason: BootRecoveryReason): ContentBlo
 }
 
 /**
+ * Render the single line one pass leaves in the boot log.
+ *
+ * The skip counts are the diagnosis: `scanned` proves the pass ran at all,
+ * `eligible` how many interrupted Sessions it found, and each `reason:count`
+ * names the durable fact that stopped the rest, so a later incident is read
+ * from the journal instead of re-derived from the Session store.
+ * @param report - the settled pass.
+ * @returns one line, without a trailing newline.
+ */
+export function renderBootRecoverySummary(report: BootRecoveryReport): string {
+  const counts = new Map<string, number>()
+  for (const entry of report.skipped) counts.set(entry.reason, (counts.get(entry.reason) ?? 0) + 1)
+  const reasons = [...counts]
+    .sort(([leftReason, leftCount], [rightReason, rightCount]) => leftCount - rightCount
+      || leftReason.localeCompare(rightReason))
+    .map(([reason, count]) => `${reason}:${count}`)
+    .join(',')
+  return `boot recovery: scanned=${report.scanned} eligible=${report.candidates} `
+    + `continued=${report.continued} skipped={${reasons}}`
+    + (report.failures > 0 ? ` failed=${report.failures}` : '')
+    + (report.truncated ? ' truncated' : '')
+    + (report.continuedSessionIds.length > 0 ? ` continued=[${report.continuedSessionIds.join(',')}]` : '')
+}
+
+/** Operator-visible sink for the pass summary; replaceable by direct tests. */
+export type BootRecoveryNotice = (line: string) => void
+
+/**
  * Classify the end of a Session log: its last turn, when the Host ended it.
  *
  * A log is interrupted when its final turn never ended (a killed process) or
@@ -136,7 +166,12 @@ export function renderBootRecoveryPrompt(reason: BootRecoveryReason): ContentBlo
  * cause). Every settlement that expresses a person, the model, or a failure
  * stays ineligible, so a completed, cancelled, blocked, truncated, or failed
  * turn is never reopened.
- * @param events - the Session's durable log.
+ *
+ * The caller may pass only a tail window of the log, which can open inside the
+ * turn it ends. A `turn/end` the Host wrote is self-describing, so it stands
+ * without its `turn/start`: otherwise a turn longer than the window — and every
+ * log a later resume appended a `session/end-seed` to — would read as settled.
+ * @param events - the Session's durable log, or its tail window.
  * @returns the interrupted turn, or undefined when the last turn settled otherwise.
  */
 export function interruptedTurn(events: readonly SessionEvent[]): InterruptedTurn | undefined {
@@ -158,8 +193,8 @@ export function interruptedTurn(events: readonly SessionEvent[]): InterruptedTur
     }
   }
   const tail = events.at(-1)
-  if (tail === undefined || lastStart === undefined) return undefined
-  if (lastStart.seq > lastEndSeq) {
+  if (tail === undefined) return undefined
+  if (lastStart !== undefined && lastStart.seq > lastEndSeq) {
     return { reason: 'interrupted', turn: lastStart.turn, endingSeq: tail.seq, time: tail.time }
   }
   return lastEnd
@@ -299,12 +334,19 @@ export class BootRecovery {
    * @param resolveAgent - the controller's deduplicated resume path.
    * @param policy - resolved deployment policy.
    * @param now - clock, replaceable by direct unit tests.
+   * @param notice - summary sink, replaceable by direct unit tests.
    */
   constructor(
     private readonly ctx: Context,
     private readonly resolveAgent: (sessionId: SessionId) => Promise<ApiSessionAgentResult>,
     private readonly policy: BootRecoveryPolicy,
     private readonly now: () => number = Date.now,
+    private readonly notice: BootRecoveryNotice = (line) => {
+      // The structured boot log, plus the host console: a deployment whose
+      // logger has no console exporter still shows this line in its journal.
+      ctx.logger.info(line)
+      console.info(line)
+    },
   ) {}
 
   /**
@@ -323,6 +365,7 @@ export class BootRecovery {
         await delay(this.policy.delayMs, undefined, { signal, ref: false })
       } catch {
         // A boot cancelled during its grace window runs no recovery at all.
+        this.notice('boot recovery: pass cancelled before its first scan')
         return emptyReport()
       }
     }
@@ -332,16 +375,30 @@ export class BootRecovery {
   /** Visit every stored ordinary Session once and continue what is eligible. */
   private async sweep(signal: AbortSignal): Promise<BootRecoveryReport> {
     const skipped: BootRecoverySkip[] = []
+    const continuedSessionIds: SessionId[] = []
     let scanned = 0
     let candidates = 0
-    let continued = 0
     let failures = 0
+    /** Settle the pass, reporting it once so every exit leaves the same line. */
+    const settle = (truncated: boolean): BootRecoveryReport => {
+      const report: BootRecoveryReport = {
+        scanned,
+        candidates,
+        continued: continuedSessionIds.length,
+        continuedSessionIds,
+        skipped,
+        failures,
+        truncated,
+      }
+      this.notice(renderBootRecoverySummary(report))
+      return report
+    }
     const archived = new Set<string>(this.ctx.workspaceRegistry.archivedSessionIds)
     const records = await this.ctx.sessionQuery.listSessions(signal)
     for (const record of records) {
-      if (signal.aborted) return { scanned, candidates, continued, skipped, failures, truncated: true }
-      if (this.policy.maxSessions > 0 && continued >= this.policy.maxSessions) {
-        return { scanned, candidates, continued, skipped, failures, truncated: true }
+      if (signal.aborted) return settle(true)
+      if (this.policy.maxSessions > 0 && continuedSessionIds.length >= this.policy.maxSessions) {
+        return settle(true)
       }
       scanned += 1
       const sessionId = record.header.id
@@ -380,9 +437,9 @@ export class BootRecovery {
       const outcome = await this.continueSession(sessionId, plan.humanSeq, tail)
       if (outcome === 'failed') failures += 1
       else if (outcome === 'busy') skipped.push({ sessionId, reason: 'busy' })
-      else continued += 1
+      else continuedSessionIds.push(sessionId)
     }
-    return { scanned, candidates, continued, skipped, failures, truncated: false }
+    return settle(false)
   }
 
   /**
@@ -449,7 +506,11 @@ export class BootRecovery {
     }
     // A person or a client that already queued work owns this Session now.
     if (agent.status !== 'idle') return 'busy'
-    if (agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0) return 'busy'
+    // Input this Host's own automation queued — a turn guard, a tool notice —
+    // cannot wake an idle resumed Agent by itself, and the process that queued
+    // it is gone. The recovery prompt takes the queue behind it instead of
+    // yielding to a prompt nobody will ever start.
+    if (pendingHumanInput(agent)) return 'busy'
     try {
       agent.followup(createUserMessage({
         content: renderBootRecoveryPrompt(tail.reason),
@@ -468,7 +529,19 @@ export class BootRecovery {
 
 /** Report an empty pass produced when boot cancels its grace window. */
 function emptyReport(): BootRecoveryReport {
-  return { scanned: 0, candidates: 0, continued: 0, skipped: [], failures: 0, truncated: false }
+  return { scanned: 0, candidates: 0, continued: 0, continuedSessionIds: [], skipped: [], failures: 0, truncated: false }
+}
+
+/**
+ * Whether a person's admitted message is still waiting in one Agent's inbox.
+ *
+ * Only `user` input expresses a person's own request: an idle Agent keeps it
+ * queued until someone wakes it, and the boot pass must not step over it.
+ * @param agent - the Agent the pass just resumed.
+ * @returns whether human input owns the next turn.
+ */
+function pendingHumanInput(agent: Agent): boolean {
+  return [...agent.inbox.nextTurn, ...agent.inbox.nextStep].some(message => message.source.kind === 'user')
 }
 
 /** Human-readable unexpected values for logs. */
