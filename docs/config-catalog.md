@@ -299,7 +299,10 @@ export interface Config {
    * Automatic continuation of the turns a Host stop interrupted. It reopens a
    * Session whose last turn the Host itself ended (crash-orphaned, or aborted
    * with the `disposed` cause) once per process, from the durable log alone, so
-   * a restart no longer waits for a person to type "继续".
+   * a restart no longer waits for a person to type "继续". One human request may
+   * be reopened several times — a second or third restart in the same request
+   * continues too — bounded by `maxPerRequest`, and every reopening after the
+   * first needs the previous one to have made durable progress.
    */
   readonly bootRecovery?: {
     /** Enable the boot pass. @default true */
@@ -313,7 +316,12 @@ export interface Config {
     readonly windowMs?: number
     /** Sessions one pass may continue; zero continues every eligible Session. @default 10 */
     readonly maxSessions?: number
-    /** Recovery prompts one human request may receive; zero disables continuation. @default 1 */
+    /**
+     * Recovery prompts one human request may receive; zero disables
+     * continuation. Every prompt after the first needs the previous one to have
+     * advanced the turn, so a request that keeps dying without progress stops
+     * early instead of restarting forever. @default 3
+     */
     readonly maxPerRequest?: number
   }
 }
