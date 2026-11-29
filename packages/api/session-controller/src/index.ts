@@ -332,18 +332,11 @@ export class SessionController extends TypertRemoteService {
       const recovery = this.bootRecovery
       const boot = new AbortController()
       ctx.effect(() => () => { boot.abort() }, 'session-controller.boot-recovery')
-      void recovery.run(boot.signal).then(
-        (report) => {
-          ctx.logger.info(
-            `boot recovery: scanned ${report.scanned} session(s), ${report.candidates} interrupted, `
-            + `${report.continued} continued, ${report.skipped.length} skipped, ${report.failures} failed`
-            + (report.truncated ? ', stopped on its budget' : ''),
-          )
-        },
-        (error: unknown) => {
-          ctx.logger.warn(`boot recovery: pass failed: ${errorChain(error)}`)
-        },
-      )
+      // The pass reports its own one-line summary, so every exit — including a
+      // boot cancelled before the first scan — leaves the same diagnosis.
+      void recovery.run(boot.signal).catch((error: unknown) => {
+        ctx.logger.warn(`boot recovery: pass failed: ${errorChain(error)}`)
+      })
     }
   }
 
@@ -359,7 +352,15 @@ export class SessionController extends TypertRemoteService {
   recoverInterruptedTurns(signal: AbortSignal): Promise<BootRecoveryReport> {
     const recovery = this.bootRecovery
     if (recovery === undefined) {
-      return Promise.resolve({ scanned: 0, candidates: 0, continued: 0, skipped: [], failures: 0, truncated: false })
+      return Promise.resolve({
+        scanned: 0,
+        candidates: 0,
+        continued: 0,
+        continuedSessionIds: [],
+        skipped: [],
+        failures: 0,
+        truncated: false,
+      })
     }
     return recovery.run(signal)
   }
