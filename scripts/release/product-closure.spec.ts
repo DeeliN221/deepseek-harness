@@ -7,7 +7,7 @@ import { gzipSync } from 'node:zlib'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createProductClosure, snapshotLocator, verifyIntegrity } from './product-closure.ts'
-import { installProduct } from './offline-install.mjs'
+import { installProduct, verifyProduct } from './offline-install.mjs'
 
 const owned: string[] = []
 afterEach(() => { for (const path of owned.splice(0)) rmSync(path, { recursive: true, force: true }) })
@@ -44,8 +44,9 @@ function fixture() {
       version }]))
     writeFileSync(join(artifact, 'entry.tgz'), archive(manifest, code))
   }
-  const build = async () => {
-    writeFileSync(join(repository, 'pnpm-lock.yaml'), JSON.stringify({ packages, snapshots, importers: { 'packages/app': importer } }))
+  const build = async (lockExtra: Record<string, unknown> = {}) => {
+    writeFileSync(join(repository, 'pnpm-lock.yaml'), JSON.stringify({ packages, snapshots, importers: { 'packages/app': importer },
+      ...lockExtra }))
     return createProductClosure({ root: repository, destination: artifact, sourceCommit: 'fixture-source',
       targets: [{ id: 'linux-x64-glibc', platform: 'linux', arch: 'x64', libc: 'glibc' }], fetchBytes: async (url) => {
         const bytes = downloads.get(url); if (!bytes) throw new Error(`fixture official archive missing ${url}`); return bytes
@@ -166,6 +167,15 @@ describe('offline product closure', () => {
     const plan = await f.build(), graph = plan.targets[0]
     expect(Object.keys(graph!.packages)).toHaveLength(3)
     expect(graph!.excluded).toEqual([expect.objectContaining({ name: 'darwin-native' })])
+  })
+  it('rejects a tampered bundled startup observer', async () => {
+    const f = fixture(); f.entry({}, {}); const plan = await f.build()
+    writeFileSync(join(f.artifact, 'startup-observer.mjs'), 'tampered')
+    expect(() => verifyProduct(f.artifact, plan, 'linux-x64-glibc')).toThrow('startup observer digest mismatch')
+  })
+  it('fails closed when the lock records a patch with no workspace patch', async () => {
+    const f = fixture(); f.external('leaf', '1.0.0'); f.entry({ leaf: '1' }, { leaf: '1.0.0' })
+    await expect(f.build({ patchedDependencies: { 'leaf@1.0.0': 'a'.repeat(64) } })).rejects.toThrow('no matching workspace patch')
   })
   it('rejects wrong official integrity before making an installable product plan', async () => {
     const f = fixture(); f.external('leaf', '1.0.0'); f.entry({ leaf: '1' }, { leaf: '1.0.0' })

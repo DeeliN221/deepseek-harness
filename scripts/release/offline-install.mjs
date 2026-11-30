@@ -66,6 +66,7 @@ export function verifyProduct(artifactRoot, plan, targetId) {
   const root = realpathSync(artifactRoot), ids = new Map()
   if (payloadDigest(readFileSync(join(root, 'offline-install.mjs'))) !== plan.installerSha256) throw new Error('Product installer digest mismatch')
   if (plan.lockFile !== 'sources/pnpm-lock.yaml' || payloadDigest(readFileSync(join(root, plan.lockFile))) !== plan.lockSha256) throw new Error('Product source lock digest mismatch')
+  if (payloadDigest(readFileSync(join(root, 'startup-observer.mjs'))) !== plan.observerSha256) throw new Error('Product startup observer digest mismatch')
   for (const node of plan.nodes) {
     if (!/^[a-f0-9]{64}$/.test(node.id) || ids.has(node.id) || !packageName(node.name) || typeof node.version !== 'string') throw new Error('Invalid or duplicate product node')
     ids.set(node.id, node)

@@ -274,13 +274,16 @@ export async function createProductClosure(options: {
                 content.readUInt32LE(4) === (arm ? 0x100000c : 0x1000007)
             if (!format || (binary.kind === 'node-api' && (!binary.napi ||
               binary.napi > Number(process.versions.napi)))) throw new Error(`Native binary format/ABI mismatch: ${base}/${binary.path}`)
-            return { ...binary, bytes: content.length, sha256: bytesSha256(content), formatVerified: true, runtimeLoaded: false }
+            return { ...binary, bytes: content.length, sha256: bytesSha256(content), formatVerified: true, runtimeLoaded: null }
           })
           nativeAudit = { metadataGitHeadAvailable: gitHead !== undefined, prebuildsSha256: bytesSha256(prebuildBytes),
             sourceContractSha256: bytesSha256(sourcePrebuild), sourceContractCommit: sourceCommit, binaryMaterials: binaries }
         }
         let payload = bytes, patchHash: string | undefined, patchFileName: string | undefined
         const patch = patches[base]
+        if (!patch && (locator.includes('patch_hash=') || lock.patchedDependencies?.[base] !== undefined)) {
+          throw new Error(`Frozen patch has no matching workspace patch: ${base}`)
+        }
         if (patch) {
           const patchFile = resolve(root, patch), patchBytes = readFileSync(patchFile)
           patchHash = bytesSha256(patchBytes)
