@@ -20,26 +20,30 @@
  * what names the missing package.
  */
 
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { releaseFamily, type InstalledEntry } from './families.ts'
-import { attempt, capture, isEntry } from './process.ts'
+import { capture, isEntry } from './process.ts'
+import { bytesSha256, PRODUCT_CLOSURE_FILE, type ProductClosure } from './product-closure.ts'
+import { pathToFileURL } from 'node:url'
 import {
-  assertNoOwnRegistryFallback,
-  assertSelfContained,
-  installClosureGaps,
   packedPackages,
-  registryFetches,
   type PackedPackage,
   type RegistrySourced,
 } from './self-contained.ts'
 
 /** What the gate observed, for the release manifest. */
 export interface StartupEvidence {
+  readonly networkIsolation: { readonly method: string; readonly parent: string; readonly current: string }
+  readonly target: string
+  readonly sourceCommit: string
+  readonly productGraphSha256: string
+  readonly requiredPolicyPassed: boolean
+  readonly activation: unknown
   /** Package count the isolated install placed under `node_modules`. */
   readonly installedPackages: number
   /** `--version` the installed executable reported. */
@@ -56,6 +60,10 @@ export interface StartupEvidence {
 
 /** Where a gate run puts its consumer, and what it may leave behind. */
 interface GateOptions {
+  readonly artifactRoot: string
+  readonly target: string
+  readonly networkIsolation: StartupEvidence['networkIsolation']
+  readonly logPath: string
   readonly packages: ReadonlyMap<string, PackedPackage>
   readonly timeoutMs: number
   readonly requestedPort: number | undefined
@@ -72,36 +80,16 @@ interface GateOptions {
  * @returns The child environment.
  */
 export function consumerEnvironment(consumerRoot: string): NodeJS.ProcessEnv {
-  const environment = { ...process.env }
-  delete environment.npm_config_user_agent
-  delete environment.NPM_CONFIG_USER_AGENT
-  delete environment.NODE_OPTIONS
-  delete environment.NODE_PATH
+  const environment: NodeJS.ProcessEnv = { PATH: process.env.PATH, LANG: 'C.UTF-8', TERM: 'dumb' }
+  for (const name of ['HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'TMPDIR']) {
+    const directory = resolve(consumerRoot, name.toLowerCase())
+    mkdirSync(directory, { recursive: true }); environment[name] = directory
+  }
   environment.DSH_HOME = resolve(consumerRoot, '.dsh')
   environment.DSH_AGENTS_HOME = resolve(consumerRoot, '.agents')
   environment.DSH_TELEMETRY_DISABLED = '1'
-  return environment
-}
 
-/**
- * Write the consumer manifest that installs the artifact from its own tarballs.
- *
- * Every shipped package is a `file:` dependency, the entry included: packed
- * manifests declare each other by exact version, so leaving one out would send
- * npm to the registry for it — the failure this gate exists to catch.
- * @param consumerRoot - the throwaway consumer directory.
- * @param packages - the shipped packages by name.
- */
-function writeConsumerManifest(consumerRoot: string, packages: ReadonlyMap<string, PackedPackage>): void {
-  const shipped = [...packages.values()]
-  writeFileSync(join(consumerRoot, 'package.json'), `${JSON.stringify({
-    name: 'dsh-release-startup-gate',
-    version: '0.0.0',
-    private: true,
-    dependencies: Object.fromEntries(shipped.filter(packed => packed.compatible).map(packed => [packed.name, packed.url])),
-    // Keep foreign-platform metadata local without turning those tarballs into required installations.
-    optionalDependencies: Object.fromEntries(shipped.filter(packed => !packed.compatible).map(packed => [packed.name, packed.url])),
-  }, null, 2)}\n`)
+  return environment
 }
 
 /**
@@ -119,7 +107,7 @@ async function freePort(): Promise<number> {
         return
       }
       const { port } = address
-      server.close(() => resolvePort(port))
+      server.close(() =>{  resolvePort(port) })
     })
   })
 }
@@ -128,7 +116,7 @@ async function freePort(): Promise<number> {
 interface RunningProduct {
   readonly child: ChildProcess
   readonly output: () => string
-  readonly stop: () => void
+  readonly stop: () => Promise<void>
 }
 
 /**
@@ -150,25 +138,20 @@ function startProduct(bin: string, cwd: string, env: NodeJS.ProcessEnv, port: nu
   const collect = (chunk: Buffer): void => {
     output += chunk.toString()
   }
-  child.stdout?.on('data', collect)
-  child.stderr?.on('data', collect)
-  const stop = (): void => {
+  child.stdout.on('data', collect)
+  child.stderr.on('data', collect)
+  const stop = async (): Promise<void> => {
     const pid = child.pid
-    if (pid === undefined) return
-    try {
-      // Negative pid signals the whole process group, so a wrapper's children stop too.
-      process.kill(-pid, 'SIGTERM')
-    } catch {
-      child.kill('SIGTERM')
+    if (pid === undefined || child.exitCode !== null || child.signalCode !== null) return
+    const exited = new Promise<void>(done => child.once('exit', () =>{  done() }))
+    const signal = (name: NodeJS.Signals): void => {
+      try { process.kill(-pid, name) } catch { child.kill(name) }
     }
-    setTimeout(() => {
-      try {
-        process.kill(-pid, 'SIGKILL')
-      } catch {
-        // Already gone: the gate's own timeout is the only outcome that matters.
-      }
-    }, 10_000).unref()
+    signal('SIGTERM')
+    const timer = setTimeout(() =>{  signal('SIGKILL') }, 10_000)
+    try { await exited } finally { clearTimeout(timer) }
   }
+
   return { child, output: () => output, stop }
 }
 
@@ -225,38 +208,21 @@ export function failureExcerpt(log: string): string {
  * registry for a name it builds, or the product does not serve.
  */
 async function runGate(entry: InstalledEntry, options: GateOptions): Promise<StartupEvidence> {
-  const consumerRoot = mkdtempSync(join(tmpdir(), 'dsh-startup-gate-'))
-  const environment = consumerEnvironment(consumerRoot)
+  const consumerRoot = mkdtempSync(join(options.keep ? dirname(options.logPath) : tmpdir(), 'dsh-startup-gate-'))
   let product: RunningProduct | undefined
   try {
-    writeConsumerManifest(consumerRoot, options.packages)
-    console.log(`release startup gate: installing ${String(options.packages.size)} tarball(s) into ${consumerRoot}`)
-    const install = attempt('npm', [
-      'install',
-      '--cache', options.npmCache ?? join(consumerRoot, '.npm-cache'),
-      '--no-audit',
-      '--no-fund',
-      '--package-lock=true',
-      '--loglevel=http',
-    ], { cwd: consumerRoot, env: environment })
-    const installLog = `${install.stdout}\n${install.stderr}`
-    writeFileSync(join(consumerRoot, 'install.log'), installLog)
-    if (install.status !== 0) {
-      throw new Error(`release startup gate: npm install exited with ${String(install.status)}:\n${installLog.slice(-4000)}`)
+    const planBytes = readFileSync(join(options.artifactRoot, PRODUCT_CLOSURE_FILE))
+    const plan = JSON.parse(planBytes.toString()) as ProductClosure
+    const installerPath = join(options.artifactRoot, 'offline-install.mjs')
+    if (bytesSha256(readFileSync(installerPath)) !== plan.installerSha256) {
+      throw new Error('Bundled product installer does not match frozen graph')
     }
-
-    const registrySourced = assertNoOwnRegistryFallback(consumerRoot, options.packages)
-    const fetched = registryFetches(installLog)
+    const { installProduct } = await import(pathToFileURL(installerPath).href) as typeof import('./offline-install.mjs')
+    const installed = installProduct(options.artifactRoot, consumerRoot, options.target, plan)
+    const environment = consumerEnvironment(consumerRoot)
+    const registrySourced: readonly RegistrySourced[] = []
     console.log(
-      'release startup gate: the install took every @deepseek-ai package from the artifact'
-      + (registrySourced.length === 0
-        ? ''
-        : `, plus ${String(registrySourced.length)} recorded exception(s) from the registry: ${registrySourced.map(entry => `${entry.name}@${entry.version}`).join(', ')}`),
-    )
-    if (fetched.size > 0) {
-      console.log(`release startup gate: the install fetched ${String(fetched.size)} @deepseek-ai archive(s) from a registry, all recorded exceptions:`)
-      for (const [name, fetch] of fetched) console.log(`  ${name} <- ${fetch.url}`)
-    }
+      `release startup gate: installed ${String(installed.packages)} bundled nodes without a resolver, registry or lifecycle scripts`)
 
     const installedEntry = join(consumerRoot, 'node_modules', ...entry.packageName.split('/'))
     const bin = join(installedEntry, entry.binPath)
@@ -270,7 +236,17 @@ async function runGate(entry: InstalledEntry, options: GateOptions): Promise<Sta
     console.log(`release startup gate: installed ${entry.packageName} reports ${version}`)
 
     const profileEntries = countProfileEntries(bin, options.dumpProfile, consumerRoot, environment)
-    console.log(`release startup gate: the installed artifact composes ${String(profileEntries)} profile entries`)
+    const activationPath = join(consumerRoot, 'startup-activation.json')
+    const observer = join(consumerRoot, 'startup-observer.mjs')
+    if (bytesSha256(readFileSync(join(options.artifactRoot,
+      'startup-observer.mjs'))) !== plan.observerSha256) throw new Error('Bundled startup observer does not match frozen graph')
+    copyFileSync(join(options.artifactRoot, 'startup-observer.mjs'), observer)
+    const home = environment.DSH_HOME
+    if (!home) throw new Error('Consumer harness home is missing')
+    const patches = join(home, 'profiles', options.dumpProfile)
+    mkdirSync(patches, { recursive: true })
+    writeFileSync(join(patches, 'cordis.patch.yml'), JSON.stringify([{ insert: [{ id: 'release-startup-observer', name: observer,
+      config: { output: activationPath, root: consumerRoot } }] }]))
 
     const port = options.requestedPort ?? await freePort()
     const url = `http://127.0.0.1:${String(port)}/`
@@ -296,8 +272,19 @@ async function runGate(entry: InstalledEntry, options: GateOptions): Promise<Sta
     }
     console.log(`release startup gate: ${url} answered 401 without a credential after ${String(readySeconds)}s`)
 
+    const activationDeadline = Date.now() + options.timeoutMs
+    while (!existsSync(activationPath) && Date.now() < activationDeadline &&
+      product.child.exitCode === null) await new Promise(waited => setTimeout(waited, 50))
+    if (!existsSync(activationPath)) {
+      throw new Error(`Release required-plugin settlement was not observed.\n${failureExcerpt(product.output())}`)
+    }
+    const activation = JSON.parse(readFileSync(activationPath, 'utf8')) as { appReady?: boolean; requiredPolicyPassed?: boolean }
+    if (activation.appReady !== true ||
+      activation.requiredPolicyPassed !== true) throw new Error(`Release required-plugin activation failed: ${JSON.stringify(activation)}`)
     return {
-      installedPackages: countInstalledPackages(join(consumerRoot, 'node_modules')),
+      networkIsolation: options.networkIsolation,
+      installedPackages: installed.packages, target: options.target, sourceCommit: plan.sourceCommit,
+      productGraphSha256: bytesSha256(planBytes), requiredPolicyPassed: true, activation,
       version,
       rootStatus: status,
       profileEntries,
@@ -305,7 +292,8 @@ async function runGate(entry: InstalledEntry, options: GateOptions): Promise<Sta
       readySeconds,
     }
   } finally {
-    product?.stop()
+    await product?.stop()
+    if (product) writeFileSync(options.logPath, product.output())
     if (!options.keep) rmSync(consumerRoot, { recursive: true, force: true })
     else console.log(`release startup gate: kept ${consumerRoot}`)
   }
@@ -377,6 +365,7 @@ async function main(): Promise<void> {
       'timeout-ms': { type: 'string' },
       profile: { type: 'string' },
       'npm-cache': { type: 'string' },
+      'isolation-child': { type: 'boolean', default: false },
       'gate-evidence': { type: 'string' },
       keep: { type: 'boolean', default: false },
     },
@@ -392,27 +381,44 @@ async function main(): Promise<void> {
     return
   }
   const root = process.cwd()
+  const evidencePath = resolve(values['gate-evidence'] ?? 'dist/startup-gate.json')
+  mkdirSync(dirname(evidencePath), { recursive: true })
   const directories = values.from.map(directory => resolve(root, directory))
+  if (process.platform !== 'linux') {
+    throw new Error(
+      'Strict offline startup requires the Linux network-isolated runner; foreign target material coverage is not startup verification')
+  }
+  const currentNamespace = readlinkSync('/proc/self/ns/net')
+  if (!values['isolation-child']) {
+    const args = ['--die-with-parent', '--unshare-net', '--ro-bind', '/', '/', '--dev-bind', '/dev', '/dev', '--tmpfs', '/tmp',
+      '--bind', dirname(evidencePath), dirname(evidencePath)]
+    for (const directory of directories) args.push('--ro-bind', directory, directory)
+    args.push('--', process.execPath, ...process.execArgv, ...process.argv.slice(1), '--isolation-child')
+    const result = spawnSync('bwrap', args, { cwd: root, stdio: 'inherit', env: { ...process.env, TMPDIR: '/tmp',
+      HOME: '/tmp/release-executor-home', DSH_RELEASE_PARENT_NETNS: currentNamespace } })
+    if (result.error ||
+      result.status !== 0) throw new Error(`Network-isolated startup refused or failed: ${result.error?.message ?? String(result.status)}`)
+    return
+  }
+  const parentNamespace = process.env.DSH_RELEASE_PARENT_NETNS
+  if (!parentNamespace || parentNamespace === currentNamespace) throw new Error('Offline startup requires a fresh kernel network namespace')
   for (const directory of directories) assertPublishOrderCoverage(directory)
   const packages = packedPackages(directories)
-  const delivered = assertSelfContained(packages, entry.packageName)
-  const gaps = installClosureGaps(packages, entry.packageName)
-  console.log(
-    `release startup gate: ${String(packages.size)} tarball(s) satisfy the install closure;`
-    + ` ${String(gaps.length)} @deepseek-ai package(s) stay registry-sourced by exception`
-    + (delivered.length === 0 ? '' : ` (${delivered.map(gap => gap.name).join(', ')})`),
-  )
+  const [artifactRoot] = directories
+  if (directories.length !== 1 || !artifactRoot || !existsSync(join(artifactRoot,
+    PRODUCT_CLOSURE_FILE))) throw new Error('A single complete product artifact is required; legacy scope-only installs are refused')
+  const report = process.report.getReport() as { header?: { glibcVersionRuntime?: string } }
+  const target = `linux-${process.arch}-${report.header?.glibcVersionRuntime ? 'glibc' : 'musl'}`
 
   const evidence = await runGate(entry, {
-    packages,
+    packages, artifactRoot, target, networkIsolation: { method: 'bwrap-unshare-net', parent: parentNamespace,
+      current: currentNamespace }, logPath: `${evidencePath}.product.log`,
     timeoutMs: Number.parseInt(values['timeout-ms'] ?? '180000', 10),
     requestedPort: values.port === undefined ? undefined : Number.parseInt(values.port, 10),
     keep: values.keep,
     dumpProfile: values.profile ?? 'web',
     npmCache: values['npm-cache'] === undefined ? undefined : resolve(root, values['npm-cache']),
   })
-  const evidencePath = resolve(values['gate-evidence'] ?? 'dist/startup-gate.json')
-  mkdirSync(dirname(evidencePath), { recursive: true })
   writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`)
   console.log(
     `release startup gate: passed — ${String(evidence.installedPackages)} installed package(s),`

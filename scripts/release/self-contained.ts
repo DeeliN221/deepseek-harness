@@ -580,6 +580,9 @@ export function packageVersionFromUrl(url: string): string | undefined {
 
 /** One package of the release manifest, as the artifact ships or sources it. */
 export interface ManifestPackage {
+  /** Schema 2 graph identity preserves versions and peer contexts independently. */
+  readonly id?: string
+  readonly locator?: string
   readonly name: string
   readonly version: string
   readonly fileName: string
@@ -597,7 +600,9 @@ export interface ManifestPackage {
 
 /** The `release-manifest.json` a release artifact ships beside its tarballs. */
 export interface ReleaseManifest {
-  readonly schemaVersion: 1
+  readonly schemaVersion: 1 | 2
+  /** Complete product graph, with per-target material coverage and separate runtime evidence. */
+  readonly closure?: Readonly<Record<string, unknown>>
   readonly product: string
   readonly version: string
   readonly sourceCommit: string

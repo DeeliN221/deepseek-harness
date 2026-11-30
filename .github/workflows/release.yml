@@ -193,6 +193,14 @@ jobs:
       - name: Pack the self-contained release artifact
         run: pnpm run release:pack:selfcontained --family dsh --out dist/dsh-release --concurrency 8
 
+      - name: Prepare offline startup isolation
+        run: |
+          if ! command -v bwrap >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends --yes bubblewrap
+          fi
+          bwrap --version
+
       # The startup gate is the release's necessary condition. A version string
       # and matching checksums say nothing about whether the product serves.
       - name: Gate the release artifact on a real startup
@@ -216,10 +224,7 @@ jobs:
         with:
           name: dsh-release-selfcontained
           path: |
-            dist/dsh-release/*.tgz
-            dist/dsh-release/SHA256SUMS
-            dist/dsh-release/release-manifest.json
-            dist/dsh-release/publish-order.txt
+            dist/dsh-release/**
             dist/startup-gate.json
           if-no-files-found: error
           retention-days: 30
