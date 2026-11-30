@@ -379,6 +379,19 @@ html[data-sidebar-collapsed='true'] .dshsn-toolsWrap[data-wide='false'] {
   max-height: none;
 }
 
+/* rail 只有 56px：0.2.14 新加的「成就 + 上下文洞察」整组是横向 inline-flex，
+   放进 rail 会把这行撑宽，把折叠按钮挤出可视区（折叠后点不回去）。rail 下隐藏该组，
+   展开后自动恢复；折叠态仍保留插件入口与工具行本来的一组。 */
+html[data-sidebar-collapsed='true'] .dshsn-lead {
+  display: none;
+}
+
+/* 第二行的「工作区 / 智能体团队」分段开关在 56px rail 里会把中文竖排成两列，
+   既占地方又不可读；折叠态直接收起，展开后恢复。 */
+html[data-sidebar-collapsed='true'] .dshsn-switch {
+  display: none;
+}
+
 html[data-sidebar-collapsed='true'] .dshsn-tools {
   flex: 0 0 auto;
   flex-wrap: nowrap;
