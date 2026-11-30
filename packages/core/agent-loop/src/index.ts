@@ -25,7 +25,8 @@ import type {
   ModelSelectionProjectionState,
   InboxState,
 } from '@deepseek-ai/dsh-agent'
-import { modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
+import { agentEvents, modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
+import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
 import { errorChain, type ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { interruptedTurnClosers, SessionLogOffset, SessionPreparation } from '@deepseek-ai/dsh-session'
 import type { Session, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
@@ -485,6 +486,8 @@ export class AgentLoop extends Service implements AgentFactory {
     this.ownership.signal.addEventListener('abort', onFactoryTeardown, { once: true })
 
     let machine: AgentDriver | undefined
+    // Scopes a provider minted while constructing; a constructor that throws leaves them to this factory.
+    const mintedScopes: Scope[] = []
     let releaseDriverListener: (() => void) | undefined
     let bindExecution: AgentExecution | undefined
     let detachSession: (() => void) | undefined
@@ -587,7 +590,18 @@ export class AgentLoop extends Service implements AgentFactory {
       unfollowOwner = ownerCtx.effect(function* () {
         const created = machine = lease === undefined
           ? new ReactLoopAgent(loopCtx, id, agentOptions, session, projections, lastTurn, abort.signal)
-          : lease.create({ ctx: loopCtx, id, options: agentOptions, session, projections, lastTurn })
+          : lease.create({
+            ctx: loopCtx,
+            runtime: {
+              createScope: (key) => {
+                const minted = createScope(loopCtx, key)
+                mintedScopes.push(minted)
+                return minted
+              },
+              agentEvents: agent => agentEvents(loopCtx, agent),
+            },
+            id, options: agentOptions, session, projections, lastTurn,
+          })
         machineReady.resolve()
         // Adopt the scope on its original fiber so it cannot unload before teardown.
         // A loop already unloading during minting owns the provisional scope itself.
@@ -612,6 +626,11 @@ export class AgentLoop extends Service implements AgentFactory {
       untrack()
       callerSignal?.removeEventListener('abort', onCallerAbort)
       this.ownership.signal.removeEventListener('abort', onFactoryTeardown)
+      // A scope minted by a driver whose construction failed has no teardown owner yet.
+      if (machine === undefined) {
+        // allSettled waits for every scope; construction failure stays primary afterwards.
+        await Promise.allSettled(mintedScopes.map(minted => minted.dispose()))
+      }
       await stored?.handle.close().catch((_closeError: unknown) => {
         // Initialization failure remains primary when releasing the acquired handle fails.
       })

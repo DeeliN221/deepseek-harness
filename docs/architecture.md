@@ -107,7 +107,7 @@ turn/end
 
 `turn/*`, `step/*`, `system/message`, `user/message`, `assistant/message`, `assistant/attempt`, and `tool/*` are durable session events; the rest are live extension points across three domains. `agent/assistant-stream` publishes process-local start, transient chunk, and end frames. The loop commits the complete compact stream as one message or log-only attempt before a committed end frame, and the Web Session-follow adapter is the live event's only remote consumer. `agent/pre-step`, `agent/request`, `llm/stream`, and the three `tools/*` events are waterfalls, whose listeners must call `next()` to delegate; `agent/turn-stopping` is serial and has no `next()`.
 
-Factory setup follows SessionStore entry and `session/created`, preceding `agent/created`; closing events commit before removal.
+Setup follows `session/created`, precedes `agent/created`; closing events precede removal. External drivers use [Host capabilities](subsystems/core.md#creation-and-ownership).
 
 One inbox feeds the driver; injected context waits for a waking message. `Agent.resumePending()` wakes persisted input through that same driver without inserting a message, including a wake held behind maintenance. AgentLoop’s durable `inbox` projection exposes pending input without live Agents.
 

@@ -6,7 +6,8 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { Scope, Scoped } from '@deepseek-ai/dsh-scope'
+import type { Scope, Scoped, ScopeKey } from '@deepseek-ai/dsh-scope'
+import type { AgentEventDispatch } from './dispatch.ts'
 import type { ModelSelectionProjectionState } from './model-selection.ts'
 import type {
   LlmAttemptId, LlmCallConfig, LlmFailure, MessageId, ReasoningEffortId, ResolvedRetryPolicy, StreamChunk,
@@ -51,9 +52,35 @@ export interface AgentDriver extends Agent {
   readonly scope: Scope
 }
 
+/**
+ * Host-owned scope and event routing for one driver. A driver must use these
+ * instead of its own copies of the scope and agent packages: a scope tag from
+ * a foreign module copy is not recognized by the Host, so the Host's registries
+ * receive that driver's tools, prompt sections and listeners as global
+ * contributions instead of routing them to this Host's agent.
+ */
+export interface AgentDriverRuntime {
+  /**
+   * Mint the driver's registration scope on the Host's registries.
+   * The factory disposes it if driver construction throws; otherwise the
+   * driver's `scope` is unwound by the factory at teardown.
+   * @param key - the driver itself, the exact routing identity of its scope.
+   * @returns the scope whose registrations the Host routes to `key`.
+   */
+  createScope(key: ScopeKey): Scope
+  /**
+   * Build the fused dispatcher that routes agent events to `agent`'s scope.
+   * @param agent - the driver whose scope was minted by {@link createScope}.
+   * @returns the dispatcher over the Host's event registry.
+   */
+  agentEvents(agent: Agent): AgentEventDispatch
+}
+
 /** Prepared inputs for synchronous driver construction; readers perform no I/O. */
 export interface AgentDriverInput {
   readonly ctx: Context
+  /** Host scope and event capability; a driver that cannot use it must fail before allocating anything. */
+  readonly runtime: AgentDriverRuntime
   readonly id: SessionId
   readonly options: AgentOptions
   readonly session: Session

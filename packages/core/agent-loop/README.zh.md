@@ -29,7 +29,7 @@ kind: "package-reference"
 
 ### 选择完整 Agent 驱动器
 
-编程入口的 `AgentOptions.execution: 'acp'` 选择已注册的完整 Agent 驱动器，替代 `ReactLoopAgent`，同时保留 Session 写入者所有权、setup、发布、回滚与释放。驱动构造器接收已准备的投影读取函数，不执行 I/O 或消费排队输入。恢复依据持久化绑定；缺少绑定仍为原生，显式冲突或缺少 ACP 提供方会拒绝，不启动原生模型循环。外部驱动器拥有协议恢复能力，也可暴露只读归档。
+编程入口的 `AgentOptions.execution: 'acp'` 选择已注册的完整 Agent 驱动器，替代 `ReactLoopAgent`，同时保留 Session 写入者所有权、setup、发布、回滚与释放。驱动构造器接收已准备的投影读取函数及 Host 的作用域与事件能力（`input.runtime`），不执行 I/O 或消费排队输入。恢复依据持久化绑定；缺少绑定仍为原生，显式冲突或缺少 ACP 提供方会拒绝，不启动原生模型循环。外部驱动器拥有协议恢复能力，也可暴露只读归档。
 
 ### 配置声明式 agent
 

@@ -52,6 +52,8 @@ interface AgentHandle {
 
 `AgentFactory` 是注册表背后的创建接口：循环经 `ctx.agents.setFactory()` 注册其工厂，因此消费方使用 `ctx.agents` 时无需依赖具体循环包。注册表把创建选项和调用方 Context 传给工厂；调用方 Context 拥有返回句柄的生命周期。确切的 `create`/`resume` 签名及回滚约定见下方[生成区块](#ctxagents--agentregistry)。
 
+外部 `AgentDriverProvider` 接收 `AgentDriverInput.runtime`，即 Host 所有的 `AgentDriverRuntime` 能力。`createScope(driver)` 创建驱动器的 `Scope`；`agentEvents(driver)` 创建其作用域事件分发器。驱动器使用这两个操作，不从自身安装的包导入作用域或事件工厂。构造器失败时，AgentFactory 等待已创建作用域全部清理完毕再拒绝创建；已发布驱动器返回的作用域按正常工厂生命周期清理。[AgentDriverInput 声明](../../packages/core/agent/src/runtime-types.ts) 定义完整输入契约。
+
 <a id="the-agent-handle"></a>
 
 ## Agent 句柄

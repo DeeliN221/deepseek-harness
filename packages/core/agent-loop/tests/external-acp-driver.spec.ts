@@ -4,11 +4,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { agentEvents, type AgentDriverProvider, type AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
+import type { AgentDriverProvider, AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { createScope } from '@deepseek-ai/dsh-scope'
-import { AssistantStreamAccumulator, BlockAssembler, createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { AssistantStreamAccumulator, BlockAssembler, createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { appendPluginRecord, type SessionId } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 
@@ -19,7 +18,7 @@ const driverSource = process.env['DSH_ACP_DRIVER_SOURCE']
 it.skipIf(driverSource === undefined)('persists real ACP driver output and restores it as an archive without replaying prompts', async () => {
   const modulePath = driverSource!
   const { createAcpDriverProvider } = await import(modulePath) as {
-    createAcpDriverProvider(dependencies: Record<string, unknown>): AgentDriverProvider
+    createAcpDriverProvider: (dependencies: Record<string, unknown>) => AgentDriverProvider
   }
   const ctx = new Context()
   const root = await mkdtemp(join(tmpdir(), 'dsh-real-acp-driver-'))
@@ -52,7 +51,7 @@ it.skipIf(driverSource === undefined)('persists real ACP driver output and resto
       return () => { listener = undefined }
     },
     manager: { prompt, waitForTurn: async () => {}, cancel },
-    runtime: { createScope, agentEvents, AssistantStreamAccumulator, BlockAssembler, createAssistantMessage, appendPluginRecord },
+    runtime: { AssistantStreamAccumulator, BlockAssembler, createAssistantMessage, createToolResultMessage, appendPluginRecord },
   })
   ctx.agents.registerDriver('acp', provider)
   const frames: AssistantStreamFrame[] = []
@@ -85,7 +84,9 @@ it.skipIf(driverSource === undefined)('persists real ACP driver output and resto
   activeBinding = undefined
   const resumed = await ctx.agents.resume({ resumeSessionId: id })
   expect(resumed.agent.model.current()).toMatchObject({ execution: 'acp', displayName: 'Claude' })
-  expect(() => resumed.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'do not replay' }], source: { kind: 'user' } }))).toThrow('readonly archive')
+  expect(() => {
+    resumed.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'do not replay' }], source: { kind: 'user' } }))
+  }).toThrow('此对话仅保留历史记录，请新建对话继续。')
   expect(prompt).toHaveBeenCalledTimes(2)
   const restored = resumed.agent.session.snapshotEvents()
   expect(restored.slice(0, events.length)).toEqual(events)

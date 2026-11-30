@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.16/external-agent-host-runtime/guide.md
+/:
+  en: 53a796dee99b9bb9
+  zh: b6e41c7a5645852d
+/external-acp-drivers-use-the-host-runtime:
+  en: ec32a2e15b39cf7d
+  zh: 5796ab32118b44c9
+/external-acp-drivers-use-the-host-runtime/change:
+  en: 6dcad37d742aa87e
+  zh: ae4aaa188dce608d
+/external-acp-drivers-use-the-host-runtime/migration:
+  en: d0ebd8284fcccfe7
+  zh: 074bcba9d8c13b94
