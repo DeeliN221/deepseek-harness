@@ -26,13 +26,14 @@ import { packFamilyMembers } from './pack.ts'
 import { releaseFamily } from './families.ts'
 import { capture, isEntry, runConcurrent } from './process.ts'
 import { PUBLISH_ORDER_FILE } from './tarball.ts'
+import { createProductClosure, PRODUCT_CLOSURE_FILE, type ProductClosure } from './product-closure.ts'
+import { verifyProduct } from './offline-install.mjs'
 import {
   assertSelfContained,
   installClosureGaps,
   packedPackages,
   publishOrder,
   readPackedDirectory,
-  type PackedPackage,
   type ReleaseManifest,
 } from './self-contained.ts'
 
@@ -134,7 +135,9 @@ async function fillClosure(root: string, destination: string, entryName: string)
   const added: string[] = []
   try {
     for (;;) {
-      const gaps = installClosureGaps(packedPackages([destination]), entryName)
+      const packages = packedPackages([destination])
+      const gaps = [...new Map([...packages.keys()].flatMap(name => installClosureGaps(packages, name)).map(gap => [gap.name,
+        gap])).values()]
       const shippable = gaps.filter(gap => gap.exception === undefined)
       if (shippable.length === 0) return added
       let progressed = false
@@ -195,11 +198,10 @@ function writePublishOrder(
  * @returns The manifest entries, in filename order, and the manifest's own digest pair.
  */
 function writeChecksums(destination: string): { entries: { fileName: string; bytes: number; sha256: string }[]; sumsSha256: string } {
-  const tarballs = readdirSync(destination).filter(name => name.endsWith('.tgz')).sort()
-  const entries = tarballs.map((fileName) => {
-    const path = join(destination, fileName)
-    return { fileName, bytes: statSync(path).size, sha256: sha256(path) }
-  })
+  const files = readdirSync(destination, { recursive: true }).map(String).filter(name =>
+    !['SHA256SUMS', 'release-manifest.json'].includes(name) && statSync(join(destination, name)).isFile()).sort()
+  const entries = files.map(fileName => ({ fileName: fileName.replaceAll('\\', '/'), bytes: statSync(join(destination, fileName)).size,
+    sha256: sha256(join(destination, fileName)) }))
   const sumsPath = join(destination, 'SHA256SUMS')
   writeFileSync(sumsPath, `${entries.map(entry => `${entry.sha256}  ${entry.fileName}`).join('\n')}\n`)
   chmodSync(sumsPath, 0o644)
@@ -216,53 +218,46 @@ function writeManifest(
   destination: string,
   options: { version: string; sourceCommit: string; entryName: string; gateEvidence: string | undefined; product: string },
 ): string {
+  const planPath = join(destination, PRODUCT_CLOSURE_FILE)
+  if (!existsSync(planPath)) throw new Error('Product closure is missing; old scope-only artifacts cannot be finalized')
+  const plan = JSON.parse(readFileSync(planPath, 'utf8')) as ProductClosure
+  if (plan.sourceCommit !== options.sourceCommit) throw new Error('Product closure source commit changed')
+  const graphSha256 = sha256(planPath)
+  for (const target of plan.targets) verifyProduct(destination, plan, target.id)
+  const evidence = options.gateEvidence === undefined ? undefined : JSON.parse(readFileSync(options.gateEvidence, 'utf8')) as {
+    productGraphSha256?: string
+    sourceCommit?: string
+    target?: string
+    rootStatus?: number
+    requiredPolicyPassed?: boolean
+    networkIsolation?: { method?: string; parent?: string; current?: string }
+    activation?: { appReady?: boolean; requiredPolicyPassed?: boolean; externalModules?: unknown[] }
+  }
+  if (evidence && (evidence.productGraphSha256 !== graphSha256 || evidence.sourceCommit !== options.sourceCommit ||
+    evidence.rootStatus !== 401 || evidence.requiredPolicyPassed !== true
+    || evidence.networkIsolation?.method !== 'bwrap-unshare-net' || !evidence.networkIsolation.parent ||
+      !evidence.networkIsolation.current || evidence.networkIsolation.parent === evidence.networkIsolation.current
+    || evidence.activation?.appReady !== true || evidence.activation.requiredPolicyPassed !== true ||
+      !Array.isArray(evidence.activation.externalModules) || evidence.activation.externalModules.length !== 0
+    ||
+      !plan.targets.some(target => target.id === evidence.target))) {
+    throw new Error('Startup evidence does not prove this exact isolated product graph')
+  }
+  if (options.gateEvidence) copyFileSync(options.gateEvidence, join(destination, 'startup-gate.json'))
   const checksums = writeChecksums(destination)
-  const packages: PackedPackage[] = readPackedDirectory(destination)
-  const byFileName = new Map(packages.map(packed => [packed.fileName, packed]))
-  const gaps = installClosureGaps(new Map(packages.map(packed => [packed.name, packed])), options.entryName)
-  const evidence = options.gateEvidence === undefined
-    ? undefined
-    : JSON.parse(readFileSync(options.gateEvidence, 'utf8')) as { registrySourced?: { name: string; version: string; reason: string }[] }
-  // The closure names the exceptions the manifests ask for; the gate names the ones
-  // the install actually took from a registry, which includes a shipped package's
-  // own optional platform prebuilts. The manifest publishes the union.
-  const exceptions = new Map<string, { name: string; version: string; reason: string }>()
-  for (const gap of gaps) {
-    if (gap.exception === undefined) continue
-    exceptions.set(gap.name, { name: gap.name, version: gap.exception.version, reason: gap.exception.reason })
-  }
-  for (const found of evidence?.registrySourced ?? []) {
-    exceptions.set(found.name, { name: found.name, version: found.version, reason: found.reason })
-  }
-  const registryExceptions = [...exceptions.values()].sort((left, right) => left.name.localeCompare(right.name))
   const manifest: ReleaseManifest = {
-    schemaVersion: 1,
-    product: options.product,
-    version: options.version,
-    sourceCommit: options.sourceCommit,
-    buildTime: new Date().toISOString(),
-    packageCount: checksums.entries.length,
+    schemaVersion: 2, product: options.product, version: options.version, sourceCommit: options.sourceCommit,
+    buildTime: new Date().toISOString(), packageCount: plan.nodes.length,
     totalBytes: checksums.entries.reduce((total, entry) => total + entry.bytes, 0),
-    sha256SumsFile: 'SHA256SUMS',
-    sha256SumsSha256: checksums.sumsSha256,
-    selfContained: true,
-    registryExceptions,
-    verification: {
-      buildGate: 'pnpm run build:official',
-      acceptance: options.gateEvidence === undefined ? null : JSON.parse(readFileSync(options.gateEvidence, 'utf8')) as unknown,
-    },
-    packages: checksums.entries.map((entry) => {
-      const packed = byFileName.get(entry.fileName)
-      if (packed === undefined) throw new Error(`${entry.fileName} has no readable manifest`)
-      return {
-        name: packed.name,
-        version: packed.version,
-        fileName: entry.fileName,
-        bytes: entry.bytes,
-        sha256: entry.sha256,
-        source: 'artifact' as const,
-      }
-    }),
+    sha256SumsFile: 'SHA256SUMS', sha256SumsSha256: checksums.sumsSha256,
+    selfContained: evidence !== undefined, registryExceptions: [],
+    closure: { fileName: PRODUCT_CLOSURE_FILE, sha256: graphSha256, installer: 'offline-install.mjs',
+      installerSha256: plan.installerSha256, lockSha256: plan.lockSha256,
+      targets: plan.targets.map(target => ({ id: target.id, packages: Object.keys(target.packages).length, materialVerified: true,
+        startup: evidence?.target === target.id ? evidence : null })) },
+    verification: { buildGate: 'pnpm run build:official', acceptance: evidence ?? null, payloadFiles: checksums.entries.length },
+    packages: plan.nodes.map(node => ({ id: node.id, locator: node.locator, name: node.name, version: node.version,
+      fileName: node.artifact, bytes: node.bytes, sha256: node.sha256, source: 'artifact' })),
   }
   const path = join(destination, 'release-manifest.json')
   writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`)
@@ -286,6 +281,7 @@ async function main(): Promise<void> {
       out: { type: 'string' },
       concurrency: { type: 'string' },
       'source-commit': { type: 'string' },
+      'source-cache': { type: 'string' },
       'gate-evidence': { type: 'string' },
       'manifest-only': { type: 'boolean', default: false },
     },
@@ -304,8 +300,10 @@ async function main(): Promise<void> {
     family.verifyBuildArtifacts(root)
     const members = await packFamilyMembers(root, family, destination, concurrency)
     const added = await fillClosure(root, destination, entry.packageName)
-    assertSelfContained(packedPackages([destination]), entry.packageName)
-    console.log(`release pack self-contained: ${String(members.length)} ${family.id} tarball(s) + ${String(added.length)} closure tarball(s) in ${destination}`)
+    await createProductClosure({ root, destination, sourceCommit, sourceCache: resolve(root,
+      values['source-cache'] ?? 'dist/release-source-cache') })
+    console.log(
+      `release pack self-contained: ${String(members.length)} ${family.id} tarball(s) + ${String(added.length)} closure tarball(s) in ${destination}`)
   }
   // Written in both modes: a manifest-only run over an existing artifact still
   // owns the order file, because the defect this step fixes ships in that file.

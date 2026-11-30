@@ -4,10 +4,9 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { AgentModel, type Agent, type AgentDriver, type AgentDriverInput } from '@deepseek-ai/dsh-agent'
+import { AgentModel, type Agent, type AgentDriver, type AgentDriverCapabilities, type AgentDriverInput } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { createScope } from '@deepseek-ai/dsh-scope'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { Session, type SessionId } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
@@ -24,7 +23,7 @@ function archiveDriver(input: AgentDriverInput): AgentDriver {
     cancel: vi.fn(), whenIdle: async () => {},
     runMaintenance: task => task(new AbortController().signal),
   }
-  const scope = createScope(input.ctx, driver)
+  const scope = input.runtime.createScope(driver)
   return driver
 }
 
@@ -35,6 +34,78 @@ async function harness() {
   await ctx.plugin(AgentLoop, { agents: [] })
   return ctx
 }
+
+function declaredDriver(declared: () => AgentDriverCapabilities | undefined) {
+  return (input: AgentDriverInput): AgentDriver => {
+    const driver = archiveDriver(input)
+    Object.defineProperty(driver, 'capabilities', { get: declared, configurable: true })
+    return driver
+  }
+}
+
+it('snapshots Host-tool support from the constructed driver, not later mutation', async () => {
+  const ctx = await harness()
+  const mutableDeclaration = { hostTools: true }
+  let declared: AgentDriverCapabilities | undefined = mutableDeclaration
+  const readCapabilities = vi.fn(() => declared)
+  ctx.agents.registerDriver('acp', { create: declaredDriver(readCapabilities) })
+  const afterSetup = await ctx.agents.create({
+    sessionId: brandString<SessionId>('declared-true'),
+    agentOptions: { execution: 'acp' },
+    setup: async () => {
+      mutableDeclaration.hostTools = false
+      declared = { hostTools: false }
+      await Promise.resolve()
+    },
+  })
+  expect(ctx.agents.supportsHostTools(afterSetup.agent)).toBe(true)
+  mutableDeclaration.hostTools = true
+  declared = mutableDeclaration
+  expect(ctx.agents.supportsHostTools(afterSetup.agent)).toBe(true)
+  mutableDeclaration.hostTools = false
+  expect(ctx.agents.supportsHostTools(afterSetup.agent)).toBe(true)
+  declared = undefined
+  expect(ctx.agents.supportsHostTools(afterSetup.agent)).toBe(true)
+  expect(readCapabilities).toHaveBeenCalledTimes(1)
+  await afterSetup.dispose()
+  expect(ctx.agents.supportsHostTools(afterSetup.agent)).toBe(false)
+
+  for (const value of [undefined, {}, { hostTools: false }] as const) {
+    declared = value
+    const external = await ctx.agents.create({
+      sessionId: brandString<SessionId>(`declared-${JSON.stringify(value) ?? 'absent'}`),
+      agentOptions: { execution: 'acp' },
+      setup: () => { declared = { hostTools: true } },
+    })
+    expect(ctx.agents.supportsHostTools(external.agent)).toBe(false)
+    declared = { hostTools: true }
+    expect(ctx.agents.supportsHostTools(external.agent)).toBe(false)
+    await external.dispose()
+  }
+})
+
+it('declares Host tools for native agents created or resumed despite an unbound execution', async () => {
+  const ctx = new Context()
+  const root = await mkdtemp(join(tmpdir(), 'dsh-driver-host-tools-'))
+  onTestFinished(async () => {
+    await ctx.fiber.dispose()
+    await rm(root, { recursive: true, force: true })
+  })
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(JsonlSessionPersistence, { root })
+  await ctx.plugin(AgentLoop, { agents: [] })
+  const id = brandString<SessionId>('native-host-tools')
+  const created = await ctx.agents.create({ sessionId: id, agentOptions: {} })
+  expect(ctx.agents.executionOf(created.agent.session)).toBeUndefined()
+  expect(ctx.agents.supportsHostTools(created.agent)).toBe(true)
+  // An untouched blank has no durable log; record a real legacy model selection without a model call.
+  created.agent.model.select({ provider: 'mock', model: 'legacy' })
+  await created.dispose()
+  const resumed = await ctx.agents.resume({ resumeSessionId: id })
+  expect(ctx.agents.executionOf(resumed.agent.session)).toBeUndefined()
+  expect(ctx.agents.supportsHostTools(resumed.agent)).toBe(true)
+  await resumed.dispose()
+})
 
 it.each([undefined, 'llm'] as const)('leaves native session logs unbound with execution %s', async (execution) => {
   const ctx = await harness()
@@ -91,6 +162,144 @@ it('rolls back an external driver when setup fails and releases its provider lis
   const canceled = vi.mocked(failedDriver.cancel).mock.calls.length
   await owner.dispose()
   expect(failedDriver.cancel).toHaveBeenCalledTimes(canceled)
+})
+
+it('disposes a scope minted by a driver whose construction then throws, before rejecting creation', async () => {
+  const ctx = await harness()
+  let disposals = 0
+  const owner = await ctx.plugin(Object.assign((inner: Context) => {
+    inner.agents.registerDriver('acp', {
+      create(input) {
+        const minted = input.runtime.createScope({})
+        minted.ctx.effect(function* () { yield () => { disposals++ } }, 'test.minted')
+        throw new Error('constructor failed after mint')
+      },
+    })
+  }, { inject: ['agents'] }))
+  onTestFinished(() => owner.dispose())
+  const id = brandString<SessionId>('external-constructor-failure')
+  await expect(ctx.agents.create({ sessionId: id, agentOptions: { execution: 'acp' } })).rejects.toThrow('constructor failed after mint')
+  expect(disposals).toBe(1)
+  expect(ctx.agents.get(id)).toBeUndefined()
+  expect(ctx.sessions.get(id)).toBeUndefined()
+})
+
+it.each(['capabilities', 'hostTools'] as const)('disposes the minted scope when the %s getter throws, then allows a normal retry', async (property) => {
+  const ctx = await harness()
+  const id = brandString<SessionId>(`capability-getter-${property}`)
+  const original = new Error(`readonly-${property}-getter-failed`)
+  let faulty = true
+  let sequence = 0
+  const disposed: number[] = []
+  const cleanupStarted = Promise.withResolvers<undefined>()
+  const cleanupRelease = Promise.withResolvers<undefined>()
+  onTestFinished(() => { cleanupRelease.resolve(undefined) })
+  const published: Agent[] = []
+  ctx.on('agent/created', ({ agent }) => { if (agent.id === id) published.push(agent) })
+  ctx.agents.registerDriver('acp', {
+    create(input) {
+      const attempt = ++sequence
+      const driver = archiveDriver(input)
+      driver.scope.ctx.effect(function* () {
+        yield async () => {
+          if (attempt === 1) {
+            cleanupStarted.resolve(undefined)
+            await cleanupRelease.promise
+          }
+          disposed.push(attempt)
+        }
+      }, 'capability-getter.scope')
+      if (faulty) {
+        if (property === 'capabilities') {
+          Object.defineProperty(driver, 'capabilities', { get() { throw original } })
+        } else {
+          const capabilities = { get hostTools(): boolean { throw original } }
+          Object.defineProperty(driver, 'capabilities', { value: capabilities })
+        }
+      }
+      return driver
+    },
+  })
+  let rejected = false
+  const outcome = ctx.agents.create({ sessionId: id, agentOptions: { execution: 'acp' } })
+    .then(() => undefined, (error: unknown) => error)
+    .finally(() => { rejected = true })
+  await cleanupStarted.promise
+  try {
+    await new Promise<undefined>(resolve => setImmediate(() => { resolve(undefined) }))
+    expect(rejected).toBe(false)
+  } finally {
+    cleanupRelease.resolve(undefined)
+  }
+  const failure = await outcome
+  expect(failure).toBe(original)
+  expect(disposed).toEqual([1])
+  expect(published).toHaveLength(0)
+  expect(ctx.agents.get(id)).toBeUndefined()
+  expect(ctx.sessions.get(id)).toBeUndefined()
+  faulty = false
+  const retried = await ctx.agents.create({ sessionId: id, agentOptions: { execution: 'acp' } })
+  expect(ctx.agents.get(id)).toBe(retried.agent)
+  await retried.dispose()
+  expect(disposed).toEqual([1, 2])
+})
+
+it('waits for every minted scope to quiesce before rejecting with the constructor error', async () => {
+  const ctx = await harness()
+  const firstGate = Promise.withResolvers<undefined>()
+  const secondGate = Promise.withResolvers<undefined>()
+  const entered: string[] = []
+  const finished: string[] = []
+  const owner = await ctx.plugin(Object.assign((inner: Context) => {
+    inner.agents.registerDriver('acp', {
+      create(input) {
+        const first = input.runtime.createScope({})
+        const second = input.runtime.createScope({})
+        first.ctx.effect(function* () {
+          yield async () => {
+            entered.push('first')
+            await firstGate.promise
+            finished.push('first')
+          }
+        }, 'test.first')
+        const disposeFirst = first.dispose.bind(first)
+        first.dispose = async () => {
+          await disposeFirst()
+          throw new Error('first cleanup failed')
+        }
+        second.ctx.effect(function* () {
+          yield async () => {
+            entered.push('second')
+            await secondGate.promise
+            finished.push('second')
+          }
+        }, 'test.second')
+        throw new Error('constructor failed after two mints')
+      },
+    })
+  }, { inject: ['agents'] }))
+  onTestFinished(() => owner.dispose())
+  const id = brandString<SessionId>('external-two-mints')
+  let settled = false
+  const outcome = ctx.agents.create({ sessionId: id, agentOptions: { execution: 'acp' } })
+    .then(() => new Error('created'), (error: unknown) => error)
+    .finally(() => { settled = true })
+
+  await vi.waitFor(() => { expect([...entered].sort()).toEqual(['first', 'second']) })
+  firstGate.resolve(undefined)
+  try {
+    await vi.waitFor(() => { expect(finished).toEqual(['first']) })
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(settled).toBe(false)
+  } finally {
+    secondGate.resolve(undefined)
+  }
+  const error = await outcome
+  expect(error).toBeInstanceOf(Error)
+  expect((error as Error).message).toBe('constructor failed after two mints')
+  expect(finished).toEqual(['first', 'second'])
+  expect(ctx.agents.get(id)).toBeUndefined()
+  expect(ctx.sessions.get(id)).toBeUndefined()
 })
 
 it('rejects ACP creation without a provider and rejects seeded execution conflicts', async () => {

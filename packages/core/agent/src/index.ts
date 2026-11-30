@@ -216,6 +216,7 @@ interface AgentEntry {
   readonly id: SessionId
   readonly agent: Agent
   readonly carrier: Scoped<Agent>
+  readonly hostTools: boolean
   announced: boolean
   announcing: boolean
   detachRequested: boolean
@@ -531,12 +532,14 @@ export class AgentRegistry extends Service {
    * returned detach closure into its pre-installed composite teardown before
    * calling {@link announce}. Ordinary callers use {@link register}.
    * @param agent - the prepared, unpublished agent.
+   * @param metadata - registration facts captured by the caller; omitted
+   *   `hostTools` means the agent does not support Host tools.
    * @returns an idempotent closure that removes this exact entry and emits
    *   `agent/disposed` with listener failures contained. When called from a
    *   `agent/created` listener, removal and disposal wait until the serial
    *   creation dispatch settles.
    */
-  enter(agent: Agent): () => void {
+  enter(agent: Agent, metadata: { readonly hostTools?: boolean } = {}): () => void {
     const id = agent.id
     if (id !== agent.session.id) {
       throw new Error(`agent id "${id}" does not match session id "${agent.session.id}"`)
@@ -549,6 +552,7 @@ export class AgentRegistry extends Service {
       id,
       agent,
       carrier,
+      hostTools: metadata.hostTools === true,
       announced: false,
       announcing: false,
       detachRequested: false,
@@ -644,6 +648,17 @@ export class AgentRegistry extends Service {
    */
   get(id: SessionId): Agent | undefined {
     return this.store.get(id)?.agent
+  }
+
+  /**
+   * Whether a live agent was registered with Host-tool support.
+   * @param agent - the exact agent to check.
+   * @returns true only when `agent` is the live entry and its registration
+   *   declared Host-tool support; unregistered, stale or undeclared agents are false.
+   */
+  supportsHostTools(agent: Agent): boolean {
+    const entry = this.store.get(agent.id)
+    return entry !== undefined && entry.agent === agent && entry.hostTools
   }
 
   /**

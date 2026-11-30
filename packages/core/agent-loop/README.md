@@ -29,7 +29,7 @@ Mount `dsh-agent-loop` in any composition that should run agents. It supplies th
 
 ### Select a full-Agent driver
 
-Programmatic `AgentOptions.execution: 'acp'` selects the registered full-Agent driver instead of `ReactLoopAgent`, while preserving Session writer ownership, setup, publication, rollback and disposal. The driver constructor receives prepared projection readers and must not perform I/O or consume queued input. Resume uses the durable binding; absent binding remains native, and an explicit conflict or missing ACP provider rejects without starting the native model loop. The external driver owns protocol recovery and may expose a read-only archive.
+Programmatic `AgentOptions.execution: 'acp'` selects the registered full-Agent driver instead of `ReactLoopAgent`, while preserving Session writer ownership, setup, publication, rollback and disposal. The driver constructor receives prepared projection readers and the Host's scope and event capability (`input.runtime`), and must not perform I/O or consume queued input. Resume uses the durable binding; absent binding remains native, and an explicit conflict or missing ACP provider rejects without starting the native model loop. The external driver owns protocol recovery and may expose a read-only archive.
 
 ### Configure declarative agents
 

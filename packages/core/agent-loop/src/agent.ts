@@ -6,6 +6,7 @@
 
 import type {
   AgentDriver,
+  AgentDriverCapabilities,
   AgentCancelCause,
   AgentEventDispatch,
   AgentOptions,
@@ -118,7 +119,8 @@ export class ReactLoopAgent implements AgentDriver {
   /** The agent-scoped registration boundary; the lifecycle owner unwinds it after the driver exits. */
   readonly scope: Scope
   readonly ctx: Context
-
+  /** The native loop executes Host tools and consumes Host prompt guidance. */
+  readonly capabilities: AgentDriverCapabilities = { hostTools: true }
   /** Fused dispatcher, built once in the constructor so hot-path dispatches never allocate. */
   private readonly dispatch: AgentEventDispatch
 

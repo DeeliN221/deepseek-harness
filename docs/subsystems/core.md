@@ -50,6 +50,8 @@ interface AgentHandle {
 
 `AgentFactory` is the creation interface behind the registry: the loop registers its factory via `ctx.agents.setFactory()`, so consumers use `ctx.agents` without depending on the concrete loop package. The registry passes creation options and the caller Context to the factory; the caller Context owns the returned handle's lifetime. The exact `create`/`resume` signatures and rollback contracts are in the [generated section](#ctxagents--agentregistry) below.
 
+An external `AgentDriverProvider` receives `AgentDriverInput.runtime`, the Host-owned `AgentDriverRuntime` capability. `createScope(driver)` mints the driver's `Scope`; `agentEvents(driver)` creates its scoped event dispatcher. Drivers use these operations instead of importing their own scope or event factories. The AgentFactory drains scopes minted during a failed constructor before rejecting creation; a published driver's returned scope follows normal factory teardown. The [AgentDriverInput declaration](../../packages/core/agent/src/runtime-types.ts) owns the complete input contract.
+
 ## The agent handle
 
 `Agent` is the surface every plugin (UI, hooks, orchestrators) programs against; `ctx.agents.get(id)` returns it, and the [initiator scope](#initiating-agent) carries it. The concrete implementation is package-internal to dsh-agent-loop; nothing outside the loop depends on it. The unified `send` method exposes target and wakeup routing directly; `followup`, `steer`, and `inject` are fixed-preset aliases.

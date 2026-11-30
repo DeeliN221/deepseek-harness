@@ -29,7 +29,7 @@ kind: "package-reference"
 
 ### 完整 Agent 驱动器
 
-`registerDriver('acp', provider)` 注册同步的完整 `AgentDriver` 构造器，`acquireDriver()` 保持其提供方生命周期；提供方卸载会等待现有 Agent 生命周期完成拆除。ACP 会话记录 `execution/bound`；缺少绑定代表原生或旧会话，ACP 提供方缺失或绑定冲突会明确拒绝。外部引擎确认真实模型 ID 和显示名后，才通过 `execution/model-confirmed` 更新共享选择投影；此注册不会创建 LLM 适配器。
+`registerDriver('acp', provider)` 注册同步的完整 `AgentDriver` 构造器，`acquireDriver()` 保持其提供方生命周期。构造器接收 Host 的 `input.runtime`（`createScope`、`agentEvents`），必须只通过它创建作用域并路由事件，不得使用自带的 scope 或 agent 包副本；构造器在抛出前已创建的作用域由工厂释放。提供方卸载会等待现有 Agent 生命周期完成拆除。ACP 会话记录 `execution/bound`；缺少绑定代表原生或旧会话，ACP 提供方缺失或绑定冲突会明确拒绝。外部引擎确认真实模型 ID 和显示名后，才通过 `execution/model-confirmed` 更新共享选择投影；此注册不会创建 LLM 适配器。
 
 ### 创建或恢复 agent
 
