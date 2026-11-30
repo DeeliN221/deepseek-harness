@@ -30,8 +30,9 @@ Mount this function plugin beside Connection and Credentials. It also injects `c
 | Field | Default | Meaning |
 |---|---|---|
 | `cookieMaxAgeDays` | `30` | Absolute browser and API Cookie lifetime in days |
+| `instanceLabel` | (empty) | Label appended to every Cookie name this instance mints and reads, so instances behind one authority keep separate sessions; empty keeps the authority-only name |
 
-Configure `printUrl` and `openBrowser` on the WebApp runtime, not this plugin. Authentication remains available without startup publication.
+Configure `printUrl` and `openBrowser` on the WebApp runtime, not this plugin. Authentication remains available without startup publication. The Cookie name is the authority hash alone; with `instanceLabel` it gains a `-<label>` suffix, so two instances serving one authority no longer overwrite each other's session in one browser.
 
 A root request carrying the launch-token query is handled by the original token exchange: successful `GET /` returns 303 with a Cookie and redirects to `./`; invalid credentials return 401. Requests on other paths continue to their route owner. When WebApp collects entries after readiness, this plugin appends its process token to the supplied base URL while preserving its authority, path, and other query fields. The contributed entry is eligible for automatic opening. Token neither reads WebApp services nor owns printing, readiness, or the native browser opener.
 
