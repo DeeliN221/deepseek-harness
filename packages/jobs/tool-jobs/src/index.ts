@@ -2,11 +2,14 @@
  * Model-facing `job_output`, `job_list`, and `job_kill` tools over
  * `ctx.jobs`. Loading the plugin attaches the controller required by
  * producers. It also delivers completions the model has not already
- * collected to the owning agent: injected into a busy owner's next step, or
- * opening a turn on an idle one under the default `wakeup` delivery, unbounded
- * unless `maxConsecutiveWakes` caps it per owner. A notice carries the job's
- * output and result when it fits `inlineOutputBytes`, and `job_output`
- * withdraws a notice still pending.
+ * collected to the owning non-subagent, non-archived agent: injected into a
+ * busy owner's next step, or opening a turn on an idle one under the default
+ * `wakeup` delivery (capped at 3 consecutive wakes by default unless
+ * `maxConsecutiveWakes` overrides it, or disabled with `autoDelivery: false`).
+ * Delivery records a durable `job/callback` pending intent first, confirms
+ * `delivered` only after `sessions.flush` acknowledges persistence, and
+ * withdraws pending notices when `job_output` collects them. An owner whose
+ * provider cannot `resumePending` keeps idle notices pending with a diagnostic.
  * @module @deepseek-ai/dsh-tool-jobs
  */
 
@@ -17,21 +20,33 @@ import type { ContextFormed, MessageId } from '@deepseek-ai/dsh-llm'
 import { TextRetainer } from '@deepseek-ai/dsh-output-retention'
 import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
-import type { JobId } from '@deepseek-ai/dsh-jobs'
-import type { JobEvent, JobView, JobRead } from '@deepseek-ai/dsh-jobs'
+import type { JobId, JobEvent, JobView, JobRead } from '@deepseek-ai/dsh-jobs'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-session-projection'
+import type {} from '@deepseek-ai/dsh-workspace'
 import { publicJob, renderModelDelta, statusLine } from './render.ts'
 import type { PublicJobSnapshot } from './render.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import {
+  classifyJobCallback,
+  isMessageInInbox,
+  isMessageInTarget,
+  jobCallbackProjectionDefinition,
+  type JobCallbackDeliveryMode,
+  type JobCallbackEntry,
+} from './callback-projection.ts'
+
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    'tool-jobs': { kind: 'tool-jobs' } & ContextFormed
+    'tool-jobs': { kind: 'tool-jobs'; readonly jobId?: JobId } & ContextFormed
   }
 }
 
 export const name = 'tool-jobs'
-export const inject = ['tools', 'jobs', 'systemPrompt']
+export const inject = ['tools', 'jobs', 'systemPrompt', 'sessions', 'sessionProjections']
 
 /**
  * How an uncollected completion reaches an owner that is already idle: `wakeup`
@@ -46,15 +61,16 @@ export interface Config {
   waitTimeoutMs?: number
   /** Hard cap on any single wait; a larger model-supplied `timeout_ms` is clamped down to it (default 10min). */
   maxWaitTimeoutMs?: number
+  /** Whether automatic completion-notice delivery on settlement is enabled (default true). */
+  autoDelivery?: boolean
   /** Whether a completion opens a turn on an idle owner (default `wakeup`). */
   completionDelivery?: CompletionDelivery
   /**
    * Turns one owner may have opened by completion wakes before the next
-   * notice degrades to injection, reset by any user-authored input. Absent by
-   * default: every idle completion wakes its owner. Set it to bound the
-   * self-exciting chain where a woken turn starts the job whose completion
-   * wakes it again, at the cost of notices past the cap waiting silently for
-   * the next user input.
+   * notice degrades to injection, reset by any user-authored input
+   * (default 3). Set it to adjust the bound on the self-exciting chain where
+   * a woken turn starts the job whose completion wakes it again, at the cost
+   * of notices past the cap waiting silently for the next user input.
    */
   maxConsecutiveWakes?: number
   /**
@@ -69,8 +85,9 @@ export interface Config {
 export const Config: z<Config> = z.object({
   waitTimeoutMs: z.number().min(1).default(30_000),
   maxWaitTimeoutMs: z.number().min(1).default(600_000),
+  autoDelivery: z.boolean().default(true),
   completionDelivery: z.union(['quiet', 'wakeup'] as const).default('wakeup'),
-  maxConsecutiveWakes: z.number().min(1),
+  maxConsecutiveWakes: z.number().min(1).default(3),
   inlineOutputBytes: z.natural().default(2048),
 })
 
@@ -219,14 +236,17 @@ function presentJobCall(title: string, kind: 'read' | 'execute', rawInput?: stri
   return { card: 'generic', title, kind, ...rawInput !== undefined ? { rawInput } : {} }
 }
 
-/** A completion notice not yet logged; see the `pending` map in {@link apply}. */
-interface PendingNotice {
-  readonly owner: NonNullable<JobView['owner']>
-  readonly messageId: MessageId
-  /** Whether the notice carries `held`; otherwise `job_output` returns it. */
-  readonly inline: boolean
-  /** The consuming read taken at settlement, absent when the read stayed in the registry. */
-  readonly held?: string
+function isSubagentSession(session: Session): boolean {
+  return session.header.origin === 'subagent' || session.header.parentSession !== undefined
+}
+
+function isArchivedSession(ctx: Context, sessionId: SessionId): boolean {
+  const archived = ctx.get('workspaceRegistry')?.archivedSessionIds
+  if (archived === undefined) return false
+  for (const id of archived) {
+    if (id === sessionId) return true
+  }
+  return false
 }
 
 /** The consuming read as the model sees it: the delta, then the result once, then the status line. */
@@ -238,50 +258,57 @@ function readBody(read: JobRead): { text: string; job: PublicJobSnapshot } {
   return { text, job: publicJob(read.job) }
 }
 
-export function apply(ctx: Context, config: Config): void {
+export async function apply(ctx: Context, config: Config): Promise<void> {
   const waitDefault = config.waitTimeoutMs ?? 30_000
   const waitCap = config.maxWaitTimeoutMs ?? 600_000
+  const autoDelivery = config.autoDelivery ?? true
   const delivery = config.completionDelivery ?? 'wakeup'
-  const wakeBudget = config.maxConsecutiveWakes
+  const wakeBudget = config.maxConsecutiveWakes ?? 3
   const inlineBytes = config.inlineOutputBytes ?? 2048
+
+  if (waitDefault > waitCap) {
+    throw new Error(`tool-jobs: waitTimeoutMs (${waitDefault}) exceeds maxWaitTimeoutMs (${waitCap})`)
+  }
+  // A budget is a count of turns: a fraction never names a turn, and
+  // `Infinity` would spell an "unbounded" that finite budgets forbid.
+  if (!Number.isSafeInteger(wakeBudget) || wakeBudget < 1) {
+    throw new Error(`tool-jobs: maxConsecutiveWakes (${wakeBudget}) must be a positive whole number of turns`)
+  }
+
+  let disposed = false
+  ctx.on('dispose', () => {
+    disposed = true
+  })
+
+  const callbacksProjection = await ctx.sessionProjections.register(jobCallbackProjectionDefinition)
+  if (disposed) {
+    await callbacksProjection.dispose()
+    return
+  }
 
   // Turns this plugin opened on each owner since that owner last consumed
   // human input. Keyed by the exact Agent, so a same-session replacement
   // starts with a full budget.
   const spentWakes = new WeakMap<Agent, number>()
-  if (waitDefault > waitCap) {
-    throw new Error(`tool-jobs: waitTimeoutMs (${waitDefault}) exceeds maxWaitTimeoutMs (${waitCap})`)
-  }
-  // A budget is a count of turns: a fraction never names a turn, and
-  // `Infinity` would spell an "unbounded" that omitting the field already means.
-  if (wakeBudget !== undefined && !Number.isSafeInteger(wakeBudget)) {
-    throw new Error(`tool-jobs: maxConsecutiveWakes (${wakeBudget}) must be a whole number of turns`)
-  }
+  // Callbacks this exact Agent instance has already been woken for, preventing duplicate wakes.
+  const dispatchedInProcess = new WeakMap<Agent, Set<JobId>>()
+  // Receipts appended whose flush was not acknowledged; retried by flushing only, never re-appended.
+  const unflushedReceipts = new WeakMap<Agent, Set<JobId>>()
+  const recoveringAgents = new WeakSet<Agent>()
+  // Agents inside their `agent/created` dispatch: not registered yet, but already ours to drive.
+  const creatingAgents = new WeakSet<Agent>()
+  const warnedMissingResume = new WeakSet<Agent>()
 
-  // Each completion notice until the model receives its output. A notice
-  // whose job wrote at most `inlineOutputBytes` took the consuming read at
-  // settlement. When the complete notice fits, it carries that read until it
-  // is logged as a `user/message`; a notice claimed by a step that is then
-  // rejected or cancelled leaves the read for `job_output`. Otherwise
-  // `job_output` returns the held read. `job_output` also withdraws a notice
-  // still pending, which would only repeat its result.
-  const pending = new Map<JobId, PendingNotice>()
-
-  if (delivery === 'wakeup' && wakeBudget !== undefined) {
-    ctx.on('agent/inbox/claimed', ({ agent, message }) => {
-      // Claiming is the point the human's input actually enters a step; a notice
-      // this plugin itself queued must not refill the budget it just spent.
-      if (message.source.kind === 'user') spentWakes.delete(agent)
-    })
-  }
-  ctx.on('session/event', (session, event) => {
-    if (event.type !== 'user/message' || event.data.source.kind !== 'tool-jobs') return
-    for (const [id, notice] of pending) {
-      if (notice.messageId !== event.data.id || notice.owner !== session.id) continue
-      // A logged notice keeps only a read it did not carry, for `job_output`.
-      if (notice.inline || notice.held === undefined) pending.delete(id)
+  const markAgentJob = (map: WeakMap<Agent, Set<JobId>>, agent: Agent, jobId: JobId): void => {
+    let set = map.get(agent)
+    if (set === undefined) {
+      set = new Set<JobId>()
+      map.set(agent, set)
     }
-  })
+    set.add(jobId)
+  }
+  const hasAgentJob = (map: WeakMap<Agent, Set<JobId>>, agent: Agent, jobId: JobId): boolean =>
+    map.get(agent)?.has(jobId) ?? false
 
   const outputLimits = new WeakMap<ToolExecution, number>()
   ctx.on('tools/pre-execute', (exec, next) => {
@@ -353,6 +380,217 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
 
+  const chooseDeliveryMode = (owner: Agent): JobCallbackDeliveryMode => {
+    if (delivery === 'wakeup' && owner.status === 'idle') {
+      const spent = spentWakes.get(owner) ?? 0
+      if (spent < wakeBudget) return 'followup'
+    }
+    return 'inject'
+  }
+
+  const isCurrentOwner = (owner: Agent): boolean =>
+    !disposed && (creatingAgents.has(owner) || ctx.get('agents')?.get(owner.id) === owner)
+
+  // A false or throwing flush is never a durable confirmation; the entry stays pending for a later retry.
+  const flushOwner = async (owner: Agent, jobId: JobId): Promise<boolean> => {
+    try {
+      return await ctx.sessions.flush(owner.session)
+    } catch (error: unknown) {
+      ctx.logger.warn(`tool-jobs: session flush failed for ${jobId}: ${String(error)}`)
+      return false
+    }
+  }
+
+  const supportsResume = (owner: Agent): boolean => {
+    if (typeof owner.resumePending === 'function') return true
+    if (!warnedMissingResume.has(owner)) {
+      warnedMissingResume.add(owner)
+      ctx.logger.warn(`tool-jobs: agent ${owner.id} cannot resume pending inbox work; idle completion notices stay pending until it can`)
+    }
+    return false
+  }
+
+  // Wakes the driver for an already durable, receipted next-turn notice, at most once per Agent and job.
+  const wakeOwner = (owner: Agent, jobId: JobId, messageId: MessageId): void => {
+    if (hasAgentJob(dispatchedInProcess, owner, jobId)) return
+    if (!autoDelivery || delivery !== 'wakeup' || !isCurrentOwner(owner) || owner.status !== 'idle') return
+    if (isSubagentSession(owner.session) || isArchivedSession(ctx, owner.id)) return
+    if ((spentWakes.get(owner) ?? 0) >= wakeBudget) return
+    if (!isMessageInTarget(callbacksProjection.stateOf(owner.session), messageId, 'next-turn')) return
+    if (!supportsResume(owner)) return
+    markAgentJob(dispatchedInProcess, owner, jobId)
+    spentWakes.set(owner, (spentWakes.get(owner) ?? 0) + 1)
+    try {
+      owner.resumePending?.()
+    } catch (error: unknown) {
+      ctx.logger.warn(`tool-jobs: resumePending failed for ${jobId}: ${String(error)}`)
+    }
+  }
+
+  const confirmDelivered = async (
+    owner: Agent,
+    entry: JobCallbackEntry,
+    deliveryMode: JobCallbackDeliveryMode,
+    wake: boolean,
+  ): Promise<void> => {
+    if (!await flushOwner(owner, entry.jobId)) return
+    if (!isCurrentOwner(owner)) return
+    const latest = callbacksProjection.stateOf(owner.session).callbacks[entry.jobId]
+    if (latest === undefined || latest.status !== 'pending') return
+    if (classifyJobCallback(callbacksProjection.stateOf(owner.session), entry.jobId) === 'inbox-canceled') {
+      owner.session.append('job/callback', {
+        jobId: latest.jobId, owner: latest.owner, status: 'canceled', messageId: latest.messageId,
+        reason: 'inbox-canceled', canceledAt: Date.now(),
+      })
+      await flushOwner(owner, entry.jobId)
+      return
+    }
+    owner.session.append('job/callback-delivered', {
+      jobId: entry.jobId,
+      owner: entry.owner,
+      messageId: entry.messageId,
+      deliveryMode,
+      ...(latest.held !== undefined ? { held: latest.held } : {}),
+      deliveredAt: Date.now(),
+    })
+    if (!await flushOwner(owner, entry.jobId)) markAgentJob(unflushedReceipts, owner, entry.jobId)
+    if (wake && deliveryMode === 'followup') wakeOwner(owner, entry.jobId, entry.messageId)
+  }
+
+  const processCallbackEntry = async (owner: Agent, jobId: JobId): Promise<void> => {
+    if (!isCurrentOwner(owner)) return
+    const state = callbacksProjection.stateOf(owner.session)
+    const entry = state.callbacks[jobId]
+    if (entry === undefined || entry.status !== 'pending') return
+    const kind = classifyJobCallback(state, jobId)
+    switch (kind) {
+      case 'absent':
+      case 'confirmed':
+      case 'canceled':
+        return
+      case 'inbox-canceled': {
+        owner.session.append('job/callback', {
+          jobId: entry.jobId,
+          owner: entry.owner,
+          status: 'canceled',
+          messageId: entry.messageId,
+          reason: 'inbox-canceled',
+          canceledAt: Date.now(),
+        })
+        await flushOwner(owner, jobId)
+        return
+      }
+      case 'consumed-unconfirmed': {
+        // Already consumed: only the receipt is missing; never enqueue or wake.
+        await confirmDelivered(owner, entry, entry.deliveryMode, false)
+        return
+      }
+      case 'enqueued-unconfirmed': {
+        // The durable inbox lane is the truth; the intent's predicted mode may be stale after a lane change.
+        const actualMode: JobCallbackDeliveryMode = isMessageInTarget(state, entry.messageId, 'next-turn') ? 'followup' : 'inject'
+        await confirmDelivered(owner, entry, actualMode, actualMode === 'followup')
+        return
+      }
+      case 'intent-only': {
+        if (!autoDelivery || isSubagentSession(owner.session) || isArchivedSession(ctx, owner.id)) return
+        if (entry.message === undefined) return
+        const message = entry.message
+        const mode = chooseDeliveryMode(owner)
+        if (mode === 'followup' && !supportsResume(owner)) return
+        try {
+          if (mode === 'followup') owner.send(message, 'next-turn', false)
+          else owner.inject(message)
+        } catch (error: unknown) {
+          // `send` splices durably before returning; a throw after the splice must not enqueue the same id twice.
+          if (!isMessageInInbox(callbacksProjection.stateOf(owner.session), message.id)) throw error
+          ctx.logger.warn(`tool-jobs: enqueue reported an error after the inbox splice for ${jobId}: ${String(error)}`)
+        }
+        await confirmDelivered(owner, entry, mode, mode === 'followup')
+      }
+    }
+  }
+
+  // Receipted next-turn notices still parked in the inbox: the receipt is durable, only the wake is owed.
+  const wakeableReceipts = (owner: Agent): readonly JobCallbackEntry[] => {
+    const state = callbacksProjection.stateOf(owner.session)
+    return Object.values(state.callbacks).filter(entry =>
+      entry.status === 'delivered'
+      && entry.deliveryMode === 'followup'
+      && !entry.consumed
+      && isMessageInTarget(state, entry.messageId, 'next-turn'))
+  }
+
+  const recoverOwnerCallbacks = async (owner: Agent): Promise<void> => {
+    if (recoveringAgents.has(owner) || !isCurrentOwner(owner)) return
+    const state = callbacksProjection.stateOf(owner.session)
+    const retryReceipts = [...unflushedReceipts.get(owner) ?? []]
+    const recoverableIds: JobId[] = []
+    for (const entry of Object.values(state.callbacks)) {
+      if (entry.status === 'pending') recoverableIds.push(entry.jobId)
+    }
+    if (recoverableIds.length === 0 && retryReceipts.length === 0 && wakeableReceipts(owner).length === 0) return
+    recoveringAgents.add(owner)
+    try {
+      await ctx.jobs.runAgentDeliveryTransaction(owner, async () => {
+        for (const id of retryReceipts) {
+          let ok = false
+          try {
+            ok = await ctx.sessions.flush(owner.session)
+          } catch {
+            ok = false
+          }
+          if (ok) unflushedReceipts.get(owner)?.delete(id)
+        }
+        for (const id of recoverableIds) {
+          await processCallbackEntry(owner, id)
+        }
+        // Same drive path as a fresh receipt: no re-insert, no extra receipt; wakeOwner dedupes per Agent and job.
+        for (const entry of wakeableReceipts(owner)) {
+          wakeOwner(owner, entry.jobId, entry.messageId)
+        }
+      })
+    } finally {
+      recoveringAgents.delete(owner)
+    }
+  }
+
+  const scheduleRecovery = (owner: Agent): void => {
+    void recoverOwnerCallbacks(owner).catch((error: unknown) => {
+      ctx.logger.warn(`tool-jobs: callback recovery failed for session "${owner.id}": ${String(error)}`)
+    })
+  }
+
+  ctx.on('agent/inbox/claimed', ({ agent, message }) => {
+    // Claiming is the point the human's input actually enters a step; a notice
+    // this plugin itself queued must not refill the budget it just spent.
+    if (message.source.kind === 'user') spentWakes.delete(agent)
+    scheduleRecovery(agent)
+  })
+
+  ctx.on('agent/inbox/inserted', ({ agent }) => {
+    scheduleRecovery(agent)
+  })
+
+  // Creation and resume drive the same recovery transaction; this listener must not await idleness or its owner's disposal.
+  ctx.on('agent/created', async ({ agent }) => {
+    if (disposed) return
+    creatingAgents.add(agent)
+    try {
+      await recoverOwnerCallbacks(agent)
+    } catch (error: unknown) {
+      ctx.logger.warn(`tool-jobs: creation-time callback recovery failed for session ${agent.id}: ${String(error)}`)
+    } finally {
+      creatingAgents.delete(agent)
+    }
+  })
+
+  ctx.on('session/event', (session) => {
+    const owner = ctx.get('agents')?.get(session.id)
+    if (owner !== undefined && owner.session === session) {
+      scheduleRecovery(owner)
+    }
+  })
+
   // A busy owner is injected: the notice waits in its next-step inbox, which
   // the turn cannot close over, so jobs settling together cost one step. An
   // idle owner is woken instead, because an undelivered notice is a completion
@@ -369,12 +607,15 @@ export function apply(ctx: Context, config: Config): void {
    * @param event - the settlement to announce.
    */
   const deliverSettlement = (event: SettledEvent): void => {
-    if (event.cause === 'teardown' || event.job.owner === undefined) return
+    if (!autoDelivery || disposed || event.cause === 'teardown' || event.job.owner === undefined) return
     // The destination is the agent registered for the owner session now. An
     // owned job needed the agent registry to start, so the registry is only
     // absent here when it left before settlement — and then no inbox is left.
     const owner = ctx.get('agents')?.get(event.job.owner)
     if (owner === undefined) return
+    if (isSubagentSession(owner.session) || isArchivedSession(ctx, owner.id)) return
+    const currentState = callbacksProjection.stateOf(owner.session)
+    if (currentState.callbacks[event.job.id] !== undefined) return
     // A stream longer than the bound cannot fit, so the read stays in the
     // registry. A read whose result makes the notice too long is held for
     // `job_output`, whose result the tool pipeline bounds and spills.
@@ -391,30 +632,50 @@ export function apply(ctx: Context, config: Config): void {
         kind: 'tool-jobs',
         form: 'notice',
         summary: completionSummary(event.job),
+        jobId: event.job.id,
       },
     })
-    pending.set(event.job.id, {
-      owner: event.job.owner, messageId: message.id, inline: inline !== undefined, ...held === undefined ? {} : { held },
+    const intendedMode = chooseDeliveryMode(owner)
+    // Append the durable whole-post-state pending intent synchronously before
+    // any await so a flush right after settlement sees both `job/settled` and
+    // the intent together.
+    owner.session.append('job/callback', {
+      jobId: event.job.id,
+      owner: event.job.owner,
+      status: 'pending',
+      message,
+      deliveryMode: intendedMode,
+      inline: inline !== undefined,
+      ...(held === undefined ? {} : { held }),
+      createdAt: Date.now(),
     })
-    if (delivery === 'wakeup' && owner.status === 'idle') {
-      if (wakeBudget === undefined) {
-        owner.followup(message)
-        return
-      }
-      const spent = spentWakes.get(owner) ?? 0
-      if (spent < wakeBudget) {
-        spentWakes.set(owner, spent + 1)
-        owner.followup(message)
-        return
-      }
-    }
-    owner.inject(message)
+    void ctx.jobs.runAgentDeliveryTransaction(owner, async () => {
+      await processCallbackEntry(owner, event.job.id)
+    }).catch((error: unknown) => {
+      ctx.logger.warn(`tool-jobs: completion delivery failed for job "${event.job.id}": ${String(error)}`)
+    })
   }
 
   ctx.jobs.events.subscribe({ owners: 'scope' }, (event) => {
     if (event.type === 'removed') {
       killedByModel.delete(event.job.id)
-      pending.delete(event.job.id)
+      if (event.job.owner !== undefined) {
+        const owner = ctx.get('agents')?.get(event.job.owner)
+        if (owner !== undefined) {
+          const entry = callbacksProjection.stateOf(owner.session).callbacks[event.job.id]
+          if (entry !== undefined && entry.status !== 'canceled' && !entry.consumed) {
+            owner.inbox.remove(entry.messageId)
+            owner.session.append('job/callback', {
+              jobId: event.job.id,
+              owner: entry.owner,
+              status: 'canceled',
+              messageId: entry.messageId,
+              reason: 'removed',
+              canceledAt: Date.now(),
+            })
+          }
+        }
+      }
       return
     }
     if (event.type !== 'settled') return
@@ -525,12 +786,31 @@ export function apply(ctx: Context, config: Config): void {
         const body = readBody(jobs.read(id, exec.agent?.id))
         // This result carries any settlement the released wait suppressed.
         if (releasedBy !== undefined) suppressedSettlements.delete(id)
-        const notice = pending.get(id)
-        if (notice !== undefined) {
-          pending.delete(id)
-          // This result covers everything the pending notice reports.
-          ctx.get('agents')?.get(notice.owner)?.inbox.remove(notice.messageId)
-          body.text = `${notice.held ?? ''}${body.text}`
+        if (agent !== undefined) {
+          const entry = callbacksProjection.stateOf(agent.session).callbacks[id]
+          if (entry !== undefined) {
+            const unconsumedPending = entry.status === 'pending' && !entry.consumed
+            // An inline notice's copy is spent once it is consumed; any other held output stays owed until collected.
+            const owedHeld = entry.status !== 'canceled' && entry.held !== undefined
+              && (entry.inline !== true || (entry.status === 'delivered' && !entry.consumed))
+            const unconsumedDelivered = entry.status === 'delivered' && !entry.consumed
+            if (unconsumedPending || unconsumedDelivered || owedHeld) {
+              // This result covers everything the notice reports; an unconsumed notice
+              // is withdrawn from the agent now registered for the owner session.
+              if (!entry.consumed) ctx.get('agents')?.get(entry.owner)?.inbox.remove(entry.messageId)
+              agent.session.append('job/callback', {
+                jobId: id,
+                owner: entry.owner,
+                status: 'canceled',
+                messageId: entry.messageId,
+                reason: 'collected',
+                canceledAt: Date.now(),
+              })
+              if (entry.held !== undefined) {
+                body.text = `${entry.held}${body.text}`
+              }
+            }
+          }
         }
         // The result, not the schema, explains an interruption: the model sees
         // why a running job came back early beside its unchanged progress line.

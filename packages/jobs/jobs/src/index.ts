@@ -10,6 +10,7 @@
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { installJobArchiveAdmission } from './archive-admission.ts'
 import type { JobEvents, JobId, JobOutputRead, JobRead, JobSpec, JobView } from './types.ts'
@@ -185,6 +186,30 @@ export abstract class JobRegistry extends Service {
    * @param caller - removing session checked against the owner.
    */
   abstract remove(id: JobId, caller?: SessionId): void
+
+  private readonly deliveryQueues = new WeakMap<Agent, Promise<void>>()
+
+  /**
+   * Serialize async completion-delivery and recovery work per exact `Agent`
+   * instance so concurrent settlements, multiple `tool-jobs` mounts, and
+   * recovery do not race on session appends or inbox state. Queue entries are
+   * owned by this registry instance and released with the `Agent` lifecycle.
+   * @param agent - exact owning Agent whose delivery queue is serialized.
+   * @param work - asynchronous delivery or recovery step.
+   * @returns resolves or rejects with `work`'s outcome.
+   */
+  runAgentDeliveryTransaction<T>(agent: Agent, work: () => Promise<T>): Promise<T> {
+    const prior = this.deliveryQueues.get(agent) ?? Promise.resolve()
+    const run = prior.catch(() => {}).then(work)
+    const tail = run.then(() => undefined, () => undefined)
+    this.deliveryQueues.set(agent, tail)
+    void tail.then(() => {
+      if (this.deliveryQueues.get(agent) === tail) {
+        this.deliveryQueues.delete(agent)
+      }
+    })
+    return run
+  }
 
   /**
    * Attach an effect-scoped controller that can read and stop jobs. It serves the

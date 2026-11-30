@@ -1,0 +1,348 @@
+/**
+ * Durable `job/callback` session event declaration and host-only pure
+ * projection tracking background-job completion notice lifecycles without
+ * scanning Session history.
+ * @module @deepseek-ai/dsh-tool-jobs/callback-projection
+ */
+
+import { z } from 'zod'
+import type { JobId } from '@deepseek-ai/dsh-jobs'
+import type { MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { SessionEvent, SessionHeader, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
+
+/** Delivery lane requested or executed for a completion notice. */
+export type JobCallbackDeliveryMode = 'followup' | 'inject'
+
+/** Why a pending completion notice was withdrawn without delivery. */
+export type JobCallbackCancelReason = 'collected' | 'removed' | 'inbox-canceled' | 'aborted'
+
+/** Whole post-state payload recorded for one `job/callback` session event. */
+export type JobCallbackEventData =
+  | {
+    readonly jobId: JobId
+    readonly owner: SessionId
+    readonly status: 'pending'
+    readonly message: UserMessage
+    readonly deliveryMode: JobCallbackDeliveryMode
+    readonly inline: boolean
+    readonly held?: string
+    readonly createdAt: number
+  }
+  | {
+    readonly jobId: JobId
+    readonly owner: SessionId
+    readonly status: 'canceled'
+    readonly messageId: MessageId
+    readonly reason: JobCallbackCancelReason
+    readonly canceledAt: number
+  }
+
+/** Confirmation recorded only after the notice was enqueued or consumed and the session flushed. */
+export interface JobCallbackDeliveredData {
+  readonly jobId: JobId
+  readonly owner: SessionId
+  readonly messageId: MessageId
+  readonly deliveryMode: JobCallbackDeliveryMode
+  /** Output still owed to `job_output`; omitted once collected. An inline notice's copy is spent once that notice is logged. */
+  readonly held?: string
+  readonly deliveredAt: number
+}
+
+declare module '@deepseek-ai/dsh-session/types' {
+  interface SessionEventMap {
+    /**
+     * Whole post-state for one background-job completion callback lifecycle.
+     * Required on read because recovery deduplication relies on pending,
+     * delivered, and canceled transitions.
+     * @param data - complete callback state for `jobId` after the transition.
+     */
+    'job/callback': JobCallbackEventData
+    /**
+     * Required on read: the only real confirmation of a completion notice.
+     * @param data - delivery confirmation for `jobId`.
+     */
+    'job/callback-delivered': JobCallbackDeliveredData
+  }
+}
+
+const jobIdSchema = z.custom<JobId>(val => typeof val === 'string' && val.length > 0)
+const sessionIdSchema = z.custom<SessionId>(val => typeof val === 'string' && val.length > 0)
+const messageIdSchema = z.custom<MessageId>(val => typeof val === 'string' && val.length > 0)
+const userMessageSchema = z.custom<UserMessage>(
+  val => typeof val === 'object' && val !== null && 'id' in val && 'role' in val,
+)
+
+const jobCallbackEntrySchema = z.object({
+  jobId: jobIdSchema,
+  owner: sessionIdSchema,
+  status: z.enum(['pending', 'delivered', 'canceled']),
+  messageId: messageIdSchema,
+  deliveryMode: z.enum(['followup', 'inject']),
+  message: userMessageSchema.optional(),
+  inline: z.boolean().optional(),
+  held: z.string().optional(),
+  consumed: z.boolean(),
+  inboxRemovedCanceled: z.boolean(),
+  reason: z.enum(['collected', 'removed', 'inbox-canceled', 'aborted']).optional(),
+  createdAt: z.number().optional(),
+  deliveredAt: z.number().optional(),
+  canceledAt: z.number().optional(),
+}).readonly()
+
+const jobCallbackProjectionSchema = z.object({
+  inbox: z.object({
+    'next-turn': z.array(messageIdSchema).readonly(),
+    'next-step': z.array(messageIdSchema).readonly(),
+  }).readonly(),
+  callbacks: z.record(z.string(), jobCallbackEntrySchema).readonly(),
+}).readonly()
+
+/** Projected state for one background job's completion callback. */
+export type JobCallbackEntry = z.infer<typeof jobCallbackEntrySchema>
+
+/** Host-only pure projection state for `tool-jobs` callbacks. */
+export type JobCallbackProjectionState = z.infer<typeof jobCallbackProjectionSchema>
+
+/** Exhaustive recovery classification derived strictly from projected state. */
+export type CallbackRecoveryKind =
+  | 'absent'
+  | 'intent-only'
+  | 'enqueued-unconfirmed'
+  | 'consumed-unconfirmed'
+  | 'inbox-canceled'
+  | 'canceled'
+  | 'confirmed'
+
+/**
+ * Check whether `messageId` is currently pending in `target`.
+ * @param state - current callback projection state.
+ * @param messageId - message identity to check.
+ * @param target - inbox lane to inspect.
+ * @returns true when `messageId` is queued in `target`.
+ */
+export function isMessageInTarget(
+  state: JobCallbackProjectionState,
+  messageId: MessageId,
+  target: 'next-turn' | 'next-step',
+): boolean {
+  return state.inbox[target].includes(messageId)
+}
+
+/**
+ * Check whether `messageId` is currently pending in either inbox lane.
+ * @param state - current callback projection state.
+ * @param messageId - message identity to check.
+ * @returns true when `messageId` sits in `next-turn` or `next-step`.
+ */
+export function isMessageInInbox(
+  state: JobCallbackProjectionState,
+  messageId: MessageId,
+): boolean {
+  return isMessageInTarget(state, messageId, 'next-turn') || isMessageInTarget(state, messageId, 'next-step')
+}
+
+/**
+ * Classify one callback record from durable projection facts alone.
+ * @param state - current callback projection state.
+ * @param jobId - background job identifier.
+ * @returns exact recovery classification for `jobId`.
+ */
+export function classifyJobCallback(
+  state: JobCallbackProjectionState,
+  jobId: JobId,
+): CallbackRecoveryKind {
+  const entry = state.callbacks[jobId]
+  if (entry === undefined) return 'absent'
+  if (entry.status === 'delivered') return 'confirmed'
+  if (entry.status === 'canceled') return 'canceled'
+  if (entry.consumed) return 'consumed-unconfirmed'
+  if (isMessageInInbox(state, entry.messageId)) return 'enqueued-unconfirmed'
+  if (entry.inboxRemovedCanceled) return 'inbox-canceled'
+  return 'intent-only'
+}
+
+function emptyState(): JobCallbackProjectionState {
+  return {
+    inbox: {
+      'next-turn': [],
+      'next-step': [],
+    },
+    callbacks: {},
+  }
+}
+
+function applyJobCallbackEvent(
+  state: JobCallbackProjectionState,
+  data: JobCallbackEventData,
+): JobCallbackProjectionState {
+  const prev = state.callbacks[data.jobId]
+  let nextEntry: JobCallbackEntry
+  switch (data.status) {
+    case 'pending': {
+      const sameId = prev?.messageId === data.message.id
+      nextEntry = {
+        jobId: data.jobId,
+        owner: data.owner,
+        status: 'pending',
+        messageId: data.message.id,
+        deliveryMode: data.deliveryMode,
+        message: data.message,
+        inline: data.inline,
+        ...(data.held === undefined ? {} : { held: data.held }),
+        consumed: sameId ? prev.consumed : false,
+        inboxRemovedCanceled: isMessageInInbox(state, data.message.id)
+          ? false
+          : (sameId ? prev.inboxRemovedCanceled : false),
+        createdAt: data.createdAt,
+      }
+      break
+    }
+    case 'canceled': {
+      const sameId = prev?.messageId === data.messageId
+      nextEntry = {
+        jobId: data.jobId,
+        owner: data.owner,
+        status: 'canceled',
+        messageId: data.messageId,
+        deliveryMode: prev?.deliveryMode ?? 'inject',
+        consumed: sameId ? prev.consumed : false,
+        inboxRemovedCanceled: data.reason === 'inbox-canceled',
+        reason: data.reason,
+        canceledAt: data.canceledAt,
+      }
+      break
+    }
+  }
+  return {
+    inbox: state.inbox,
+    callbacks: {
+      ...state.callbacks,
+      [data.jobId]: nextEntry,
+    },
+  }
+}
+
+function applyJobCallbackDelivered(
+  state: JobCallbackProjectionState,
+  data: JobCallbackDeliveredData,
+): JobCallbackProjectionState {
+  const prev = state.callbacks[data.jobId]
+  const sameId = prev?.messageId === data.messageId
+  const entry: JobCallbackEntry = {
+    jobId: data.jobId,
+    owner: data.owner,
+    status: 'delivered',
+    messageId: data.messageId,
+    deliveryMode: data.deliveryMode,
+    ...(prev?.inline === undefined ? {} : { inline: prev.inline }),
+    ...(data.held === undefined ? {} : { held: data.held }),
+    consumed: sameId ? prev.consumed : false,
+    inboxRemovedCanceled: false,
+    deliveredAt: data.deliveredAt,
+  }
+  return { inbox: state.inbox, callbacks: { ...state.callbacks, [data.jobId]: entry } }
+}
+
+function applyInboxSpliceEvent(
+  state: JobCallbackProjectionState,
+  event: Extract<SessionEvent, { type: 'agent/inbox/spliced' }>,
+): JobCallbackProjectionState {
+  const splice = event.data
+  const prevTarget = state.inbox[splice.target]
+  const removedCount = splice.removedCount ?? 0
+  if (
+    !Number.isSafeInteger(splice.start)
+    || splice.start < 0
+    || splice.start > prevTarget.length
+    || !Number.isSafeInteger(removedCount)
+    || removedCount < 0
+    || splice.start + removedCount > prevTarget.length
+  ) {
+    throw new Error(`invalid persisted inbox splice at session seq ${event.seq}`)
+  }
+  const removedIds = prevTarget.slice(splice.start, splice.start + removedCount)
+  const insertedIds = splice.inserted.map(message => message.id)
+  const nextTarget = prevTarget.toSpliced(splice.start, removedCount, ...insertedIds)
+  const nextInbox = splice.target === 'next-turn'
+    ? { 'next-turn': nextTarget, 'next-step': state.inbox['next-step'] }
+    : { 'next-turn': state.inbox['next-turn'], 'next-step': nextTarget }
+
+  let nextCallbacks: Record<string, JobCallbackEntry> | undefined
+  const removedSet = removedIds.length > 0 ? new Set(removedIds) : undefined
+  const insertedSet = insertedIds.length > 0 ? new Set(insertedIds) : undefined
+
+  for (const [key, entry] of Object.entries(state.callbacks)) {
+    if (entry.status !== 'pending') continue
+    const reinserted = insertedSet?.has(entry.messageId) ?? false
+    const removedCanceled = splice.outcome === 'canceled' && (removedSet?.has(entry.messageId) ?? false) && !reinserted && !entry.consumed
+    if (reinserted && entry.inboxRemovedCanceled) {
+      nextCallbacks ??= { ...state.callbacks }
+      nextCallbacks[key] = { ...entry, inboxRemovedCanceled: false }
+    } else if (removedCanceled && !entry.inboxRemovedCanceled) {
+      nextCallbacks ??= { ...state.callbacks }
+      nextCallbacks[key] = { ...entry, inboxRemovedCanceled: true }
+    }
+  }
+
+  return {
+    inbox: nextInbox,
+    callbacks: nextCallbacks ?? state.callbacks,
+  }
+}
+
+function applyUserMessageEvent(
+  state: JobCallbackProjectionState,
+  event: Extract<SessionEvent, { type: 'user/message' }>,
+): JobCallbackProjectionState {
+  if (event.data.source.kind !== 'tool-jobs') return state
+  let match: JobCallbackEntry | undefined
+  if (event.data.source.jobId !== undefined) {
+    const candidate = state.callbacks[event.data.source.jobId]
+    if (candidate?.messageId === event.data.id) match = candidate
+  } else {
+    for (const candidate of Object.values(state.callbacks)) {
+      if (candidate.messageId === event.data.id) {
+        match = candidate
+        break
+      }
+    }
+  }
+  if (match === undefined || match.consumed) return state
+  return {
+    inbox: state.inbox,
+    callbacks: {
+      ...state.callbacks,
+      [match.jobId]: {
+        ...match,
+        consumed: true,
+        inboxRemovedCanceled: false,
+      },
+    },
+  }
+}
+
+/**
+ * Host-only pure session projection tracking `tool-jobs` completion callbacks
+ * and live inbox membership without scanning session history.
+ */
+export const jobCallbackProjectionDefinition: ProjectionDefinition<'tool-jobs/callbacks', JobCallbackProjectionState> = {
+  key: 'tool-jobs/callbacks',
+  stateSchema: jobCallbackProjectionSchema,
+  init: (_header: SessionHeader, _inheritedEventCount: SessionLogOffset) => emptyState(),
+  apply(state: JobCallbackProjectionState, event: SessionEvent): JobCallbackProjectionState {
+    switch (event.type) {
+      case 'job/callback':
+        return applyJobCallbackEvent(state, event.data)
+      case 'job/callback-delivered':
+        return applyJobCallbackDelivered(state, event.data)
+      case 'agent/inbox/spliced':
+        return applyInboxSpliceEvent(state, event)
+      case 'user/message':
+        return applyUserMessageEvent(state, event)
+      default:
+        return state
+    }
+  },
+  stateVersion: 1,
+}
