@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useEffect, useRef } from 'react'
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { contextMenuHook, allowAllAccess, bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { SessionProviderComponent } from '@deepseek-ai/dsh-client-ui-slots'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -13,8 +12,8 @@ import {
   inspectRequestPrompt,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SessionSeq, type SessionEvent, type SessionEventMap, type SessionId } from '@deepseek-ai/dsh-session/types'
-import { MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
+import { LlmAttemptId, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, StreamChunk } from '@deepseek-ai/dsh-llm/types'
 import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { inspectSystemPrompt } from '../../ui-conversation/src/client/contract/system-prompt.ts'
 import { assistantDefinition } from '../src/client/conversation-nodes/assistant.ts'
@@ -37,6 +36,7 @@ import type { TranscriptViewMode } from '../src/chat-settings.ts'
 import { en } from '../src/client/locale.ts'
 import { ChatNodeSeat } from '../src/client/chat/ChatNodeSeat.tsx'
 import { TurnProcessNodeView } from '../src/client/chat/TurnProcessNodeView.tsx'
+import { useSearchableHidden } from '../src/client/chat/searchable-hidden.ts'
 import { AssistantNodeView } from '../src/client/chat/AssistantNodeView.tsx'
 import { CHAT_NODE_INJECT } from '../src/client/apply.ts'
 import type { ChatNode, ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
@@ -106,8 +106,8 @@ function assistantEvent(
   }, { surfaceOp: 'append' })
 }
 
-function toolCallEvent(seq: number, turn: number, step: number, callId: string, name: string): SessionLiveEventEntry {
-  return at(seq, 'tool/call', { turn, step, callId: ToolCallId(callId), name, arguments: '{}' })
+function toolCallEvent(seq: number, turn: number, step: number, callId: string, name: string, args = '{}'): SessionLiveEventEntry {
+  return at(seq, 'tool/call', { turn, step, callId: ToolCallId(callId), name, arguments: args })
 }
 
 function toolResultEvent(seq: number, turn: number, step: number, callId: string): SessionLiveEventEntry {
@@ -124,30 +124,21 @@ function toolResultEvent(seq: number, turn: number, step: number, callId: string
   }, { surfaceOp: 'append' })
 }
 
-function renderSeats(entries: readonly SessionEventLikeEntry[]) {
+function renderSeats(entries: readonly SessionEventLikeEntry[], options: { foldedReplies?: FoldedReplies; hasMore?: boolean } = {}) {
   const assembler = new ConversationNodeAssembler(new TestEventDefinitions(), new TestViewDefinitions())
-  assembler.replaceWindow(entries, false)
+  assembler.replaceWindow(entries, options.hasMore ?? false)
   assembler.activateTarget('chat')
-  const snap = assembler.snapshot('chat') as ChatSnapshot
+  let snap = assembler.snapshot('chat') as ChatSnapshot
   const chatStore = createChatStore().create()
   const mode = createSnapshotStore<TranscriptViewMode>('detailed')
   const timing = createSnapshotStore<CollapseTiming>('completion')
-  const replies = createSnapshotStore<FoldedReplies>('all')
+  const replies = createSnapshotStore<FoldedReplies>(options.foldedReplies ?? 'all')
   const presentation = derivePresentationPolicy(mode, timing, replies)
   const usePresentation = bindSnapshotSelector(presentation)
   const useStore = bindSnapshotSelector(chatStore)
   const t = makeTranslate(en, commonEn)
   const { getTriggerProps } = contextMenuHook()()
-  const useGroupAction: ChatFlowSlotProps['useGroupAction'] = (hidden) => {
-    const ref = useRef<HTMLDivElement>(null)
-    useEffect(() => {
-      const element = ref.current
-      if (element === null) return
-      if (hidden) element.setAttribute('hidden', '')
-      else element.removeAttribute('hidden')
-    }, [hidden])
-    return ref
-  }
+  const useGroupAction = useSearchableHidden
   // Framework standard seats for hand-built component props; renderers here read only t and access.
   const SessionProvider: SessionProviderComponent = ({ children }) => <>{children}</>
   const standard = {
@@ -230,7 +221,7 @@ function renderSeats(entries: readonly SessionEventLikeEntry[]) {
     }
     return null
   }
-  const rendered = render(
+  const renderTree = () => (
     <div>
       {snap.order.map(key => (
         <ChatNodeSeat
@@ -253,16 +244,185 @@ function renderSeats(entries: readonly SessionEventLikeEntry[]) {
           loadImage={unusedImageLoader}
         />
       ))}
-    </div>,
+    </div>
   )
-  return { ...rendered, assembler, chatStore }
+  const rendered = render(renderTree())
+  const refresh = () => {
+    snap = assembler.snapshot('chat') as ChatSnapshot
+    rendered.rerender(renderTree())
+  }
+  return {
+    ...rendered, assembler, chatStore,
+    append(next: readonly SessionEventLikeEntry[]) {
+      act(() => {
+        for (const entry of next) assembler.append(entry)
+        assembler.flush()
+        refresh()
+      })
+    },
+    prepend(older: readonly SessionEventLikeEntry[]) {
+      act(() => { assembler.prepend(older, false); assembler.flush(); refresh() })
+    },
+    reconnect(all: readonly SessionEventLikeEntry[]) {
+      act(() => { assembler.replaceWindow(all, false); refresh() })
+    },
+    chooseReplies(value: FoldedReplies) { act(() => { replies.set(value) }) },
+  }
 }
 
 afterEach(() => { cleanup() })
 beforeEach(() => { localStorage.clear() })
 
+const primaryAnswer = '## TPS 主答\n\nTPS = 输出 token 数 ÷ 生成耗时（秒）。\n\n'.padEnd(4012, '实测正文。')
+const metaClosing = '我已经回答完，公式和实测在上面。'.padEnd(99, '。')
+const magpieSource = {
+  kind: 'model' as const,
+  provider: 'dsh-magpie-connector-routing',
+  model: 'group/deepseek-flash-priority',
+  replayState: { response: { api: 'openai-completions' } },
+}
+
+/** Reply-bearing tool step followed by a shorter completion, matching the reported transcript shape. */
+function answerThenClosing(source?: Parameters<typeof assistantEvent>[4]): SessionEventLikeEntry[] {
+  return [
+    at(1, 'turn/start', { turn: 1 }),
+    userEvent(2, 'TPS 到底怎么算，准吗？'),
+    at(3, 'step/start', { turn: 1, step: 1 }),
+    assistantEvent(4, 1, 1, [
+      { type: 'reasoning', text: 'PRIMARY_REASONING' },
+      { type: 'text', text: primaryAnswer },
+      { type: 'tool-call', id: ToolCallId('status'), name: 'turn_status', arguments: '{"status":"done"}' },
+    ], source),
+    toolCallEvent(5, 1, 1, 'status', 'turn_status', '{"status":"done"}'),
+    toolResultEvent(6, 1, 1, 'status'),
+    at(7, 'step/end', { turn: 1, step: 1 }),
+    at(8, 'step/start', { turn: 1, step: 2 }),
+    assistantEvent(9, 1, 2, [{ type: 'text', text: metaClosing }], source),
+    at(10, 'step/end', { turn: 1, step: 2 }),
+    at(11, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+  ]
+}
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    'turn-guard': { kind: 'turn-guard'; round: number }
+  }
+}
+
 describe('OpenAI process folding DOM presentation', () => {
-  it('folds intermediate commentary and tool progress by default while keeping the final answer expanded, and allows manual expansion', () => {
+  it.each([
+    { label: 'OpenAI provider hint', source: undefined },
+    { label: 'reported Magpie completions source', source: magpieSource },
+  ])('retains the main answer before a short closing for $label', ({ source }) => {
+    const view = renderSeats(answerThenClosing(source))
+    const heading = view.getByRole('heading', { name: 'TPS 主答' })
+    expect(heading.closest('[hidden]')).toBeNull()
+    expect(view.getByText(metaClosing).closest('[hidden]')).toBeNull()
+    expect(view.getByText('PRIMARY_REASONING').closest('[hidden]')).not.toBeNull()
+    expect(view.getByTestId('tool-turn_status').closest('[data-chat-node-key]')?.getAttribute('hidden')).toBe('until-found')
+  })
+
+  it('retains explicit corrections and additions regardless of their relative length', () => {
+    const events = answerThenClosing().slice(0, 8)
+    const correction = '更正：上面的分母只计算生成时间，替代原先包含等待时间的结论。'
+    const addition = '新增：另一个实测样本。'.repeat(500)
+    events.push(
+      assistantEvent(9, 1, 2, [{ type: 'text', text: correction }]),
+      at(10, 'step/end', { turn: 1, step: 2 }),
+      at(11, 'step/start', { turn: 1, step: 3 }),
+      assistantEvent(12, 1, 3, [{ type: 'text', text: addition }]),
+      at(13, 'step/end', { turn: 1, step: 3 }),
+      at(14, 'step/start', { turn: 1, step: 4 }),
+      assistantEvent(15, 1, 4, [{ type: 'text', text: metaClosing }]),
+      at(16, 'step/end', { turn: 1, step: 4 }),
+      at(17, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    )
+    const view = renderSeats(events)
+    expect(view.getByRole('heading', { name: 'TPS 主答' }).closest('[hidden]')).toBeNull()
+    for (const reply of [correction, addition, metaClosing]) {
+      expect(view.getByText(reply).closest('[hidden]')).toBeNull()
+    }
+  })
+
+  it('preserves the explicit Final answer only policy and switches to All without replacing the reply DOM', () => {
+    const view = renderSeats(answerThenClosing(), { foldedReplies: 'final' })
+    const original = view.getByRole('heading', { name: 'TPS 主答', hidden: true })
+    expect(original.closest('[hidden]')).not.toBeNull()
+    expect(view.getByText(metaClosing).closest('[hidden]')).toBeNull()
+    view.chooseReplies('all')
+    expect(view.getByRole('heading', { name: 'TPS 主答' })).toBe(original)
+    expect(original.closest('[hidden]')).toBeNull()
+    expect(view.getByTestId('tool-turn_status').closest('[hidden]')).not.toBeNull()
+  })
+
+  it('keeps the primary reply through streaming, completion, guard append and reconnect while preserving manual opening', () => {
+    const events = answerThenClosing()
+    const view = renderSeats(events.slice(0, 8))
+    const heading = view.getByRole('heading', { name: 'TPS 主答' })
+    const live = (seq: number, chunk: StreamChunk): SessionEventLikeEntry => ({
+      type: 'transient',
+      event: {
+        seq, time: 1_700_000_000_000 + seq * 100, type: 'assistant/live-chunk',
+        data: { turn: 1, step: 2, attemptId: LlmAttemptId('closing-live'), chunk },
+      },
+    })
+    view.append([
+      live(8.1, { type: 'block-start', index: 0, blockType: 'text' }),
+      live(8.2, { type: 'text-delta', index: 0, text: metaClosing }),
+    ])
+    expect(heading.closest('[hidden]')).toBeNull()
+    view.append(events.slice(8))
+    expect(view.getByRole('heading', { name: 'TPS 主答' })).toBe(heading)
+    expect(heading.closest('[hidden]')).toBeNull()
+    const toggle = view.getByRole('button', { name: /Completed in/ })
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const guard = [
+      at(12, 'turn/start', { turn: 2 }),
+      at(13, 'user/message', {
+        id: MessageId('guard-1'), role: 'user', content: [{ type: 'text', text: 'self-check' }],
+        source: { kind: 'turn-guard', round: 1 },
+      }),
+      at(14, 'step/start', { turn: 2, step: 1 }),
+      assistantEvent(15, 2, 1, [{ type: 'text', text: '新增：自检补充，不替换原答。' }]),
+      at(16, 'step/end', { turn: 2, step: 1 }),
+      at(17, 'turn/end', { turn: 2, reason: { kind: 'completed' } }),
+    ]
+    view.append(guard)
+    expect(heading.closest('[hidden]')).toBeNull()
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    view.reconnect([...events, ...guard])
+    expect(view.getByRole('heading', { name: 'TPS 主答' })).toBe(heading)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('restores replies from a real history prepend and reveals only process content through beforematch', () => {
+    const events = answerThenClosing()
+    const view = renderSeats(events.slice(7), { hasMore: true })
+    expect(view.queryByRole('heading', { name: 'TPS 主答' })).toBeNull()
+    view.prepend(events.slice(0, 7))
+    const heading = view.getByRole('heading', { name: 'TPS 主答' })
+    expect(heading.closest('[hidden]')).toBeNull()
+    const tool = view.getByTestId('tool-turn_status').closest('[data-chat-node-key]')!
+    expect(tool.getAttribute('hidden')).toBe('until-found')
+    const toggle = view.getByRole('button', { name: /Completed in/ })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent(tool, new Event('beforematch', { bubbles: true }))
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(tool.hasAttribute('hidden')).toBe(false)
+    toggle.focus()
+    fireEvent.click(toggle)
+    expect(document.activeElement).toBe(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(heading.closest('[hidden]')).toBeNull()
+    view.reconnect(events)
+    expect(view.getByRole('heading', { name: 'TPS 主答' })).toBe(heading)
+    view.unmount()
+    const refreshed = renderSeats(events)
+    expect(refreshed.getByRole('heading', { name: 'TPS 主答' }).closest('[hidden]')).toBeNull()
+  })
+
+  it('honors All replies for OpenAI commentary while folding tool progress and allowing manual expansion', () => {
     const view = renderSeats([
       at(1, 'turn/start', { turn: 1 }),
       userEvent(2, 'check this'),
@@ -288,7 +448,7 @@ describe('OpenAI process folding DOM presentation', () => {
     const tool = view.getByTestId('tool-read').closest('[data-chat-node-key]')!
     const finalAnswer = view.getByText('Final OpenAI Answer').closest('[data-chat-node-key]')!
 
-    expect(commentary.hasAttribute('hidden')).toBe(true)
+    expect(commentary.hasAttribute('hidden')).toBe(false)
     expect(tool.hasAttribute('hidden')).toBe(true)
     expect(finalAnswer.hasAttribute('hidden')).toBe(false)
 

@@ -71,7 +71,7 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
   }, [actions, processSpec, alwaysOpen])
   const foldCompleted = usePresentation(policy => policy.foldCompletedTurns)
   const foldedReplies = usePresentation(policy => policy.foldedReplies)
-  const keepReplies = keepsAllReplies(foldedReplies, processSpec)
+  const keepReplies = keepsAllReplies(foldedReplies)
   // A loaded end makes a partial historical Turn eligible without its start.
   const processWindowReady = processSpec !== undefined
     && processPresentation !== undefined
