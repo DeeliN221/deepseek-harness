@@ -193,6 +193,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     if (state.guard.pending || !state.guard.dirty) return
     if (guardStop(state.guard, guard.maxRounds)) return
     if (delegated(state.agent)) return
+    // The Host `turn_status` tool and guidance reach only drivers that declared Host-tool support.
+    if (!ctx.agents.supportsHostTools(state.agent)) return
     const goal = currentGoal(state)
     if (goal !== undefined) {
       // Active, paused, or blocked goals have their own owner: the driver keeps an
@@ -220,7 +222,9 @@ export function apply(ctx: Context, config: Config = {}): void {
     ctx.systemPrompt.section({
       name: 'turn-guard',
       order: ctx.systemPrompt.getSectionOrder('TOOL_GOAL') + 1,
-      text: renderTurnGuardGuidance(guard.maxRounds),
+      text: ({ agent }) => agent !== undefined && ctx.agents.supportsHostTools(agent)
+        ? renderTurnGuardGuidance(guard.maxRounds)
+        : '',
     })
     ctx.tools.register(defineTool({
       name: 'turn_status',
@@ -258,6 +262,12 @@ export function apply(ctx: Context, config: Config = {}): void {
             'TURN_GUARD_AGENT_REQUIRED',
           )
         }
+        if (!ctx.agents.supportsHostTools(agent)) {
+          throw new HarnessError(
+            'turn_status requires an agent that supports Host tools',
+            'TURN_GUARD_AGENT_REQUIRED',
+          )
+        }
         const status = args.status
         if (status === 'blocked' && (args.reason === undefined || args.reason.trim().length === 0)) {
           throw new HarnessError('reason is required when status is blocked', 'TURN_GUARD_REASON_REQUIRED')
@@ -265,7 +275,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         stateFor(agent).guard.status = status
         return Promise.resolve({ status })
       },
-    }))
+    }), { when: ({ agent }) => ctx.agents.supportsHostTools(agent) })
   }
 
   /** Remove automatic authority while preserving the durable phase. */

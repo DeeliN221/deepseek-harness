@@ -490,6 +490,8 @@ export class AgentLoop extends Service implements AgentFactory {
     const mintedScopes: Scope[] = []
     let releaseDriverListener: (() => void) | undefined
     let bindExecution: AgentExecution | undefined
+    // Plain snapshot taken once when the constructor returns; later driver mutation is ignored.
+    let hostTools = false
     let detachSession: (() => void) | undefined
     let detachAgent: (() => void) | undefined
     let disposing: Promise<void> | undefined
@@ -588,7 +590,7 @@ export class AgentLoop extends Service implements AgentFactory {
         inbox: this.inboxProjectionHandle.readerFor(session),
       }
       unfollowOwner = ownerCtx.effect(function* () {
-        const created = machine = lease === undefined
+        const created = lease === undefined
           ? new ReactLoopAgent(loopCtx, id, agentOptions, session, projections, lastTurn, abort.signal)
           : lease.create({
             ctx: loopCtx,
@@ -602,6 +604,9 @@ export class AgentLoop extends Service implements AgentFactory {
             },
             id, options: agentOptions, session, projections, lastTurn,
           })
+        hostTools = created.capabilities?.hostTools === true
+        // Adopted only after construction and capability capture succeed, so a throw above leaves minted scopes to the rollback.
+        machine = created
         machineReady.resolve()
         // Adopt the scope on its original fiber so it cannot unload before teardown.
         // A loop already unloading during minting owns the provisional scope itself.
@@ -668,7 +673,7 @@ export class AgentLoop extends Service implements AgentFactory {
           assertLive()
           // The mounted backend routes announced live events into the active
           // write handle by session id; the loop only owns the handle itself.
-          detachAgent = loopCtx.agents.enter(agent)
+          detachAgent = loopCtx.agents.enter(agent, { hostTools })
           await loopCtx.agents.announce(agent, source, abort.signal)
           assertLive()
           ready = true

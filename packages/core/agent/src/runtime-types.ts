@@ -47,9 +47,20 @@ export interface AgentOptions {
   maxTokens?: number
 }
 
+/** Capabilities a driver declares about the Host-owned facilities it honors. */
+export interface AgentDriverCapabilities {
+  /**
+   * Whether the driver executes Host-registered tools and consumes Host prompt
+   * guidance. Absent or false means the driver owns its own tool protocol.
+   */
+  readonly hostTools?: boolean
+}
+
 /** Agent driver whose scope is owned and unwound by the factory. */
 export interface AgentDriver extends Agent {
   readonly scope: Scope
+  /** Declared capabilities, read once by the factory right after construction. Absent means none. */
+  readonly capabilities?: AgentDriverCapabilities
 }
 
 /**
