@@ -13,11 +13,6 @@ on:
   push:
     branches: [master]
   workflow_dispatch:
-    inputs:
-      relay_core:
-        description: 'Relay verified 0.2.17 core asset to the existing draft release'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -33,7 +28,6 @@ env:
 
 jobs:
   pack:
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.relay_core }}
     name: Pack npm tarballs
     # Persistent runners accept only trusted, credential-free rehearsals.
     runs-on: >-
@@ -119,64 +113,3 @@ jobs:
           path: dist/npm-vendor/*
           if-no-files-found: error
           retention-days: 7
-
-  relay-source:
-    name: Relay verified core bytes from homePC
-    if: >-
-      ${{ github.event_name == 'workflow_dispatch' && inputs.relay_core
-          && github.repository_id == '1458496290'
-          && github.actor == github.repository_owner }}
-    runs-on: [self-hosted, linux, x64, dsh-homepc]
-    permissions:
-      contents: read
-    steps:
-      - name: Verify fixed release assets and split archive
-        shell: bash
-        run: |
-          set -euo pipefail
-          source=/home/xbugs/dsh-releases/20261130/core-0.2.17
-          cd "$source"
-          sha256sum -c SHA256SUMS
-          test "$(sha256sum dsh-0.2.17.tar.gz | cut -d' ' -f1)" = 7034a0b91afa48776f780e3ca88bbe48510334f4d21dec3f3edfdd6f030304f1
-          python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); assert (m["product"],m["version"],m["sourceCommit"]) == ("dsh","0.2.17","4a57dd4be117d3dabf93e9e2c98c40656e3be27d")' "$source/release-manifest.json"
-          mkdir -p "$RUNNER_TEMP/core-relay-${GITHUB_RUN_ID}"
-          split -b 256m -d -a 3 dsh-0.2.17.tar.gz "$RUNNER_TEMP/core-relay-${GITHUB_RUN_ID}/part-"
-          cp SHA256SUMS release-manifest.json "$RUNNER_TEMP/core-relay-${GITHUB_RUN_ID}/"
-      - uses: actions/upload-artifact@v7.0.1
-        with:
-          name: core-relay-${{ github.run_id }}
-          path: ${{ runner.temp }}/core-relay-${{ github.run_id }}/
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
-
-  relay-upload:
-    name: Upload verified core archive to draft
-    needs: relay-source
-    if: >-
-      ${{ github.event_name == 'workflow_dispatch' && inputs.relay_core
-          && github.repository_id == '1458496290'
-          && github.actor == github.repository_owner }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8.0.1
-        with:
-          name: core-relay-${{ github.run_id }}
-          path: relay
-      - name: Verify bytes and upload only to existing draft
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          cd relay
-          cat part-* > dsh-0.2.17.tar.gz
-          sha256sum -c SHA256SUMS
-          test "$(sha256sum dsh-0.2.17.tar.gz | cut -d' ' -f1)" = 7034a0b91afa48776f780e3ca88bbe48510334f4d21dec3f3edfdd6f030304f1
-          node -e 'const m=require(process.argv[1]); if(m.product!=="dsh" || m.version!=="0.2.17" || m.sourceCommit!=="4a57dd4be117d3dabf93e9e2c98c40656e3be27d") process.exit(1)' "$PWD/release-manifest.json"
-          gh api "repos/$GH_REPO/releases/463495526" > release.json
-          node -e 'const r=require(process.argv[1]); if(r.id!==463495526 || !r.draft || r.tag_name!=="dsh-v0.2.17" || r.assets.some(a=>a.name==="dsh-0.2.17.tar.gz")) process.exit(1)' "$PWD/release.json"
-          gh release upload dsh-v0.2.17 dsh-0.2.17.tar.gz --repo "$GH_REPO"
