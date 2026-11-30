@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 /**
- * 常驻工具行（0.2.5+）：设置与成就的座位保持 parked，工具行代理点击；
- * 上下文洞察作为普通面板进入工具行；「更多」菜单与新建会话铅笔已移除；
- * 智能体团队视图渲染 `sidebar.teams`，且不把 bot-team 面板塞进主区域。
+ * 常驻工具行（0.2.5+）：设置与成就的座位保持 parked，行内按钮代理点击；
+ * 「成就」「上下文洞察」常驻在插件 tab 左侧（2026-11-30），其后面的工具行
+ * 只放其余面板入口 + 设置；「更多」菜单与新建会话铅笔已移除；智能体团队
+ * 视图渲染 `sidebar.teams`，且不把 bot-team 面板塞进主区域。
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -80,6 +81,13 @@ function strip(view: ReturnType<SlotTestRuntime['renderRoot']>) {
   return nav
 }
 
+/** The lead group in front of the Plugins launcher: achievements + context insight. */
+function lead(view: ReturnType<SlotTestRuntime['renderRoot']>) {
+  const group = view.container.querySelector<HTMLElement>('.dshsn-lead')
+  if (group === null) throw new Error('lead tools group not rendered')
+  return group
+}
+
 /** Mount the parked seats and the team region a deployment's plugins would claim. */
 async function mountSeats(runtime: SlotTestRuntime, on: {
   settings?: () => void
@@ -108,14 +116,19 @@ describe('sidebar resident tool strip', () => {
     const nav = strip(view)
     // No registrant for sidebar.settings / sidebar.footer.action yet: no tools.
     expect(within(nav).queryAllByRole('button')).toHaveLength(0)
+    expect(view.container.querySelector('.dshsn-lead')).toBeNull()
     const seats = await mountSeats(runtime)
     await waitFor(() => {
-      expect(within(nav).getAllByRole('button').map(button => button.getAttribute('aria-label')))
-        .toEqual(['Achievements', 'Settings'])
+      // 成就是插件 tab 左侧的常驻入口，设置在工具行末端。
+      expect(within(lead(view)).getAllByRole('button').map(button => button.getAttribute('aria-label')))
+        .toEqual(['Achievements'])
     })
+    expect(within(nav).getAllByRole('button').map(button => button.getAttribute('aria-label')))
+      .toEqual(['Settings'])
     // Disposing the registrants takes the tools back out with them.
     await seats.dispose()
     await waitFor(() => { expect(within(nav).queryAllByRole('button')).toHaveLength(0) })
+    await waitFor(() => { expect(view.container.querySelector('.dshsn-lead')).toBeNull() })
   })
 
   it('drives the parked settings and achievements seats from resident buttons', async () => {
@@ -124,10 +137,12 @@ describe('sidebar resident tool strip', () => {
     const { runtime, view } = await bench()
     await mountSeats(runtime, { settings, footer })
     const nav = strip(view)
-    // 工具行常驻按钮顺序：面板（无注册时为空）→ 成就 → 设置。
+    // 常驻入口顺序：成就（插件 tab 左侧）→ 设置（工具行末端）。
+    expect(within(lead(view)).getAllByRole('button').map(button => button.getAttribute('aria-label')))
+      .toEqual(['Achievements'])
     expect(within(nav).getAllByRole('button').map(button => button.getAttribute('aria-label')))
-      .toEqual(['Achievements', 'Settings'])
-    fireEvent.click(within(nav).getByRole('button', { name: 'Achievements' }))
+      .toEqual(['Settings'])
+    fireEvent.click(within(lead(view)).getByRole('button', { name: 'Achievements' }))
     expect(footer).toHaveBeenCalledTimes(1)
     fireEvent.click(within(nav).getByRole('button', { name: 'Settings' }))
     expect(settings).toHaveBeenCalledTimes(1)
@@ -145,7 +160,7 @@ describe('sidebar resident tool strip', () => {
     expect(nav.querySelector('[aria-haspopup="menu"]')).toBeNull()
   })
 
-  it('orders registered panel icons ahead of the tools', async () => {
+  it('keeps the resident lead group in front of the strip', async () => {
     const { runtime, view } = await bench()
     await mountSeats(runtime)
     await runtime.mount({
@@ -159,8 +174,11 @@ describe('sidebar resident tool strip', () => {
         )))
       },
     })
+    // 成就（常驻）→ 工具行：任务看板 → 设置。
+    expect(within(lead(view)).getAllByRole('button').map(button => button.getAttribute('aria-label')))
+      .toEqual(['Achievements'])
     expect(within(strip(view)).getAllByRole('button').map(button => button.getAttribute('aria-label')))
-      .toEqual(['Task board', 'Achievements', 'Settings'])
+      .toEqual(['Task board', 'Settings'])
   })
 
   it('renders the team region without selecting a panel', async () => {

@@ -28,9 +28,10 @@ import {
   isBehindModal, isDarwinDesktop, Tooltip, useModalLayer,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
-  SidebarRootComponentProps, SidebarSectionHookContext,
+  SidebarPanelMetadata, SidebarRootComponentProps, SidebarSectionHookContext,
 } from './contract/slots.ts'
 import { FIXED_PANEL_ID } from './panel-pins.ts'
+import { splitToolPanels } from './panel-order.ts'
 import { NavGlyph } from './nav-icons.tsx'
 import { createScrollHandoff } from './scroll-handoff.ts'
 import css from './SidebarRoot.module.css'
@@ -71,16 +72,11 @@ export function SidebarRoot({
   const panels = usePanels(snapshot => snapshot)
   const activePanelId = usePanelInfo(info => info.activePanelId)
   const pluginsPanel = panels.find(({ id }) => id === FIXED_PANEL_ID)
-  // 常驻工具行：上下文洞察排在行首，后面是任务中心、任务看板（其余按面板注册顺序），
-  // 再接设置/成就两个 parked 座位代理。插件入口固定在 logo 行左侧，
-  // Bot Team 走第二行的视图页签，都不在这里重复。
-  const TOOL_PANEL_IDS = new Set(['dsh-task-center', 'task-board', 'dsh-context'])
-  // 上下文洞察是"看当前上下文"的入口，比任务类面板更常用，固定在最左（2026-11-29 用户要求）。
-  const TOOL_PANEL_FIRST = new Set(['dsh-context'])
-  const toolPanels = panels
-    .filter(({ id }) => TOOL_PANEL_IDS.has(id))
-    .slice()
-    .sort((a, b) => Number(TOOL_PANEL_FIRST.has(b.id)) - Number(TOOL_PANEL_FIRST.has(a.id)))
+  // Logo row, left to right: 「成就」→「上下文洞察」→ 插件 tab → 工具行 → 折叠按钮.
+  // 前两个是常驻入口（不随工具行滚动），排在插件 tab 左侧；工具行只放其余
+  // 面板入口，按注册顺序跟在插件 tab 后面。「成就」不是面板而是 parked 的
+  // 页脚动作代理（hasFooterAction），所以它不出现在 splitToolPanels 里。
+  const { lead: leadPanels, rest: restPanels } = splitToolPanels(panels)
   // 设置/成就的常驻入口只在座位真有注册者时才渲染（槽订阅的布尔快照），
   // 设置还额外跟随访问快照——工具行绝不出现点不到东西的图标。
   const canSettings = useRemoteAccess('settings/describe')
@@ -280,7 +276,56 @@ export function SidebarRoot({
     target?.click()
   }
 
-  // Top tools and the second-row tabs are built once and placed per width.
+  /**
+   * One global-panel entry. The same markup serves the resident lead group and
+   * the scrollable strip, so selection state, keyboard order and the focus
+   * reveal cannot drift between the two rows.
+   * @param panel - registered panel identity and its resolved label.
+   * @returns the panel's launcher button.
+   */
+  const panelButton = ({ id, label }: SidebarPanelMetadata) => (
+    <button
+      key={id}
+      type="button"
+      className={clsx('dshsn-icon', activePanelId === id && 'dshsn-iconOn')}
+      aria-label={label}
+      aria-current={activePanelId === id ? 'page' : undefined}
+      data-dshsn-panel={id}
+      onFocus={(event) => { event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }}
+      onClick={() => { selectPanel(id) }}
+    >
+      <span className="dshsn-glyph" aria-hidden="true">
+        {renderFactorySlot('sidebar.panel.icon', { id, size: 16, active: activePanelId === id })}
+      </span>
+    </button>
+  )
+
+  // 插件 tab 左侧的两个常驻入口：成就（parked 页脚动作代理）+ 上下文洞察。
+  // 两者都不进下面的滚动画廊，窄屏时也不会被插件 tab 挤走。
+  const leadTools = (hasFooterAction || leadPanels.length > 0) && (
+    <div className="dshsn-lead">
+      {hasFooterAction && (
+        <Tooltip label={t('tools.achievements')} delayMs={400} side="bottom">
+          <button
+            type="button"
+            className="dshsn-icon"
+            aria-label={t('tools.achievements')}
+            data-dshsn-tool="achievements"
+            onFocus={(event) => { event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }}
+            onClick={() => { clickParked('sidebar.footer.action', [t('tools.achievements'), '成就']) }}
+          >
+            <span className="dshsn-glyph" aria-hidden="true">
+              <NavGlyph name="achievements" size={16} />
+            </span>
+          </button>
+        </Tooltip>
+      )}
+      {leadPanels.map(panelButton)}
+    </div>
+  )
+
+  // The scrollable strip behind the Plugins launcher: the remaining tools plus
+  // the settings seat. The second row is built separately (below).
   const toolsNav = (
     <div
       className="dshsn-toolsWrap"
@@ -292,50 +337,8 @@ export function SidebarRoot({
         className="dshsn-tools"
         aria-label={t('panels.label')}
         data-wide={wide ? 'true' : 'false'}
-        onKeyDown={(event) => {
-          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-          const node = toolsRef.current
-          if (node === null) return
-          const buttons = Array.from(node.querySelectorAll<HTMLButtonElement>('button[data-dshsn-panel]'))
-          const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
-          if (index < 0) return
-          const next = event.key === 'ArrowRight' ? index + 1 : index - 1
-          if (next < 0 || next >= buttons.length) return
-          event.preventDefault()
-          buttons[next]?.focus()
-        }}
       >
-        {toolPanels.map(({ id, label }) => (
-          <button
-            key={id}
-            type="button"
-            className={clsx('dshsn-icon', activePanelId === id && 'dshsn-iconOn')}
-            aria-label={label}
-            aria-current={activePanelId === id ? 'page' : undefined}
-            data-dshsn-panel={id}
-            onFocus={(event) => { event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }}
-            onClick={() => { selectPanel(id) }}
-          >
-            <span className="dshsn-glyph" aria-hidden="true">
-              {renderFactorySlot('sidebar.panel.icon', { id, size: 16, active: activePanelId === id })}
-            </span>
-          </button>
-        ))}
-        {hasFooterAction && (
-          <Tooltip label={t('tools.achievements')} delayMs={400} side="bottom">
-            <button
-              type="button"
-              className="dshsn-icon"
-              aria-label={t('tools.achievements')}
-              data-dshsn-tool="achievements"
-              onClick={() => { clickParked('sidebar.footer.action', [t('tools.achievements'), '成就']) }}
-            >
-              <span className="dshsn-glyph" aria-hidden="true">
-                <NavGlyph name="achievements" size={16} />
-              </span>
-            </button>
-          </Tooltip>
-        )}
+        {restPanels.map(panelButton)}
         {canSettings && hasSettingsSeat && (
           <Tooltip label={t('tools.settings')} delayMs={400} side="bottom">
             <button
@@ -418,7 +421,26 @@ export function SidebarRoot({
     >
       {/* macOS hiddenInset titlebar: retain traffic-light clearance and the collapsed toggle. */}
       {darwinDesktop && <div className={css.topStrip} data-window-drag>{!wide && toggle}</div>}
-      <div className={css.logoRow} data-window-drag>
+      {/* Logo row order (2026-11-30): 成就 → 上下文洞察 → 插件 tab → 工具行 → 折叠。
+          The arrow-key walk spans the whole row (not just the strip) so the
+          resident lead buttons stay reachable from the keyboard. */}
+      <div
+        className={css.logoRow}
+        data-window-drag
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+          const buttons = Array.from(
+            event.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-dshsn-panel]'),
+          )
+          const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+          if (index < 0) return
+          const next = event.key === 'ArrowRight' ? index + 1 : index - 1
+          if (next < 0 || next >= buttons.length) return
+          event.preventDefault()
+          buttons[next]?.focus()
+        }}
+      >
+        {leadTools}
         {pluginsPanel !== undefined && (
           <Tooltip label={pluginsPanel.label} delayMs={500} side="bottom" portal>
             <button
