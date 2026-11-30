@@ -173,6 +173,17 @@
   justify-content: center;
 }
 
+/* 插件 tab 左侧的两个常驻入口（2026-11-30）：成就（parked 页脚动作代理）+
+ * 上下文洞察。整组固定在 logo 行里，不参与工具行的横向滚动，所以窄屏时
+ * 也不会被插件 tab 或滚动区挤走。 */
+.dshsn-lead {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  -webkit-app-region: no-drag;
+}
+
 /* 设置固定在工具组末端，用一条细线与面板入口分隔。 */
 .dshsn-settings {
   display: inline-flex;
@@ -230,6 +241,12 @@
 
 .dshsn-tools[data-wide="false"] .dshsn-icon,
 .dshsn-toolsWrap[data-wide="false"] .dshsn-settings [data-dshsn-settings] {
+  width: 36px;
+  height: 36px;
+}
+
+/* rail：常驻入口与工具行保持同一档点击尺寸（工具行此时也是 36px）。 */
+[data-window-drag]:has(> .dshsn-toolsWrap[data-wide="false"]) .dshsn-lead .dshsn-icon {
   width: 36px;
   height: 36px;
 }

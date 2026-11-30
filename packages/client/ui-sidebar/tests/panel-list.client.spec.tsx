@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 /**
- * The sidebar's tool strip renders registered panel icons in the logo row plus
- * the settings seat. This suite covers dynamic membership, selection, locale
- * refresh, disposal, and analytics through the production slot renderer.
+ * The sidebar's logo row draws the resident entries (成就 → 上下文洞察) in front
+ * of the Plugins launcher and the remaining tool strip behind it, plus the
+ * settings seat. This suite covers dynamic membership, selection, locale
+ * refresh, disposal, analytics, the row's DOM order and its arrow-key walk
+ * through the production slot renderer.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
@@ -28,10 +30,14 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 const TASK_CENTER = 'dsh-task-center' as MainPanelId
 /** Second strip member, registered later by these specs. */
 const TASK_BOARD = 'task-board' as MainPanelId
-/** Additional registered panel, also available in the strip. */
-const EXTRA = 'sidebar-test-extra' as MainPanelId
 const PLUGINS = 'plugins' as MainPanelId
+/** Resident entry in front of the Plugins launcher (上下文洞察). */
+const CONTEXT = 'dsh-context' as MainPanelId
 const runtimes = new Set<SlotTestRuntime>()
+// jsdom has no scrollIntoView; the row reveals a focused launcher with it.
+const scrollIntoView = vi.fn()
+
+beforeEach(() => { Element.prototype.scrollIntoView = scrollIntoView })
 
 afterEach(async () => {
   try {
@@ -40,6 +46,7 @@ afterEach(async () => {
     runtimes.clear()
     cleanup()
     localStorage.clear()
+    scrollIntoView.mockClear()
   }
 })
 
@@ -140,23 +147,79 @@ function strip(view: ReturnType<SlotTestRuntime['renderRoot']>) {
   return nav
 }
 
+/** The resident group in front of the Plugins launcher (成就 + 上下文洞察). */
+function lead(view: ReturnType<SlotTestRuntime['renderRoot']>) {
+  const group = view.container.querySelector<HTMLElement>('.dshsn-lead')
+  if (group === null) throw new Error('lead group not rendered')
+  return group
+}
+
+/** The single top row that carries every logo-row launcher. */
+function logoRow(view: ReturnType<SlotTestRuntime['renderRoot']>) {
+  const row = view.container.querySelector<HTMLElement>('[data-window-drag]')
+  if (row === null) throw new Error('logo row not rendered')
+  return row
+}
+
+/**
+ * The row's launcher order, as a screen reader walks it: tool ids, panel ids
+ * and the Plugins launcher, left to right. The collapse toggle and the status
+ * icons are not launchers and stay out.
+ * @param view - rendered root.
+ * @returns one identity per launcher button, in DOM order.
+ */
+function launcherOrder(view: ReturnType<SlotTestRuntime['renderRoot']>) {
+  return [...logoRow(view).querySelectorAll<HTMLElement>('button')]
+    .map(button => button.getAttribute('data-dshsn-tool')
+      ?? button.getAttribute('data-dshsn-panel')
+      ?? (button.hasAttribute('data-dshsn-plugins') ? PLUGINS : null))
+    .filter((id): id is string => id !== null)
+}
+
+/**
+ * Mount the parked seats a deployment's plugins claim: the settings seat and
+ * the achievements footer action (list seat). Every entry is optional so a
+ * spec can assert the row before and after a registrant appears.
+ * @param runtime - slot test runtime.
+ * @param on - click handlers for the seat triggers.
+ * @returns the mounted registration, disposable as one unit.
+ */
+async function mountSeats(runtime: SlotTestRuntime, on: {
+  settings?: () => void
+  footer?: () => void
+} = {}) {
+  return runtime.mount({
+    inject: ['slots'],
+    apply(ctx: Context) {
+      ctx.slots.inject('sidebar.settings', () => ctx.slots.register({ name: 'sidebar.settings' }, () => (
+        <button type="button" aria-label="Settings seat" onClick={on.settings}>gear</button>
+      )))
+      ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+        name: 'sidebar.footer.action', id: 'achievements',
+      }, () => <button type="button" aria-label="Achievements seat" onClick={on.footer}>trophy</button>))
+    },
+  })
+}
+
 describe('sidebar fixed tool strip', () => {
   it('renders no panel rows and no More menu, and keeps a panel body reachable by selection', async () => {
     const { runtime, view } = await bench()
-    // The tools nav carries the settings seat even before any panel registers.
+    // No panel and no seat registrant yet: no launcher at all.
     expect(within(strip(view)).queryAllByRole('button')).toHaveLength(0)
-    expect(strip(view).parentElement?.querySelector('.dshsn-settings')).toBeTruthy()
+    expect(view.container.querySelector('.dshsn-lead')).toBeNull()
+    // The settings seat itself stays mounted (parked) even while unoccupied.
+    expect(view.container.querySelector('[data-slot="sidebar.settings"]')).not.toBeNull()
     expect(view.queryByRole('menu')).toBeNull()
     expect(view.queryByRole('button', { name: 'More' })).toBeNull()
     expect(view.getByText('Conversation content')).toBeTruthy()
 
-    const extra = await mountPanel(runtime, { id: EXTRA, heading: 'Extra content', label: 'Extra panel' })
-    const button = await within(strip(view)).findByRole('button', { name: 'Extra panel' })
+    const panel = await mountPanel(runtime, { id: TASK_CENTER, heading: 'Tasks content', label: 'Alpha panel' })
+    const button = await within(strip(view)).findByRole('button', { name: 'Alpha panel' })
     fireEvent.click(button)
-    expect(view.getByRole('heading', { name: 'Extra content' })).toBeTruthy()
-    expect(runtime.slots.entries('main').map(entry => entry.options.key)).toEqual(['conversation', EXTRA])
-    await extra.dispose()
-    await waitFor(() => { expect(within(strip(view)).queryByRole('button', { name: 'Extra panel' })).toBeNull() })
+    expect(view.getByRole('heading', { name: 'Tasks content' })).toBeTruthy()
+    expect(runtime.slots.entries('main').map(entry => entry.options.key)).toEqual(['conversation', TASK_CENTER])
+    await panel.dispose()
+    await waitFor(() => { expect(within(strip(view)).queryByRole('button', { name: 'Alpha panel' })).toBeNull() })
   })
 
   it.each([false, true])('renders the strip members as icons with collapsed=%s', async (collapsed) => {
@@ -172,7 +235,9 @@ describe('sidebar fixed tool strip', () => {
       expect(icon.getAttribute('aria-current')).toBeNull()
       // The label lives in the accessible name only: the row is icon-only.
       expect(icon.textContent).toBe('')
-      expect(within(icon).getByTestId(`${id}-icon`).getAttribute('data-active')).toBe('false')
+      // These two are in the animated glyph set, so the stamped identity is
+      // the SVG's; a third-party panel keeps its own icon component instead.
+      expect(icon.querySelector('svg')?.getAttribute('data-dsh-panel-entry')).toBe(id)
     }
   })
 
@@ -187,7 +252,6 @@ describe('sidebar fixed tool strip', () => {
     expect(runtime.panelInfo.getSnapshot()).toEqual({ activePanelId: TASK_CENTER })
     expect(centre.getAttribute('aria-current')).toBe('page')
     expect(board.getAttribute('aria-current')).toBeNull()
-    expect(within(centre).getByTestId(`${TASK_CENTER}-icon`).getAttribute('data-active')).toBe('true')
     expect(view.getByRole('heading', { name: 'Tasks content' })).toBeTruthy()
 
     fireEvent.click(centre)
@@ -198,7 +262,6 @@ describe('sidebar fixed tool strip', () => {
     expect(layout.selectPanel).toHaveBeenLastCalledWith(TASK_BOARD)
     expect(centre.getAttribute('aria-current')).toBeNull()
     expect(board.getAttribute('aria-current')).toBe('page')
-    expect(within(centre).getByTestId(`${TASK_CENTER}-icon`).getAttribute('data-active')).toBe('false')
     expect(view.queryByRole('heading', { name: 'Tasks content' })).toBeNull()
     expect(view.getByRole('heading', { name: 'Board content' })).toBeTruthy()
   })
@@ -255,61 +318,155 @@ describe('sidebar fixed tool strip', () => {
   })
 })
 
+describe('sidebar logo row layout', () => {
+  it.each([false, true])(
+    'orders 成就 → 上下文洞察 → 插件 → 工具行 in the logo row (collapsed=%s)',
+    async (collapsed) => {
+      const { runtime, locale, view } = await bench(collapsed)
+      await mountStrip(runtime, locale)
+      await mountPanel(runtime, { id: CONTEXT, heading: 'Context content', label: 'Context insight', order: 30 })
+      await mountPanel(runtime, { id: PLUGINS, heading: 'Plugins content', label: 'Plugins' })
+      await mountSeats(runtime)
+
+      // 2026-11-30 user requirement: the two resident entries sit to the LEFT of
+      // the Plugins tab, and the settings seat stays last.
+      expect(launcherOrder(view)).toEqual([
+        'achievements', CONTEXT, PLUGINS, TASK_BOARD, TASK_CENTER, 'settings',
+      ])
+      // The resident group is exactly those two, in that order.
+      expect(within(lead(view)).getAllByRole('button').map(button => button.getAttribute('aria-label')))
+        .toEqual(['Achievements', 'Context insight'])
+      // …and neither of them joins the scrollable strip behind the Plugins tab.
+      expect([...strip(view).querySelectorAll('[data-dshsn-panel]')].map(node => node.getAttribute('data-dshsn-panel')))
+        .toEqual([TASK_BOARD, TASK_CENTER])
+      // The Plugins launcher keeps its own identity: a logo-row button, not a strip row.
+      const plugins = within(logoRow(view)).getByRole('button', { name: 'Plugins' })
+      expect(plugins.hasAttribute('data-dshsn-plugins')).toBe(true)
+      expect(plugins.getAttribute('data-dshsn-panel')).toBeNull()
+    },
+  )
+
+  it('renders the achievements entry only while the footer-action seat has a registrant', async () => {
+    const footer = vi.fn()
+    const { runtime, view } = await bench()
+    await mountPanel(runtime, { id: CONTEXT, heading: 'Context content', label: 'Context insight' })
+    // No footer-action registrant: the achievements entry is not drawn at all.
+    expect(view.container.querySelector('[data-dshsn-tool="achievements"]')).toBeNull()
+    expect(within(lead(view)).getAllByRole('button').map(button => button.getAttribute('aria-label')))
+      .toEqual(['Context insight'])
+
+    const seats = await mountSeats(runtime, { footer })
+    await waitFor(() => {
+      expect(within(lead(view)).getAllByRole('button').map(button => button.getAttribute('aria-label')))
+        .toEqual(['Achievements', 'Context insight'])
+    })
+    // The resident entry proxies the parked seat's own trigger.
+    fireEvent.click(within(lead(view)).getByRole('button', { name: 'Achievements' }))
+    expect(footer).toHaveBeenCalledTimes(1)
+
+    // Disposing the registrant takes the entry back out with it.
+    await seats.dispose()
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-dshsn-tool="achievements"]')).toBeNull()
+    })
+    expect(within(lead(view)).getAllByRole('button').map(button => button.getAttribute('aria-label')))
+      .toEqual(['Context insight'])
+  })
+
+  it('walks the whole row with the arrow keys, across the lead group and the strip', async () => {
+    const { runtime, locale, view } = await bench()
+    await mountStrip(runtime, locale)
+    await mountPanel(runtime, { id: CONTEXT, heading: 'Context content', label: 'Context insight', order: 30 })
+
+    const context = within(lead(view)).getByRole('button', { name: 'Context insight' })
+    const board = within(strip(view)).getByRole('button', { name: 'Task board' })
+    const centre = within(strip(view)).getByRole('button', { name: 'Alpha panel' })
+
+    context.focus()
+    fireEvent.keyDown(context, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(board)
+    // The Plugins launcher is not a global-panel row, so the walk skips it.
+    fireEvent.keyDown(board, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(centre)
+    // The end of the row keeps focus where it is.
+    fireEvent.keyDown(centre, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(centre)
+    fireEvent.keyDown(centre, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(board)
+    fireEvent.keyDown(board, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(context)
+    fireEvent.keyDown(context, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(context)
+    // A focused launcher reveals itself in the row's scroller.
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+  })
+})
+
 describe('sidebar view tabs', () => {
-  const CONTEXT = 'dsh-context' as MainPanelId
   const BOT_TEAM = 'bot-team' as MainPanelId
 
   it('keeps the second row to two view tabs and returns to the conversation from a tool', async () => {
     const { runtime, locale, layout, view } = await bench()
-    expect(view.queryByRole('button', { name: 'Bot Team' })).toBeNull()
     await mountStrip(runtime, locale)
     await mountPanel(runtime, { id: CONTEXT, heading: 'Context content', label: 'Context', order: 30 })
     await mountPanel(runtime, { id: BOT_TEAM, heading: 'Bot Team content', label: 'Bot Team', order: 40 })
 
-    // Three fixed tools in the logo row; the Bot Team panel is a tab, never a tool.
+    // The resident context entry sits in the lead group; the strip keeps the
+    // two tool panels, and the Bot Team panel is never a tool row.
     expect([...strip(view).querySelectorAll('[data-dshsn-panel]')].map(node => node.getAttribute('data-dshsn-panel')))
-      .toEqual([TASK_BOARD, TASK_CENTER, CONTEXT])
+      .toEqual([TASK_BOARD, TASK_CENTER])
+    expect(within(lead(view)).getByRole('button', { name: 'Context' })).toBeTruthy()
 
-    const tabs = within(view.container.querySelector('nav.dshsn-tabs')!).getAllByRole('button')
-    expect(tabs.map(tab => tab.textContent)).toEqual(['Workspace', 'Bot Team'])
-    expect(tabs.map(tab => tab.getAttribute('aria-current'))).toEqual(['page', null])
+    const tabs = view.getAllByRole('tab')
+    expect(tabs.map(tab => tab.textContent)).toEqual(['Workspace', 'Agents'])
+    expect(tabs.map(tab => tab.getAttribute('aria-selected'))).toEqual(['true', 'false'])
 
-    // Selecting a tool clears the workspace tab's selection.
+    // Selecting a tool does not touch the sidebar view: the view is the
+    // region below, the panel is the main area.
     fireEvent.click(within(strip(view)).getByRole('button', { name: 'Alpha panel' }))
     expect(layout.selectPanel).toHaveBeenLastCalledWith(TASK_CENTER)
-    expect(within(view.container.querySelector('nav.dshsn-tabs')!).getAllByRole('button').map(tab => tab.getAttribute('aria-current'))).toEqual([null, null])
-    expect(view.getByRole('button', { name: 'Workspace' }).tabIndex).toBe(0)
+    expect(view.getAllByRole('tab').map(tab => tab.getAttribute('aria-selected'))).toEqual(['true', 'false'])
 
-    // The Workspace tab clears the panel and returns to the Conversation.
-    fireEvent.click(view.getByRole('button', { name: 'Workspace' }))
+    // The team view keeps the main area on the selected panel.
+    fireEvent.click(view.getByRole('tab', { name: 'Agents' }))
+    expect(layout.selectPanel.mock.calls).toEqual([[TASK_CENTER]])
+    expect(view.getAllByRole('tab').map(tab => tab.getAttribute('aria-selected'))).toEqual(['false', 'true'])
+    expect(view.getByRole('heading', { name: 'Tasks content' })).toBeTruthy()
+
+    // The workspace tab clears the panel and returns to the Conversation.
+    fireEvent.click(view.getByRole('tab', { name: 'Workspace' }))
     expect(layout.selectPanel).toHaveBeenLastCalledWith(null)
-    expect(within(view.container.querySelector('nav.dshsn-tabs')!).getAllByRole('button').map(tab => tab.getAttribute('aria-current'))).toEqual(['page', null])
+    expect(view.getAllByRole('tab').map(tab => tab.getAttribute('aria-selected'))).toEqual(['true', 'false'])
     expect(view.getByText('Conversation content')).toBeTruthy()
   })
 
-  it('selects the Bot Team panel from its tab and marks it active', async () => {
+  it('clears a selected panel on the way back to the workspace view only', async () => {
     const { runtime, locale, layout, view } = await bench()
     await mountStrip(runtime, locale)
-    await mountPanel(runtime, { id: BOT_TEAM, heading: 'Bot Team content', label: 'Bot Team', order: 40 })
-    fireEvent.click(view.getByRole('button', { name: 'Bot Team' }))
-    expect(layout.selectPanel).toHaveBeenLastCalledWith(BOT_TEAM)
-    expect(within(view.container.querySelector('nav.dshsn-tabs')!).getAllByRole('button').map(tab => tab.getAttribute('aria-current'))).toEqual([null, 'page'])
-    expect(view.getByRole('heading', { name: 'Bot Team content' })).toBeTruthy()
-    // A repeated activation does not re-select.
-    const calls = layout.selectPanel.mock.calls.length
-    fireEvent.click(view.getByRole('button', { name: 'Bot Team' }))
-    expect(layout.selectPanel.mock.calls).toHaveLength(calls)
+    // No panel selected yet: switching views is a region switch only.
+    fireEvent.click(view.getByRole('tab', { name: 'Agents' }))
+    fireEvent.click(view.getByRole('tab', { name: 'Workspace' }))
+    expect(layout.selectPanel).not.toHaveBeenCalled()
+    // A selected panel is cleared when the workspace view comes back.
+    fireEvent.click(within(strip(view)).getByRole('button', { name: 'Alpha panel' }))
+    fireEvent.click(view.getByRole('tab', { name: 'Agents' }))
+    expect(layout.selectPanel).toHaveBeenLastCalledWith(TASK_CENTER)
+    fireEvent.click(view.getByRole('tab', { name: 'Workspace' }))
+    expect(layout.selectPanel).toHaveBeenLastCalledWith(null)
   })
 
-  it('renders the collapsed rail vertically below the logo row with no tabs', async () => {
+  it('keeps the strip in the logo row when the column is the 56px rail', async () => {
     const { runtime, locale, view } = await bench(true)
     await mountStrip(runtime, locale)
     const nav = strip(view)
     // The stable wrapper stays in the logo row so the settings seat remains mounted.
-    expect(view.queryAllByRole('tab')).toHaveLength(0)
     expect(nav.closest('[data-window-drag]')).not.toBeNull()
     expect(nav.querySelector('[data-dshsn-panel]')).not.toBeNull()
-    expect(nav.parentElement?.querySelector('.dshsn-settings')).not.toBeNull()
+    // The 工作区 / Agents switch is a second-row tab, never a rail strip row.
+    expect(within(nav).queryAllByRole('tab')).toHaveLength(0)
+    expect(view.getAllByRole('tab')).toHaveLength(2)
+    // The settings seat keeps its parked home; the strip proxies it.
+    expect(view.container.querySelector('[data-slot="sidebar.settings"]')).not.toBeNull()
   })
 })
 
