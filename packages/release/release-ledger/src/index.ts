@@ -6,6 +6,8 @@ export type { Inventory, RejectedSet } from './inventory.ts'
 export { describeVerdict, evaluateGate } from './health.ts'
 export type { GateCheck, GateVerdict } from './health.ts'
 export { admittedPlugins, describeDivergence, filteredPlugins, releaseSetId, rosterOf } from './release-set.ts'
+export { performSwitch } from './switch.ts'
+export type { SwitchOutcome, SwitchPlan, SwitchRuntime, SwitchTarget } from './switch.ts'
 export { appendEntry, currentSet, effectiveSet, latestFor, previousSet, readLedger } from './ledger.ts'
 export type { LedgerContents } from './ledger.ts'
 export type {
