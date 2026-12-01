@@ -113,7 +113,7 @@ export interface Config {
 
 - `inject`: `agents` · `sessions` · `llm` · `tools` · `systemPrompt` · `sessionProjections`
 - `refs`: [`AgentOptions`](subsystems/core.zh.md) · [`SessionId`](subsystems/core.zh.md) · `Volatile` (`@deepseek-ai/cosmokit`)
-- `source`: [`packages/core/agent-loop/src/index.ts:254`](../packages/core/agent-loop/src/index.ts)
+- `source`: [`packages/core/agent-loop/src/index.ts:255`](../packages/core/agent-loop/src/index.ts)
 
 ```ts config-catalog
 /** Agent-loop plugin configuration. */
@@ -1905,10 +1905,16 @@ export interface Config {
 - `source`: [`packages/host/authentication-token/src/index.ts:16`](../packages/host/authentication-token/src/index.ts)
 
 ```ts config-catalog
-/** Default browser and API cookie lifetime. */
+/** Default browser and API cookie lifetime, and this instance's cookie-name label. */
 export interface Config {
   /** Absolute cookie lifetime in days; default 30. */
   cookieMaxAgeDays: number
+  /**
+   * Instance label appended to every cookie name this instance mints and reads,
+   * so two instances behind one authority stop overwriting each other's session.
+   * Empty or omitted keeps the authority-only name of earlier releases.
+   */
+  instanceLabel?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-host-authentication-token -->
@@ -4520,8 +4526,8 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-tool-jobs`
 
-- `inject`: `tools` · `jobs` · `systemPrompt`
-- `source`: [`packages/jobs/tool-jobs/src/index.ts:44`](../packages/jobs/tool-jobs/src/index.ts)
+- `inject`: `tools` · `jobs` · `systemPrompt` · `sessions` · `sessionProjections`
+- `source`: [`packages/jobs/tool-jobs/src/index.ts:59`](../packages/jobs/tool-jobs/src/index.ts)
 
 ```ts config-catalog
 /** Configures bounded `job_output` waits and completion-notice delivery. */
@@ -4530,15 +4536,16 @@ export interface Config {
   waitTimeoutMs?: number
   /** Hard cap on any single wait; a larger model-supplied `timeout_ms` is clamped down to it (default 10min). */
   maxWaitTimeoutMs?: number
+  /** Whether automatic completion-notice delivery on settlement is enabled (default true). */
+  autoDelivery?: boolean
   /** Whether a completion opens a turn on an idle owner (default `wakeup`). */
   completionDelivery?: CompletionDelivery
   /**
    * Turns one owner may have opened by completion wakes before the next
-   * notice degrades to injection, reset by any user-authored input. Absent by
-   * default: every idle completion wakes its owner. Set it to bound the
-   * self-exciting chain where a woken turn starts the job whose completion
-   * wakes it again, at the cost of notices past the cap waiting silently for
-   * the next user input.
+   * notice degrades to injection, reset by an input marked `source.kind: user`
+   * (default 3). This marker does not prove human origin. Set it to adjust the bound where
+   * a woken turn starts the job whose completion wakes it again, at the cost
+   * of notices past the cap waiting silently for the next user input.
    */
   maxConsecutiveWakes?: number
   /**

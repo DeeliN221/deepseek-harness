@@ -195,6 +195,82 @@ export abstract class JobRegistry extends Service {
    */
   abstract remove(id: JobId, caller?: SessionId): void
 
+  private readonly durableRemovalPreparers = new Set<(owner: Agent, id: JobId) => boolean>()
+  /** Register synchronous callback withdrawal; return true when this owner was checked. */
+  onDurableRemovalPrepare(listener: (owner: Agent, id: JobId) => boolean): () => void {
+    this.durableRemovalPreparers.add(listener)
+    return () => { this.durableRemovalPreparers.delete(listener) }
+  }
+
+  private readonly pendingDurableRemovals = new Map<JobId, { owner: Agent; caller: SessionId | undefined }>()
+  private readonly durableRemovalRuns = new Map<JobId, { caller: SessionId | undefined; promise: Promise<void> }>()
+
+  /**
+   * Remove a settled job and acknowledge its owner's Session flush. Existing
+   * synchronous remove stays available for callers that do not require durability.
+   * Owned jobs require a live owner and active callback-withdrawal preparer.
+   * On failure the same caller may retry this method to flush the pending removal;
+   * a replacement owner is accepted only while it shares the same Session object.
+   * @param id - settled job to remove.
+   * @param caller - session authorized to remove the job.
+   */
+  async removeDurably(id: JobId, caller?: SessionId): Promise<void> {
+    const running = this.durableRemovalRuns.get(id)
+    if (running !== undefined) {
+      if (running.caller !== caller) throw new Error(`job ${id}: durable removal belongs to another caller`)
+      return running.promise
+    }
+    let pending = this.pendingDurableRemovals.get(id)
+    if (pending !== undefined && pending.caller !== caller) throw new Error(`job ${id}: durable removal belongs to another caller`)
+    if (pending !== undefined) {
+      const current = this.ctx.get('agents')?.get(pending.owner.id)
+      if (current !== undefined && current !== pending.owner && current.session === pending.owner.session) {
+        pending = { owner: current, caller }
+        this.pendingDurableRemovals.set(id, pending)
+      }
+    }
+    if (pending === undefined) {
+      const job = this.get(id, caller)
+      if (job.owner === undefined) {
+        this.remove(id, caller)
+        return
+      }
+      const owner = this.ctx.get('agents')?.get(job.owner)
+      if (owner === undefined) throw new Error(`job ${id}: owner must be live for durable removal`)
+      pending = { owner, caller }
+    }
+    const removal = pending
+    const promise = this.runAgentDeliveryTransaction(removal.owner, async () => {
+      if (this.ctx.get('agents')?.get(removal.owner.id) !== removal.owner) {
+        throw new Error(`job ${id}: owner changed before durable removal completed`)
+      }
+      if (!this.pendingDurableRemovals.has(id)) {
+        const current = this.get(id, caller)
+        if (current.status === 'running' || current.status === 'stopping') {
+          throw new Error(`job ${id} is still running`)
+        }
+        let prepared = false
+        for (const prepare of this.durableRemovalPreparers) {
+          if (prepare(removal.owner, id)) prepared = true
+        }
+        if (!prepared) throw new Error(`job ${id}: durable removal requires an active callback withdrawal preparer`)
+        this.remove(id, caller)
+        this.pendingDurableRemovals.set(id, removal)
+      }
+      const sessions = this.ctx.get('sessions')
+      if (sessions === undefined || !await sessions.flush(removal.owner.session)) {
+        throw new Error(`job ${id}: durable removal flush was not acknowledged`)
+      }
+      this.pendingDurableRemovals.delete(id)
+    })
+    this.durableRemovalRuns.set(id, { caller, promise })
+    try {
+      await promise
+    } finally {
+      if (this.durableRemovalRuns.get(id)?.promise === promise) this.durableRemovalRuns.delete(id)
+    }
+  }
+
   /** Shared delivery claims across tool-jobs mounts on this registry. */
   readonly completionClaims = {
     killedByModel: new Set<JobId>(),

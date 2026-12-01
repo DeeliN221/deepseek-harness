@@ -67,8 +67,8 @@ export interface Config {
   completionDelivery?: CompletionDelivery
   /**
    * Turns one owner may have opened by completion wakes before the next
-   * notice degrades to injection, reset by any user-authored input
-   * (default 3). Set it to adjust the bound on the self-exciting chain where
+   * notice degrades to injection, reset by an input marked `source.kind: user`
+   * (default 3). This marker does not prove human origin. Set it to adjust the bound where
    * a woken turn starts the job whose completion wakes it again, at the cost
    * of notices past the cap waiting silently for the next user input.
    */
@@ -266,6 +266,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const wakeBudget = config.maxConsecutiveWakes ?? 3
   const inlineBytes = config.inlineOutputBytes ?? 2048
 
+  if (autoDelivery && ctx.jobs.events.beforeSettled === undefined) {
+    throw new Error('tool-jobs: autoDelivery requires a job registry with beforeSettled support; disable autoDelivery for legacy registries')
+  }
   if (waitDefault > waitCap) {
     throw new Error(`tool-jobs: waitTimeoutMs (${waitDefault}) exceeds maxWaitTimeoutMs (${waitCap})`)
   }
@@ -735,6 +738,21 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     // beforeSettled. Processing waits while a released read still owns output.
     deliverSettlement(event)
   }
+  const withdrawRemoved = (owner: Agent, jobId: JobId): boolean => {
+    const entry = callbacksProjection.stateOf(owner.session).callbacks[jobId]
+    if (entry === undefined || entry.status === 'canceled' || (entry.consumed && entry.held === undefined)) return false
+    if (!entry.consumed) owner.inbox.remove(entry.messageId)
+    owner.session.append('job/callback', {
+      jobId, owner: entry.owner, status: 'canceled', messageId: entry.messageId,
+      reason: 'removed', canceledAt: Date.now(),
+    })
+    return true
+  }
+  ctx.effect(() => ctx.jobs.onDurableRemovalPrepare((owner, id) => {
+    if (!isCurrentOwner(owner)) return false
+    withdrawRemoved(owner, id)
+    return true
+  }))
   const events = ctx.jobs.events
   const preparesBeforeJournal = events.beforeSettled !== undefined
   events.beforeSettled?.({ owners: 'scope' }, prepareSettlement)
@@ -744,19 +762,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (event.job.owner !== undefined) {
         const owner = ctx.get('agents')?.get(event.job.owner)
         if (owner !== undefined) {
-          const entry = callbacksProjection.stateOf(owner.session).callbacks[event.job.id]
-          if (entry !== undefined && entry.status !== 'canceled' && !entry.consumed) {
-            owner.inbox.remove(entry.messageId)
-            owner.session.append('job/callback', {
-              jobId: event.job.id,
-              owner: entry.owner,
-              status: 'canceled',
-              messageId: entry.messageId,
-              reason: 'removed',
-              canceledAt: Date.now(),
-            })
-            void flushOwner(owner, event.job.id)
-          }
+          if (withdrawRemoved(owner, event.job.id)) void flushOwner(owner, event.job.id)
         }
       }
       return

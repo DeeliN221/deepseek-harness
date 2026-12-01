@@ -1,6 +1,8 @@
 import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { execa } from 'execa'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -102,6 +104,78 @@ afterEach(() => {
 })
 
 describe('real Native AgentLoop with JSONL persistence', () => {
+  it.skipIf(process.platform === 'win32')('keeps a durably removed callback withdrawn after SIGKILL', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-callback-remove-sigkill-'))
+    const marker = join(root, 'ready')
+    const repo = fileURLToPath(new URL('../../../../', import.meta.url))
+    const childPath = fileURLToPath(new URL('./callback-sigkill-child.ts', import.meta.url))
+    const loader = fileURLToPath(import.meta.resolve('tsx'))
+    const child = execa(process.execPath, ['--import', loader, childPath, root, marker, 'removed'], {
+      cwd: repo, env: { TSX_TSCONFIG_PATH: join(repo, 'tsconfig.json') }, reject: false, stdin: 'ignore', stdout: 'ignore',
+    })
+    let ctx: Context | undefined
+    try {
+      const ready = await vi.waitFor(async () => {
+        const data = await readFile(marker, 'utf8').catch(() => '')
+        if (data.length === 0) throw new Error('waiting for durable removal')
+        return JSON.parse(data) as { phase: string; jobId: string }
+      }, { interval: 10, timeout: 30_000 })
+      expect(ready.phase).toBe('removal-flushed')
+      child.kill('SIGKILL')
+      const exit = await child
+      expect(exit.signal).toBe('SIGKILL')
+      ctx = await mount(root, [], true)
+      const restored = await ctx.agents.resume({ resumeSessionId: brandString<SessionId>('callback-hard-kill'), agentOptions })
+      await tick()
+      const events = restored.agent.session.snapshotEvents()
+      expect(events.some(event => event.type === 'job/callback' && event.data.jobId === ready.jobId
+        && event.data.status === 'canceled' && event.data.reason === 'removed')).toBe(true)
+      expect(restored.agent.inbox.nextStep).toHaveLength(0)
+      expect(restored.agent.inbox.nextTurn).toHaveLength(0)
+      expect(view(restored.agent).notices()).toBe(0)
+    } finally {
+      child.kill('SIGKILL')
+      await child
+      await ctx?.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 40_000)
+
+  it.skipIf(process.platform === 'win32')('recovers a flushed wake after the owner process is SIGKILLed', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-callback-sigkill-'))
+    const marker = join(root, 'ready')
+    const repo = fileURLToPath(new URL('../../../../', import.meta.url))
+    const childPath = fileURLToPath(new URL('./callback-sigkill-child.ts', import.meta.url))
+    const loader = fileURLToPath(import.meta.resolve('tsx'))
+    const child = execa(process.execPath, ['--import', loader, childPath, root, marker], {
+      cwd: repo, env: { TSX_TSCONFIG_PATH: join(repo, 'tsconfig.json') }, reject: false, stdin: 'ignore', stdout: 'ignore',
+    })
+    let ctx: Context | undefined
+    try {
+      const ready = await vi.waitFor(async () => {
+        const data = await readFile(marker, 'utf8').catch(() => '')
+        if (data.length === 0) throw new Error('waiting for flushed wake')
+        return JSON.parse(data) as { phase: string; jobId: string }
+      }, { interval: 10, timeout: 30_000 })
+      expect(ready.phase).toBe('wake-flushed')
+      child.kill('SIGKILL')
+      const exit = await child
+      expect(exit.signal).toBe('SIGKILL')
+      ctx = await mount(root, [textChunks('after real hard kill')], true)
+      const restored = await ctx.agents.resume({ resumeSessionId: brandString<SessionId>('callback-hard-kill'), agentOptions })
+      await waitFor(() => view(restored.agent).turnEnds() === 1)
+      expect(view(restored.agent).notices()).toBe(1)
+      const events = restored.agent.session.snapshotEvents()
+      expect(events.filter(event => event.type === 'job/callback-delivered' && event.data.jobId === ready.jobId)).toHaveLength(1)
+      expect(JSON.stringify(events)).toContain('durable hard-kill result')
+    } finally {
+      child.kill('SIGKILL')
+      await child
+      await ctx?.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 40_000)
+
   it.each(['small', 'large', 'held', 'held-confirmed'] as const)('recovers a real flushed %s output prefix', async (size) => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-tool-jobs-precommit-'))
     const coldRoot = await mkdtemp(join(tmpdir(), 'dsh-tool-jobs-precommit-cold-'))

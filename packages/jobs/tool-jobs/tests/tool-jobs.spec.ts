@@ -1938,6 +1938,25 @@ it('withdraws a delivered notice on manual collection when output was never held
   expect(owner.inbox.nextStep).toHaveLength(0)
 })
 
+it('removes held output even after its notice was consumed', async () => {
+  const { ctx } = await setup()
+  const owner = await fakeAgent(ctx, 'consumed-held-removal', { inject: vi.fn() })
+  const p = producer({ owner: owner.id, label: 'bounded', outputLimitBytes: 140 })
+  const id = ctx.jobs.start(p.spec)
+  p.append('x'.repeat(1000))
+  p.settle({ status: 'completed' })
+  await tick()
+  const notice = owner.inbox.nextStep[0]!
+  owner.session.append('agent/inbox/spliced', { target: 'next-step', start: 0, removedCount: 1, inserted: [] })
+  fakeInboxes.get(owner)!.splice(0, 1)
+  owner.session.append('user/message', notice, { surfaceOp: 'append' })
+  await ctx.jobs.removeDurably(id, owner.id)
+  const canceled = owner.session.snapshotEvents().filter(event => event.type === 'job/callback').at(-1)
+  expect(canceled).toMatchObject({ data: { status: 'canceled', reason: 'removed' } })
+  const result = await call(ctx, 'job_output', { job_id: id }, owner)
+  expect(result.isError).toBe(true)
+})
+
 it('does not report output delivered when collection flush fails', async () => {
   const { ctx } = await setup()
   const owner = await fakeAgent(ctx, 'collection-flush-failure', { inject: vi.fn() })

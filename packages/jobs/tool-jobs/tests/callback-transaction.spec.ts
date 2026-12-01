@@ -164,6 +164,21 @@ async function setupContext(config: ToolJobs.Config = {}) {
 }
 
 describe('job callback transaction and durability', () => {
+  it('fails closed for a legacy registry when automatic delivery is enabled', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(LocalJobRegistry)
+    vi.spyOn(ctx.jobs, 'events', 'get').mockReturnValue({ subscribe: () => () => {} })
+    await expect(ctx.plugin(ToolJobs)).rejects.toThrow('requires a job registry with beforeSettled support')
+    await expect(ctx.plugin(ToolJobs, { autoDelivery: false })).resolves.toBeDefined()
+    await ctx.fiber.dispose()
+  })
+
   it('registers job/callback in KNOWN_SESSION_EVENT_TYPES', () => {
     expect(KNOWN_SESSION_EVENT_TYPES.has('job/callback')).toBe(true)
     expect(KNOWN_SESSION_EVENT_TYPES.has('job/callback-delivered')).toBe(true)
@@ -371,6 +386,89 @@ describe('job callback transaction and durability', () => {
     await ctx.fiber.dispose()
   })
 
+  it('rejects durable removal of a running job before preparing withdrawal', async () => {
+    const { ctx } = await setupContext()
+    const { agent, session } = await createDurableAgent(ctx, 'durable-removal-running')
+    const p = makeProducer(agent.id)
+    const id = ctx.jobs.start(p.spec)
+    await expect(ctx.jobs.removeDurably(id, agent.id)).rejects.toThrow('still running')
+    expect(ctx.jobs.get(id, agent.id).status).toBe('running')
+    expect(session.snapshotEvents().filter(event => event.type === 'job/callback')).toHaveLength(0)
+    p.settle({ status: 'completed' })
+    await tick()
+    await ctx.fiber.dispose()
+  })
+
+  it('does not acknowledge or remove a job if callback withdrawal append fails', async () => {
+    const { ctx } = await setupContext()
+    ctx.on('session/flush', async () => true)
+    const { agent, session } = await createDurableAgent(ctx, 'durable-removal-append-failure', { status: 'running' })
+    const p = makeProducer(agent.id)
+    const id = ctx.jobs.start(p.spec)
+    p.settle({ status: 'completed' })
+    await tick()
+    const original = session.append.bind(session)
+    const append = vi.spyOn(session, 'append').mockImplementation(((type: Parameters<Session['append']>[0], data: Parameters<Session['append']>[1]) => {
+      if (type === 'job/callback' && 'status' in data && data.status === 'canceled') throw new Error('injected withdrawal failure')
+      return original(type, data)
+    }) as Session['append'])
+    await expect(ctx.jobs.removeDurably(id, agent.id)).rejects.toThrow('injected withdrawal failure')
+    expect(ctx.jobs.get(id, agent.id).status).toBe('completed')
+    append.mockRestore()
+    await expect(ctx.jobs.removeDurably(id, agent.id)).resolves.toBeUndefined()
+    await ctx.fiber.dispose()
+  })
+
+  it('coalesces concurrent durable removals for the same caller', async () => {
+    const { ctx } = await setupContext()
+    ctx.on('session/flush', async () => true)
+    const { agent } = await createDurableAgent(ctx, 'durable-removal-parallel', { status: 'running' })
+    const p = makeProducer(agent.id)
+    const id = ctx.jobs.start(p.spec)
+    p.settle({ status: 'completed' })
+    await tick()
+    const one = ctx.jobs.removeDurably(id, agent.id)
+    const two = ctx.jobs.removeDurably(id, agent.id)
+    await expect(Promise.all([one, two])).resolves.toEqual([undefined, undefined])
+    await ctx.fiber.dispose()
+  })
+
+  it('retries failed removal on a replacement Agent sharing the same Session', async () => {
+    const { ctx } = await setupContext()
+    ctx.on('session/flush', async () => true)
+    const original = await createDurableAgent(ctx, 'durable-removal-replaced', { status: 'running' })
+    const p = makeProducer(original.agent.id)
+    const id = ctx.jobs.start(p.spec)
+    p.settle({ status: 'completed' })
+    await tick()
+    const flush = vi.spyOn(ctx.sessions, 'flush').mockResolvedValue(false)
+    await expect(ctx.jobs.removeDurably(id, original.agent.id)).rejects.toThrow('flush was not acknowledged')
+    await original.disposeReg()
+    const replacement = await createDurableAgent(ctx, 'durable-removal-replaced', { status: 'running' }, original.session)
+    flush.mockResolvedValue(true)
+    await expect(ctx.jobs.removeDurably(id, replacement.agent.id)).resolves.toBeUndefined()
+    await ctx.fiber.dispose()
+  })
+
+  it('acknowledges durable removal only after a successful flush and permits retry', async () => {
+    const { ctx, proj } = await setupContext()
+    ctx.on('session/flush', async () => true)
+    const { agent, session } = await createDurableAgent(ctx, 'durable-removal', { status: 'running' })
+    const p = makeProducer(agent.id)
+    const id = ctx.jobs.start(p.spec)
+    p.settle({ status: 'completed' })
+    await tick()
+    expect(proj.stateOf(session).callbacks[id]?.status).toBe('delivered')
+    const flush = vi.spyOn(ctx.sessions, 'flush').mockResolvedValue(false)
+    await expect(ctx.jobs.removeDurably(id, agent.id)).rejects.toThrow('flush was not acknowledged')
+    expect(proj.stateOf(session).callbacks[id]).toMatchObject({ status: 'canceled', reason: 'removed' })
+    await expect(ctx.jobs.removeDurably(id, brandString<SessionId>('intruder'))).rejects.toThrow('another caller')
+    flush.mockResolvedValue(true)
+    await expect(ctx.jobs.removeDurably(id, agent.id)).resolves.toBeUndefined()
+    expect(agent.inbox.nextStep).toHaveLength(0)
+    await ctx.fiber.dispose()
+  })
+
   it('withdraws an unconsumed receipted notice when its job is removed', async () => {
     const { ctx, proj } = await setupContext()
     ctx.on('session/flush', async () => true)
@@ -384,6 +482,30 @@ describe('job callback transaction and durability', () => {
     ctx.jobs.remove(id, agent.id)
     expect(agent.inbox.nextStep).toHaveLength(0)
     expect(proj.stateOf(session).callbacks[id]).toMatchObject({ status: 'canceled', reason: 'removed' })
+    await ctx.fiber.dispose()
+  })
+
+  it('does not write a receipt when remove races the first flush', async () => {
+    const { ctx, proj } = await setupContext()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let first = true
+    ctx.on('session/flush', async () => {
+      if (first) { first = false; await gate }
+      return true
+    })
+    const { agent, session, resumeSpy } = await createDurableAgent(ctx, 'remove-during-flush')
+    const p = makeProducer(agent.id)
+    const id = ctx.jobs.start(p.spec)
+    p.settle({ status: 'completed' })
+    await tick()
+    expect(agent.inbox.nextTurn).toHaveLength(1)
+    ctx.jobs.remove(id, agent.id)
+    release()
+    await tick()
+    expect(proj.stateOf(session).callbacks[id]).toMatchObject({ status: 'canceled', reason: 'removed' })
+    expect(session.snapshotEvents().filter(event => event.type === 'job/callback-delivered')).toHaveLength(0)
+    expect(resumeSpy).not.toHaveBeenCalled()
     await ctx.fiber.dispose()
   })
 
