@@ -2,7 +2,7 @@
 
 ## Summary
 
-Adds the required Session event `job/callback` (whole post-state per `jobId`), extends `MessageSourceMap['tool-jobs']` with optional `jobId`, and introduces the host-only Session projection `tool-jobs/callbacks` (`stateVersion: 1`) for durable completion-notice deduplication and recovery in `@deepseek-ai/dsh-tool-jobs`.
+Adds required Session events `job/callback`, `job/callback-delivered`, and `job/callback-wake`, extends `MessageSourceMap['tool-jobs']` with optional `jobId`, and introduces the host-only Session projection `tool-jobs/callbacks` (`stateVersion: 2`) for durable completion-notice deduplication and wake budgeting in `@deepseek-ai/dsh-tool-jobs`.
 
 ## Persisted Types Changed
 
@@ -10,13 +10,12 @@ Adds the required Session event `job/callback` (whole post-state per `jobId`), e
    - Required on read (`ignorable` is not set) because crash recovery and deduplication depend on `pending`, `delivered`, and `canceled` callback states.
    - Whole post-state payload per `jobId`:
      - `pending`: `{ jobId, owner, status: 'pending', message, deliveryMode, inline, held?, createdAt }`
-     - `delivered`: `{ jobId, owner, status: 'delivered', messageId, deliveryMode, held?, deliveredAt }`
      - `canceled`: `{ jobId, owner, status: 'canceled', messageId, reason, canceledAt }`
 2. `MessageSourceMap['tool-jobs']` (declared in `@deepseek-ai/dsh-tool-jobs`):
    - Preserves `kind: 'tool-jobs'`, `form`, and `summary`.
    - Adds optional `readonly jobId?: JobId`.
-3. Host-only Session projection `'tool-jobs/callbacks'` (`stateVersion: 1`):
-   - Folds `'job/callback'`, `'agent/inbox/spliced'`, and `'user/message'` (`source.kind === 'tool-jobs'`).
+3. `job/callback-delivered` records confirmed inbox delivery separately; `job/callback-wake` reserves one automatic wake and must flush before the driver starts.
+4. Host-only Session projection `'tool-jobs/callbacks'` (`stateVersion: 2`) folds callback and inbox events. An uncanceled claim of a message marked `source.kind === 'user'` resets the count. That source marker is not a proof of human provenance; some automated paths also use it. Historical logs without wake reservations start from zero; they cannot reconstruct pre-upgrade wakes.
 
 ## Compatibility & Rollback
 

@@ -186,7 +186,7 @@ describe('job callback transaction and durability', () => {
     await ctx.fiber.dispose()
   })
 
-  it('skips subagent sessions (both origin=subagent and parentSession set)', async () => {
+  it('skips subagents but permits an ordinary fork with a parentSession', async () => {
     const { ctx, proj } = await setupContext()
     const sub1 = await createDurableAgent(ctx, 'sub-origin', { origin: 'subagent' })
     const sub2 = await createDurableAgent(ctx, 'sub-parent', { parentSession: brandString<SessionId>('root-1') })
@@ -201,10 +201,10 @@ describe('job callback transaction and durability', () => {
 
     expect(sub1.followupSpy).not.toHaveBeenCalled()
     expect(sub1.injectSpy).not.toHaveBeenCalled()
-    expect(sub2.followupSpy).not.toHaveBeenCalled()
+    expect(sub2.followupSpy).toHaveBeenCalledTimes(1)
     expect(sub2.injectSpy).not.toHaveBeenCalled()
     expect(proj.stateOf(sub1.session).callbacks[id1]).toBeUndefined()
-    expect(proj.stateOf(sub2.session).callbacks[id2]).toBeUndefined()
+    expect(proj.stateOf(sub2.session).callbacks[id2]).toBeDefined()
     await ctx.fiber.dispose()
   })
 
@@ -254,6 +254,8 @@ describe('job callback transaction and durability', () => {
     expect(injectSpy).toHaveBeenCalledTimes(1)
 
     const humanMsg = createUserMessage({ content: [{ type: 'text', text: 'user turn' }], source: { kind: 'user' } })
+    agent.session.append('agent/inbox/spliced', { target: 'next-step', start: agent.inbox.nextStep.length, inserted: [humanMsg] })
+    agent.session.append('agent/inbox/spliced', { target: 'next-step', start: agent.inbox.nextStep.length, removedCount: 1, inserted: [] })
     emitAgentEvent(ctx, agent, 'agent/inbox/claimed', { message: humanMsg, turn: 2 })
 
     const p3 = makeProducer(agent.id, 'third')
@@ -487,6 +489,57 @@ describe('job callback transaction and durability', () => {
     } finally {
       await ctx.fiber.dispose()
     }
+  })
+
+  it('ignores inherited owner callbacks and late receipts after cancellation', async () => {
+    const { ctx } = await setupContext()
+    const session = ctx.sessions.create(brandString<SessionId>('callback-parent'))
+    const jobId = brandString<JobId>('owned-job')
+    const notice = createUserMessage({ content: [{ type: 'text', text: 'done' }], source: { kind: 'tool-jobs', form: 'notice', summary: 'done', jobId } })
+    const pending = session.append('job/callback', { jobId, owner: session.id, status: 'pending', message: notice, deliveryMode: 'followup', inline: false, createdAt: 1 })
+    const canceled = session.append('job/callback', { jobId, owner: session.id, status: 'canceled', messageId: notice.id, reason: 'removed', canceledAt: 2 })
+    const receipt = session.append('job/callback-delivered', { jobId, owner: session.id, messageId: notice.id, deliveryMode: 'followup', deliveredAt: 3 })
+    const events = [pending, canceled, receipt]
+    const parentState = events.reduce(
+      (state, event) => jobCallbackProjectionDefinition.apply(state, event),
+      jobCallbackProjectionDefinition.init(session.header, session.inheritedEventCount),
+    )
+    expect(parentState.callbacks[jobId]?.status).toBe('canceled')
+    const forkHeader = { ...session.header, id: brandString<SessionId>('callback-fork') }
+    const forkState = events.reduce(
+      (state, event) => jobCallbackProjectionDefinition.apply(state, event),
+      jobCallbackProjectionDefinition.init(forkHeader, session.inheritedEventCount),
+    )
+    expect(forkState.callbacks[jobId]).toBeUndefined()
+    await ctx.fiber.dispose()
+  })
+
+  it('replays the wake budget and resets it only on a claimed user inbox item', async () => {
+    const { ctx } = await setupContext()
+    const session = ctx.sessions.create(brandString<SessionId>('budget-replay'))
+    const jobId = brandString<JobId>('budget-job')
+    const notice = createUserMessage({ content: [{ type: 'text', text: 'done' }], source: { kind: 'tool-jobs', form: 'notice', summary: 'done', jobId } })
+    const human = createUserMessage({ content: [{ type: 'text', text: 'continue' }], source: { kind: 'user' } })
+    const events: SessionEvent[] = []
+    for (let i = 0; i < 3; i++) events.push(session.append('job/callback-wake', { jobId, owner: session.id, messageId: notice.id }))
+    const replay = (items: SessionEvent[]) => items.reduce(
+      (state, event) => jobCallbackProjectionDefinition.apply(state, event),
+      jobCallbackProjectionDefinition.init(session.header, session.inheritedEventCount),
+    )
+    expect(replay(events).wakeCount).toBe(3)
+    events.push(session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [human] }))
+    expect(replay(events).wakeCount).toBe(3)
+    const canceled = session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [], outcome: 'canceled' })
+    expect(replay([...events, canceled]).wakeCount).toBe(3)
+    events.push(session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] }))
+    expect(replay(events).wakeCount).toBe(0)
+    const forkHeader = { ...session.header, id: brandString<SessionId>('ordinary-fork') }
+    const forkState = events.reduce(
+      (state, event) => jobCallbackProjectionDefinition.apply(state, event),
+      jobCallbackProjectionDefinition.init(forkHeader, session.inheritedEventCount),
+    )
+    expect(forkState.wakeCount).toBe(0)
+    await ctx.fiber.dispose()
   })
 
   it('matches full replay when restoring a projection checkpoint and replaying its suffix', async () => {

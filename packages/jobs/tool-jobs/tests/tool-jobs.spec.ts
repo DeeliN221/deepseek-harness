@@ -1020,10 +1020,11 @@ describe('completion notice delivery', () => {
     await settleTasks(ctx, owner, 2)
     expect(followup).toHaveBeenCalledTimes(1)
 
-    emitAgentEvent(ctx, owner, 'agent/inbox/claimed', {
-      message: createUserMessage({ content: [{ type: 'text', text: 'carry on' }], source: { kind: 'user' } }),
-      turn: 1,
-    })
+    const human = createUserMessage({ content: [{ type: 'text', text: 'carry on' }], source: { kind: 'user' } })
+    const at = owner.inbox.nextStep.length
+    owner.session.append('agent/inbox/spliced', { target: 'next-step', start: at, inserted: [human] })
+    owner.session.append('agent/inbox/spliced', { target: 'next-step', start: at, removedCount: 1, inserted: [] })
+    emitAgentEvent(ctx, owner, 'agent/inbox/claimed', { message: human, turn: 1 })
     await settleTasks(ctx, owner, 1)
     expect(followup).toHaveBeenCalledTimes(2)
   })

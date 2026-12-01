@@ -101,6 +101,36 @@ afterEach(() => {
 })
 
 describe('real Native AgentLoop with JSONL persistence', () => {
+  it('preserves the three-wake budget on a cold JSONL resume', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-tool-jobs-budget-'))
+    const id = brandString<SessionId>('budget-cold')
+    const first = await mount(root, [], true)
+    let second: Context | undefined
+    try {
+      const handle = await first.agents.create({ sessionId: id, agentOptions })
+      for (let i = 0; i < 3; i++) {
+        const jobId = brandString<JobId>(`old-${i}`)
+        const message = createUserMessage({ content: [{ type: 'text', text: 'old' }], source: { kind: 'tool-jobs', form: 'notice', summary: 'done', jobId } })
+        handle.agent.session.append('job/callback-wake', { jobId, owner: id, messageId: message.id })
+      }
+      expect(await first.sessions.flush(handle.agent.session)).toBe(true)
+      await handle.dispose()
+      await first.fiber.dispose()
+      second = await mount(root, [], true)
+      const restored = await second.agents.resume({ resumeSessionId: id, agentOptions })
+      const p = makeProducer(id, 'budget fourth')
+      second.jobs.start(p.spec)
+      p.settle({ status: 'completed' })
+      await waitFor(() => restored.agent.inbox.nextStep.length === 1)
+      expect(view(restored.agent).turnStarts()).toBe(0)
+      expect(restored.agent.session.snapshotEvents().filter(e => e.type === 'job/callback-wake')).toHaveLength(3)
+    } finally {
+      await second?.fiber.dispose()
+      await first.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('never wakes an idle owner on false or throwing flush, then wakes once after real durable confirmation', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-tool-jobs-native-'))
     const ctx = await mount(root, [textChunks('woken')], true)

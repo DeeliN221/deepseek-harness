@@ -63,6 +63,8 @@ declare module '@deepseek-ai/dsh-session/types' {
      * @param data - delivery confirmation for `jobId`.
      */
     'job/callback-delivered': JobCallbackDeliveredData
+    /** Durable reservation for an automatic callback wake. */
+    'job/callback-wake': { readonly jobId: JobId; readonly owner: SessionId; readonly messageId: MessageId }
   }
 }
 
@@ -96,6 +98,9 @@ const jobCallbackProjectionSchema = z.object({
     'next-step': z.array(messageIdSchema).readonly(),
   }).readonly(),
   callbacks: z.record(z.string(), jobCallbackEntrySchema).readonly(),
+  owner: sessionIdSchema,
+  wakeCount: z.number().int().nonnegative(),
+  humanInboxIds: z.array(messageIdSchema).readonly(),
 }).readonly()
 
 /** Projected state for one background job's completion callback. */
@@ -162,13 +167,16 @@ export function classifyJobCallback(
   return 'intent-only'
 }
 
-function emptyState(): JobCallbackProjectionState {
+function emptyState(owner: SessionId): JobCallbackProjectionState {
   return {
+    owner,
     inbox: {
       'next-turn': [],
       'next-step': [],
     },
     callbacks: {},
+    wakeCount: 0,
+    humanInboxIds: [],
   }
 }
 
@@ -176,6 +184,7 @@ function applyJobCallbackEvent(
   state: JobCallbackProjectionState,
   data: JobCallbackEventData,
 ): JobCallbackProjectionState {
+  if (data.owner !== state.owner) return state
   const prev = state.callbacks[data.jobId]
   let nextEntry: JobCallbackEntry
   switch (data.status) {
@@ -215,6 +224,7 @@ function applyJobCallbackEvent(
     }
   }
   return {
+    ...state,
     inbox: state.inbox,
     callbacks: {
       ...state.callbacks,
@@ -227,7 +237,9 @@ function applyJobCallbackDelivered(
   state: JobCallbackProjectionState,
   data: JobCallbackDeliveredData,
 ): JobCallbackProjectionState {
+  if (data.owner !== state.owner) return state
   const prev = state.callbacks[data.jobId]
+  if (prev?.status === 'canceled' && prev.messageId === data.messageId) return state
   const sameId = prev?.messageId === data.messageId
   const entry: JobCallbackEntry = {
     jobId: data.jobId,
@@ -241,7 +253,7 @@ function applyJobCallbackDelivered(
     inboxRemovedCanceled: false,
     deliveredAt: data.deliveredAt,
   }
-  return { inbox: state.inbox, callbacks: { ...state.callbacks, [data.jobId]: entry } }
+  return { ...state, inbox: state.inbox, callbacks: { ...state.callbacks, [data.jobId]: entry } }
 }
 
 function applyInboxSpliceEvent(
@@ -285,9 +297,16 @@ function applyInboxSpliceEvent(
     }
   }
 
+  const humanIds = new Set(state.humanInboxIds)
+  const claimedHuman = splice.outcome !== 'canceled' && removedIds.some(id => humanIds.has(id) && !insertedSet?.has(id))
+  for (const id of removedIds) humanIds.delete(id)
+  for (const message of splice.inserted) if (message.source.kind === 'user') humanIds.add(message.id)
   return {
+    ...state,
     inbox: nextInbox,
     callbacks: nextCallbacks ?? state.callbacks,
+    humanInboxIds: [...humanIds],
+    wakeCount: claimedHuman ? 0 : state.wakeCount,
   }
 }
 
@@ -310,6 +329,7 @@ function applyUserMessageEvent(
   }
   if (match === undefined || match.consumed) return state
   return {
+    ...state,
     inbox: state.inbox,
     callbacks: {
       ...state.callbacks,
@@ -329,13 +349,16 @@ function applyUserMessageEvent(
 export const jobCallbackProjectionDefinition: ProjectionDefinition<'tool-jobs/callbacks', JobCallbackProjectionState> = {
   key: 'tool-jobs/callbacks',
   stateSchema: jobCallbackProjectionSchema,
-  init: (_header: SessionHeader, _inheritedEventCount: SessionLogOffset) => emptyState(),
+  init: (header: SessionHeader, _inheritedEventCount: SessionLogOffset) => emptyState(header.id),
   apply(state: JobCallbackProjectionState, event: SessionEvent): JobCallbackProjectionState {
     switch (event.type) {
       case 'job/callback':
         return applyJobCallbackEvent(state, event.data)
       case 'job/callback-delivered':
         return applyJobCallbackDelivered(state, event.data)
+      case 'job/callback-wake':
+        if (event.data.owner !== state.owner) return state
+        return { ...state, wakeCount: state.wakeCount + 1 }
       case 'agent/inbox/spliced':
         return applyInboxSpliceEvent(state, event)
       case 'user/message':
@@ -344,5 +367,5 @@ export const jobCallbackProjectionDefinition: ProjectionDefinition<'tool-jobs/ca
         return state
     }
   },
-  stateVersion: 1,
+  stateVersion: 2,
 }

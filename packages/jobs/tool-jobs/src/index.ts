@@ -237,7 +237,7 @@ function presentJobCall(title: string, kind: 'read' | 'execute', rawInput?: stri
 }
 
 function isSubagentSession(session: Session): boolean {
-  return session.header.origin === 'subagent' || session.header.parentSession !== undefined
+  return session.header.origin === 'subagent'
 }
 
 function isArchivedSession(ctx: Context, sessionId: SessionId): boolean {
@@ -276,7 +276,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
 
   let disposed = false
-  ctx.on('dispose', () => {
+  ctx.effect(() => () => {
     disposed = true
   })
 
@@ -286,14 +286,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return
   }
 
-  // Turns this plugin opened on each owner since that owner last consumed
-  // human input. Keyed by the exact Agent, so a same-session replacement
-  // starts with a full budget.
-  const spentWakes = new WeakMap<Agent, number>()
   // Callbacks this exact Agent instance has already been woken for, preventing duplicate wakes.
   const dispatchedInProcess = new WeakMap<Agent, Set<JobId>>()
   // Receipts appended whose flush was not acknowledged; retried by flushing only, never re-appended.
   const unflushedReceipts = new WeakMap<Agent, Set<JobId>>()
+  const unflushedWakes = new WeakMap<Agent, Set<JobId>>()
   const recoveringAgents = new WeakSet<Agent>()
   // Agents inside their `agent/created` dispatch: not registered yet, but already ours to drive.
   const creatingAgents = new WeakSet<Agent>()
@@ -382,7 +379,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   const chooseDeliveryMode = (owner: Agent): JobCallbackDeliveryMode => {
     if (delivery === 'wakeup' && owner.status === 'idle') {
-      const spent = spentWakes.get(owner) ?? 0
+      const spent = callbacksProjection.stateOf(owner.session).wakeCount
       if (spent < wakeBudget) return 'followup'
     }
     return 'inject'
@@ -411,18 +408,29 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
 
   // Wakes the driver for an already durable, receipted next-turn notice, at most once per Agent and job.
-  const wakeOwner = (owner: Agent, jobId: JobId, messageId: MessageId): void => {
+  const wakeOwner = async (owner: Agent, jobId: JobId, messageId: MessageId): Promise<void> => {
     if (hasAgentJob(dispatchedInProcess, owner, jobId)) return
     if (!autoDelivery || delivery !== 'wakeup' || !isCurrentOwner(owner) || owner.status !== 'idle') return
     if (isSubagentSession(owner.session) || isArchivedSession(ctx, owner.id)) return
-    if ((spentWakes.get(owner) ?? 0) >= wakeBudget) return
-    if (!isMessageInTarget(callbacksProjection.stateOf(owner.session), messageId, 'next-turn')) return
+    const state = callbacksProjection.stateOf(owner.session)
+    if (state.callbacks[jobId]?.owner !== owner.id || !isMessageInTarget(state, messageId, 'next-turn')) return
     if (!supportsResume(owner)) return
+    if (!hasAgentJob(unflushedWakes, owner, jobId)) {
+      if (state.wakeCount >= wakeBudget) return
+      owner.session.append('job/callback-wake', { jobId, owner: owner.id, messageId })
+      markAgentJob(unflushedWakes, owner, jobId)
+    }
+    // Retry a failed flush without a second reservation in this process.
+    // A fresh Agent reserves again, bounding repeated restart wake attempts.
+    if (!await flushOwner(owner, jobId)) return
+    unflushedWakes.get(owner)?.delete(jobId)
+    if (!isCurrentOwner(owner) || owner.status !== 'idle'
+      || !isMessageInTarget(callbacksProjection.stateOf(owner.session), messageId, 'next-turn')) return
     markAgentJob(dispatchedInProcess, owner, jobId)
-    spentWakes.set(owner, (spentWakes.get(owner) ?? 0) + 1)
     try {
       owner.resumePending?.()
     } catch (error: unknown) {
+      dispatchedInProcess.get(owner)?.delete(jobId)
       ctx.logger.warn(`tool-jobs: resumePending failed for ${jobId}: ${String(error)}`)
     }
   }
@@ -454,14 +462,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       deliveredAt: Date.now(),
     })
     if (!await flushOwner(owner, entry.jobId)) markAgentJob(unflushedReceipts, owner, entry.jobId)
-    if (wake && deliveryMode === 'followup') wakeOwner(owner, entry.jobId, entry.messageId)
+    if (wake && deliveryMode === 'followup') await wakeOwner(owner, entry.jobId, entry.messageId)
   }
 
   const processCallbackEntry = async (owner: Agent, jobId: JobId): Promise<void> => {
     if (!isCurrentOwner(owner)) return
     const state = callbacksProjection.stateOf(owner.session)
     const entry = state.callbacks[jobId]
-    if (entry === undefined || entry.status !== 'pending') return
+    if (entry === undefined || entry.owner !== owner.id || entry.status !== 'pending') return
     const kind = classifyJobCallback(state, jobId)
     switch (kind) {
       case 'absent':
@@ -514,7 +522,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const wakeableReceipts = (owner: Agent): readonly JobCallbackEntry[] => {
     const state = callbacksProjection.stateOf(owner.session)
     return Object.values(state.callbacks).filter(entry =>
-      entry.status === 'delivered'
+      entry.owner === owner.id
+      && entry.status === 'delivered'
       && entry.deliveryMode === 'followup'
       && !entry.consumed
       && isMessageInTarget(state, entry.messageId, 'next-turn'))
@@ -526,7 +535,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const retryReceipts = [...unflushedReceipts.get(owner) ?? []]
     const recoverableIds: JobId[] = []
     for (const entry of Object.values(state.callbacks)) {
-      if (entry.status === 'pending') recoverableIds.push(entry.jobId)
+      if (entry.owner === owner.id && entry.status === 'pending') recoverableIds.push(entry.jobId)
     }
     if (recoverableIds.length === 0 && retryReceipts.length === 0 && wakeableReceipts(owner).length === 0) return
     recoveringAgents.add(owner)
@@ -546,7 +555,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         }
         // Same drive path as a fresh receipt: no re-insert, no extra receipt; wakeOwner dedupes per Agent and job.
         for (const entry of wakeableReceipts(owner)) {
-          wakeOwner(owner, entry.jobId, entry.messageId)
+          await wakeOwner(owner, entry.jobId, entry.messageId)
         }
       })
     } finally {
@@ -560,10 +569,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     })
   }
 
-  ctx.on('agent/inbox/claimed', ({ agent, message }) => {
-    // Claiming is the point the human's input actually enters a step; a notice
-    // this plugin itself queued must not refill the budget it just spent.
-    if (message.source.kind === 'user') spentWakes.delete(agent)
+  ctx.on('agent/inbox/claimed', ({ agent }) => {
     scheduleRecovery(agent)
   })
 
@@ -673,6 +679,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
               reason: 'removed',
               canceledAt: Date.now(),
             })
+            void flushOwner(owner, event.job.id)
           }
         }
       }
@@ -788,7 +795,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         if (releasedBy !== undefined) suppressedSettlements.delete(id)
         if (agent !== undefined) {
           const entry = callbacksProjection.stateOf(agent.session).callbacks[id]
-          if (entry !== undefined) {
+          if (entry !== undefined && entry.owner === agent.id) {
             const unconsumedPending = entry.status === 'pending' && !entry.consumed
             // An inline notice's copy is spent once it is consumed; any other held output stays owed until collected.
             const owedHeld = entry.status !== 'canceled' && entry.held !== undefined
@@ -806,6 +813,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                 reason: 'collected',
                 canceledAt: Date.now(),
               })
+              await flushOwner(agent, id)
               if (entry.held !== undefined) {
                 body.text = `${entry.held}${body.text}`
               }
