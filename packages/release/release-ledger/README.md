@@ -33,7 +33,7 @@ Callers can name a release set, digest a profile snapshot, decide which packages
 ```ts
 import { releaseSetId } from '@deepseek-ai/dsh-release-ledger'
 
-const id = releaseSetId('0.2.18', sourceCommit, profileSha256)
+const id = releaseSetId('0.2.18', 'f065e65c81', '28c0ecb3')
 ```
 
 ### Filter a roster without inventing plugins

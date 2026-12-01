@@ -341,9 +341,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the awaitable Cordis effect disposer (single-shot; a repeat call returns undefined without awaiting an in-flight teardown). Exact identity is load-bearing: a composite (generator) effect that owns a teardown ORDER — the agent factory\'s lifecycle chain — must yield THIS function so Cordis nests the unregistration at that yield position; yielding a wrapper would leave it disposing as a concurrent sibling on owner unload, unregistering the agent (and emitting `agent/disposed`) while its final turn is still draining.',
       },
       {
-        signature: 'enter(agent: Agent): () => void',
+        signature: 'enter(agent: Agent, metadata: { readonly hostTools?: boolean } = {}): () => void',
         description: 'Insert an already-constructed agent without announcing it. This is the advanced ordered-lifecycle primitive used by the async agent factory: it first completes setup while the agent is unpublished, then assigns the returned detach closure into its pre-installed composite teardown before calling announce. Ordinary callers use register.',
-        parameters: [{ name: 'agent', description: 'the prepared, unpublished agent.' }],
+        parameters: [{ name: 'agent', description: 'the prepared, unpublished agent.' }, { name: 'metadata', description: 'registration facts captured by the caller; omitted `hostTools` means the agent does not support Host tools.' }],
         returns: 'an idempotent closure that removes this exact entry and emits `agent/disposed` with listener failures contained. When called from a `agent/created` listener, removal and disposal wait until the serial creation dispatch settles.',
       },
       {
@@ -358,6 +358,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Look up a live agent.',
         parameters: [{ name: 'id', description: 'the shared agent/session id to look up.' }],
         returns: 'the agent, or undefined when no live agent has that id.',
+      },
+      {
+        signature: 'supportsHostTools(agent: Agent): boolean',
+        description: 'Whether a live agent was registered with Host-tool support.',
+        parameters: [{ name: 'agent', description: 'the exact agent to check.' }],
+        returns: 'true only when `agent` is the live entry and its registration declared Host-tool support; unregistered, stale or undeclared agents are false.',
       },
       {
         signature: 'list(): Agent[]',
@@ -2788,6 +2794,31 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'releaseSwitcher',
+    summary: 'Read-only view of this device\'s release position, plus the three actions a panel needs: queue a switch, apply the queued one, and finish an inherited one.',
+    description: 'Read-only view of this device\'s release position, plus the three actions a panel needs: queue a switch, apply the queued one, and finish an inherited one.',
+    methods: [
+      {
+        signature: 'queueSwitch(targetSetId: string): Promise<{ readonly id: string; readonly phase: string }>',
+        description: 'Record a pending switch to one set.\n\nThe set must already be materialized under the sets root, named after its own identity. Nothing here restarts the host: the recorded intent is what the next start acts on, which is what lets the switch survive the restart it causes.',
+        parameters: [{ name: 'targetSetId', description: 'identity of the set to switch to.' }],
+        returns: 'the intent that was written.',
+        throws: ['Error when switching is not configured, or that set is not materialized here.'],
+      },
+      {
+        signature: 'applyQueued(): void',
+        description: 'Apply the intent this process just queued.\n\nThe caller has already answered the request; the restart is scheduled one macrotask later so the 202 can leave the socket, and it is the only thing this method does that a caller cannot see the end of.',
+        parameters: [],
+      },
+      {
+        signature: 'async status(): Promise<ReleaseStatusView>',
+        description: 'Derive the status a panel lists, plus the pending switch it must show.',
+        parameters: [],
+        returns: 'the position, the listings, and the intent a restart will act on.',
+      },
+    ],
+  },
+  {
     key: 'remoteAccess',
     summary: 'Registry of access policies, the Gateway\'s access decisions, list filtering, and the per-Peer access snapshot.',
     description: 'Registry of access policies, the Gateway\'s access decisions, list filtering, and the per-Peer access snapshot. Every composition that mounts the Gateway mounts this service too.',
@@ -2975,6 +3006,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     summary: 'Host service backing the generated `ctx.remote.session` namespace.',
     description: 'Host service backing the generated `ctx.remote.session` namespace.',
     methods: [
+      {
+        signature: 'recoverInterruptedTurns(signal: AbortSignal): Promise<BootRecoveryReport>',
+        description: 'Run the boot continuation pass on demand, awaiting its report.\n\nThe plugin already starts this pass once per process; callers use this entry point to observe that same settled pass, or to run one when the configured grace is what they are testing.',
+        parameters: [{ name: 'signal', description: 'cancellation for the scan and its Session reads.' }],
+        returns: 'the settled report of the single pass this process runs.',
+      },
       {
         signature: 'resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult>',
         description: 'Resolve or resume one ordinary Session for another Host API domain.',
@@ -6016,11 +6053,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AgentDriver',
-    declaration: 'export interface AgentDriver extends Agent {\n    readonly scope: Scope;\n}',
+    declaration: 'export interface AgentDriver extends Agent {\n    readonly scope: Scope;\n    readonly capabilities?: AgentDriverCapabilities;\n}',
+  },
+  {
+    name: 'AgentDriverCapabilities',
+    declaration: 'export interface AgentDriverCapabilities {\n    readonly hostTools?: boolean;\n}',
   },
   {
     name: 'AgentDriverInput',
-    declaration: 'export interface AgentDriverInput {\n    readonly ctx: Context;\n    readonly id: SessionId;\n    readonly options: AgentOptions;\n    readonly session: Session;\n    readonly projections: {\n        readonly modelSelection: () => ModelSelectionProjectionState;\n        readonly inbox: () => InboxState;\n    };\n    readonly lastTurn: number;\n}',
+    declaration: 'export interface AgentDriverInput {\n    readonly ctx: Context;\n    readonly runtime: AgentDriverRuntime;\n    readonly id: SessionId;\n    readonly options: AgentOptions;\n    readonly session: Session;\n    readonly projections: {\n        readonly modelSelection: () => ModelSelectionProjectionState;\n        readonly inbox: () => InboxState;\n    };\n    readonly lastTurn: number;\n}',
   },
   {
     name: 'AgentDriverLease',
@@ -6029,6 +6070,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AgentDriverProvider',
     declaration: 'export interface AgentDriverProvider {\n    create(input: AgentDriverInput): AgentDriver;\n}',
+  },
+  {
+    name: 'AgentDriverRuntime',
+    declaration: 'export interface AgentDriverRuntime {\n    createScope(key: ScopeKey): Scope;\n    agentEvents(agent: Agent): AgentEventDispatch;\n}',
+  },
+  {
+    name: 'AgentEventDispatch',
+    declaration: 'export interface AgentEventDispatch {\n    emit<K extends AgentSubjectEvent>(name: K, payload: PayloadRest<K>): void;\n    serial<K extends AgentSubjectEvent>(name: K, payload: PayloadRest<K>): Promise<Awaited<Return<Events[K]>>>;\n    waterfall<K extends AgentSubjectEvent>(name: K, payload: PayloadRest<K>, ...rest: Tail<K>): Return<Events[K]>;\n}',
   },
   {
     name: 'AgentExecution',
@@ -6085,6 +6134,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AgentStatus',
     declaration: 'export type AgentStatus = \'idle\' | \'running\';',
+  },
+  {
+    name: 'AgentSubjectEvent',
+    declaration: 'export type AgentSubjectEvent = {\n    [K in keyof Events]: Events[K] extends (this: Scoped<Agent>, ...args: infer P) => unknown ? P extends [\n        infer Payload,\n        ...unknown[]\n    ] ? Payload extends {\n        agent: Agent;\n    } ? K : never : never : never;\n}[keyof Events];',
   },
   {
     name: 'AgentTerminal',
@@ -6299,6 +6352,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type BindingOrigin = \'created\' | \'referenced\' | \'discovered\' | \'tracked\';',
   },
   {
+    name: 'BootRecoveryReport',
+    declaration: 'export interface BootRecoveryReport {\n    readonly scanned: number;\n    readonly candidates: number;\n    readonly continued: number;\n    readonly continuedSessionIds: readonly SessionId[];\n    readonly skipped: readonly BootRecoverySkip[];\n    readonly failures: number;\n    readonly truncated: boolean;\n}',
+  },
+  {
+    name: 'BootRecoverySkip',
+    declaration: 'export interface BootRecoverySkip {\n    readonly sessionId: SessionId;\n    readonly reason: string;\n}',
+  },
+  {
     name: 'BoxProps',
     declaration: 'export interface BoxProps {\n    readonly flexDirection?: \'row\' | \'column\' | undefined;\n    readonly paddingX?: number | undefined;\n    readonly paddingY?: number | undefined;\n    readonly padding?: number | undefined;\n    readonly gap?: number | undefined;\n    readonly border?: boolean | string | undefined;\n    readonly borderColor?: string | undefined;\n    readonly children?: UiNode | undefined;\n}',
   },
@@ -6433,10 +6494,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CommandInvocation',
     declaration: 'export interface CommandInvocation {\n    readonly commandId: CommandId;\n    readonly agent: Agent;\n    readonly rawInput: string;\n    readonly attachments: readonly (ImageBlock | FileBlock)[];\n    readonly signal: AbortSignal;\n}',
-  },
-  {
-    name: 'CommandResult',
-    declaration: 'export type CommandResult = {\n    readonly kind: \'success\';\n    readonly text?: string;\n    readonly sourceEventSeq?: SessionSeq;\n} | {\n    readonly kind: \'error\';\n    readonly text: string;\n};',
   },
   {
     name: 'CommandRunInput',
@@ -7453,6 +7510,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'InstallSpecKind',
     declaration: 'export type InstallSpecKind = \'registry\' | \'path\' | \'git\' | \'tarball\';',
+  },
+  {
+    name: 'IntentPhase',
+    declaration: 'export type IntentPhase = \'judge\' | \'rollback\';',
   },
   {
     name: 'InvocationDescriptor',
@@ -8639,6 +8700,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface RelayPublishView {\n    readonly ok: boolean;\n    readonly blocking: boolean;\n    readonly error?: string;\n}',
   },
   {
+    name: 'ReleaseStatus',
+    declaration: 'export interface ReleaseStatus {\n    readonly current: string | null;\n    readonly previous: string | null;\n    readonly sets: readonly SetListing[];\n    readonly rejected: readonly {\n        readonly directory: string;\n        readonly reason: string;\n    }[];\n    readonly corruptLedgerLines: readonly number[];\n}',
+  },
+  {
+    name: 'ReleaseStatusView',
+    declaration: 'export interface ReleaseStatusView extends ReleaseStatus {\n    readonly switching: boolean;\n    readonly pending: {\n        readonly phase: IntentPhase;\n        readonly targetSetId: string;\n        readonly requestedAt: string;\n    } | null;\n    readonly pendingError: string | null;\n}',
+  },
+  {
     name: 'Reload',
     declaration: 'export interface Reload {\n    filename: string;\n    modules: ReloadModules;\n    runtime?: Plugin.Runtime | undefined;\n}',
   },
@@ -9681,6 +9750,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionWorkspacePathApplication',
     declaration: 'export type SessionWorkspacePathApplication = NativeFileApplication;',
+  },
+  {
+    name: 'SetListing',
+    declaration: 'export interface SetListing {\n    readonly id: string;\n    readonly version: string;\n    readonly verifiedAt: string | null;\n    readonly current: boolean;\n}',
   },
   {
     name: 'SetRelayRequest',

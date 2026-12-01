@@ -847,12 +847,14 @@ register(agent: Agent): ReturnType<Context['effect']>
  * returned detach closure into its pre-installed composite teardown before
  * calling {@link announce}. Ordinary callers use {@link register}.
  * @param agent - the prepared, unpublished agent.
+ * @param metadata - registration facts captured by the caller; omitted
+ *   `hostTools` means the agent does not support Host tools.
  * @returns an idempotent closure that removes this exact entry and emits
  *   `agent/disposed` with listener failures contained. When called from a
  *   `agent/created` listener, removal and disposal wait until the serial
  *   creation dispatch settles.
  */
-enter(agent: Agent): () => void
+enter(agent: Agent, metadata: { readonly hostTools?: boolean } = {}): () => void
 
 /**
  * Announce an agent previously inserted with {@link enter}.
@@ -872,6 +874,14 @@ async announce(agent: Agent, source: SessionStartSource, signal?: AbortSignal): 
  * @returns the agent, or undefined when no live agent has that id.
  */
 get(id: SessionId): Agent | undefined
+
+/**
+ * Whether a live agent was registered with Host-tool support.
+ * @param agent - the exact agent to check.
+ * @returns true only when `agent` is the live entry and its registration
+ *   declared Host-tool support; unregistered, stale or undeclared agents are false.
+ */
+supportsHostTools(agent: Agent): boolean
 
 /**
  * All live agents, in registration order.

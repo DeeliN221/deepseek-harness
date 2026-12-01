@@ -883,6 +883,17 @@ Host service backing the generated `ctx.remote.session` namespace.
 
 ```ts cordis-catalog
 /**
+ * Run the boot continuation pass on demand, awaiting its report.
+ *
+ * The plugin already starts this pass once per process; callers use this
+ * entry point to observe that same settled pass, or to run one when the
+ * configured grace is what they are testing.
+ * @param signal - cancellation for the scan and its Session reads.
+ * @returns the settled report of the single pass this process runs.
+ */
+recoverInterruptedTurns(signal: AbortSignal): Promise<BootRecoveryReport>
+
+/**
  * Resolve or resume one ordinary Session for another Host API domain.
  * @param sessionId - Session identity whose Agent owns the operation.
  * @returns the live Agent or the stable Session-domain failure.

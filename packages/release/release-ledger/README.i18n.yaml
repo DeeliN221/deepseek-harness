@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/release/release-ledger/README.md
 /:
-  en: 59018a3e556faeff
-  zh: d3a9d1cadd94be82
+  en: 019c7fa165f02f18
+  zh: 0f0752395ac6395e
 /deepseek-ai-dsh-release-ledger:
   en: 9364edadec05b537
   zh: 848a33a97ccc8b08
 /deepseek-ai-dsh-release-ledger/summary:
   en: 3fea809464a7d769
-  zh: 52781727ebc4e751
+  zh: b53953662bdcbe18
 /deepseek-ai-dsh-release-ledger/table-of-contents:
   en: 4d5ec89f7a524c33
-  zh: 49e7923fcd52fff1
+  zh: 0f051e276bf26e70
 /deepseek-ai-dsh-release-ledger/use-this-package:
   en: 697dda90605081dd
   zh: a5d933e90336938a
@@ -43,4 +43,4 @@
   zh: a95ed8a9eb232cbf
 /deepseek-ai-dsh-release-ledger/known-limitations-and-deferred-work/dev-note:
   en: bff37c6f2af50630
-  zh: e0131caa1594453f
+  zh: ef81f1bdb0b277b5
