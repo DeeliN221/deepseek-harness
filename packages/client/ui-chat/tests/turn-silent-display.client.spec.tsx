@@ -421,16 +421,17 @@ describe('silent Turn display', () => {
     expect(view.getByText(text)).toBeDefined()
   })
 
-  it.each([
-    [{ kind: 'goal' }, 'goal'],
-    [{ kind: 'subagent-settled', stopReason: 'completed' }, 'subagent'],
-  ])('keeps the recorded %j Turn trigger visible', (_source, label) => {
-    const view = renderSeats(wakingTurn(_source, 'Finished the requested work.'))
+  const WAKE_SOURCES = [
+    { kind: 'goal' },
+    { kind: 'subagent-settled', stopReason: 'completed' },
+  ] satisfies readonly MessageSource[]
+
+  it.each(WAKE_SOURCES)('keeps the recorded %j Turn trigger visible', (source) => {
+    const view = renderSeats(wakingTurn(source, 'Finished the requested work.'))
     expect(view.getByTestId('turn-trigger')).toBeDefined()
     expect(view.visibilityOf('turn-trigger')).toBe('visible')
     expect(view.getByText('Finished the requested work.')).toBeDefined()
     expect(view.getByRole('button', { name: completedFooter })).toBeDefined()
-    expect(label).toBeTruthy()
   })
 
   it('reveals the footer again when a later Tool result settles the silent Turn', () => {
