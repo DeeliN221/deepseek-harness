@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/release/release-ledger/README.md
+/:
+  en: 59018a3e556faeff
+  zh: d3a9d1cadd94be82
+/deepseek-ai-dsh-release-ledger:
+  en: 9364edadec05b537
+  zh: 848a33a97ccc8b08
+/deepseek-ai-dsh-release-ledger/summary:
+  en: 3fea809464a7d769
+  zh: 52781727ebc4e751
+/deepseek-ai-dsh-release-ledger/table-of-contents:
+  en: 4d5ec89f7a524c33
+  zh: 49e7923fcd52fff1
+/deepseek-ai-dsh-release-ledger/use-this-package:
+  en: 697dda90605081dd
+  zh: a5d933e90336938a
+/deepseek-ai-dsh-release-ledger/use-this-package/name-and-compare-a-set:
+  en: b66b0c822c6febed
+  zh: d793eb674053f64c
+/deepseek-ai-dsh-release-ledger/use-this-package/filter-a-roster-without-inventing-plugins:
+  en: 13c54e476c509ba7
+  zh: faa5eead7b1c6a94
+/deepseek-ai-dsh-release-ledger/use-this-package/record-a-switch:
+  en: a7951a4a49467c27
+  zh: 6929776ea46b7d58
+/deepseek-ai-dsh-release-ledger/understand-the-implementation:
+  en: b1e51c9d4fad987b
+  zh: be8ae68a249853e0
+/deepseek-ai-dsh-release-ledger/further-exploration:
+  en: be83426652b705cb
+  zh: dc2dcba8d236aee0
+/deepseek-ai-dsh-release-ledger/model-experience:
+  en: d5350d2ab8d1107a
+  zh: 8f5af81700ff0e61
+/deepseek-ai-dsh-release-ledger/model-experience/kv-cache-effect:
+  en: 728c146da19ac43a
+  zh: 81f8fafe49e498b4
+/deepseek-ai-dsh-release-ledger/known-limitations-and-deferred-work:
+  en: 185e670eb135d9ac
+  zh: a95ed8a9eb232cbf
+/deepseek-ai-dsh-release-ledger/known-limitations-and-deferred-work/dev-note:
+  en: bff37c6f2af50630
+  zh: e0131caa1594453f

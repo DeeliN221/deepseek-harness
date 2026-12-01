@@ -1,0 +1,26 @@
+.row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.title {
+  font-weight: 600;
+}
+
+.description,
+.detail {
+  opacity: 0.72;
+  font-size: 0.875em;
+}
+
+.detail {
+  margin-top: 0.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.list {
+  margin: 0.25rem 0 0;
+  padding-left: 1.1rem;
+}
