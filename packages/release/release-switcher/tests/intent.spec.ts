@@ -29,6 +29,7 @@ const INTENT: SwitchIntent = {
   target: { id: 'S2', setRoot: '/sets/s2' },
   previous: { id: 'S1', setRoot: '/sets/s1' },
   requestedAt: '2026-12-01T10:00:00.000Z',
+  targetVersion: '0.2.18',
   logPath: null,
   manifestSha256: 'd'.repeat(64),
   profileSha256: 'b'.repeat(64),

@@ -13,3 +13,5 @@ export { RELEASE_STATUS_PATH, RELEASE_STATUS_ROUTE, handleStatusHttp } from './h
 export type { StatusSource } from './http-route.ts'
 export { clearIntent, decideAfterProbe, readIntent, runningTarget, writeIntent } from './intent.ts'
 export type { IntentDecision, IntentPhase, IntentTarget, SwitchIntent } from './intent.ts'
+export { resumeIntent } from './resume.ts'
+export type { ResumePorts, ResumeResult } from './resume.ts'

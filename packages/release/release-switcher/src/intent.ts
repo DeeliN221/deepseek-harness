@@ -43,6 +43,8 @@ export interface SwitchIntent {
   readonly requestedAt: string
   /** Path to the captured switch log, or `null`. */
   readonly logPath: string | null
+  /** Product version the target set declares. */
+  readonly targetVersion: string
   /** Artifact manifest digest of the target set, carried so the entry can name it. */
   readonly manifestSha256: string
   /** Profile snapshot digest of the target set. */
