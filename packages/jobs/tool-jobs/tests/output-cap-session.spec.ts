@@ -515,6 +515,139 @@ describe('bounded snapshot metadata and JSON-encoded ceilings', () => {
     }
   }, 120_000)
 
+  it('clamps a small producer cap by the encoded ceiling when the payload escapes', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-output-cap-cap-escapes-'))
+    const producerCap = 512 * 1024
+    const ctx = await mount(root, {}, 2 * 1024 * 1024)
+    try {
+      const id = brandString<SessionId>('output-cap-producer-escapes')
+      const created = await ctx.agents.create({ sessionId: id, agentOptions })
+      const producer = makeProducer(id, 'escaped producer', producerCap)
+      const jobId = ctx.jobs.start(producer.spec)
+      // 512 KiB of control characters: inside the producer's raw-byte cap, but
+      // JSON escaping would expand it to ~3 MiB on disk.
+      producer.append('\u0001'.repeat(producerCap))
+      producer.settle({ status: 'completed' })
+      await waitFor(() => created.agent.session.snapshotEvents().some(event => event.type === 'job/callback'))
+      const result = await call(ctx, 'job_output', { job_id: jobId }, created.agent)
+      await ctx.sessions.flush(created.agent.session)
+      const { lines } = await sessionLines(root, id)
+      const row = lines.find(line => (JSON.parse(line) as { type: string }).type === 'job/callback-collection')
+      const data = (JSON.parse(row!) as { data: { text: string; truncation?: { omittedBytes: number } } }).data
+      // The producer contract still bounds the raw payload...
+      expect(Buffer.byteLength(data.text, 'utf8')).toBeLessThanOrEqual(producerCap)
+      // ...and the deployment's encoded ceiling still bounds the record.
+      expect(encodeJsonBytes(data.text)).toBeLessThanOrEqual(DEFAULT_OUTPUT_LIMIT_BYTES)
+      expect(Buffer.byteLength(row!, 'utf8')).toBeLessThanOrEqual(DEFAULT_OUTPUT_LIMIT_BYTES + EVENT_ENVELOPE_OVERHEAD_BYTES)
+      expect(data.truncation?.omittedBytes).toBeGreaterThan(0)
+      expect(encodeJsonBytes(textOf(result))).toBeLessThanOrEqual(DEFAULT_OUTPUT_LIMIT_BYTES)
+      process.stderr.write(`[small-producer-clamp] raw=${Buffer.byteLength(data.text, 'utf8')}B encoded=${encodeJsonBytes(data.text)}B row=${Buffer.byteLength(row!, 'utf8')}B omitted=${data.truncation?.omittedBytes} resultEncoded=${encodeJsonBytes(textOf(result))}B\n`)
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 120_000)
+
+  it('keeps the encoded ceiling for producer caps below, equal to, and above the deployment limit', async () => {
+    const cases = [
+      { name: 'below', producerCap: 512 * 1024, unit: '\u0001' },
+      { name: 'below-quote', producerCap: 512 * 1024, unit: '"' },
+      { name: 'equal-control', producerCap: DEFAULT_OUTPUT_LIMIT_BYTES, unit: '\u0001' },
+      { name: 'equal-quote', producerCap: DEFAULT_OUTPUT_LIMIT_BYTES, unit: '"' },
+      { name: 'above-control', producerCap: 2 * DEFAULT_OUTPUT_LIMIT_BYTES, unit: '\u0001' },
+      { name: 'above-quote', producerCap: 2 * DEFAULT_OUTPUT_LIMIT_BYTES, unit: '"' },
+    ] as const
+    for (const testCase of cases) {
+      const root = await mkdtemp(join(tmpdir(), `dsh-output-cap-tier-${testCase.name}-`))
+      const ctx = await mount(root, {}, 4 * 1024 * 1024)
+      try {
+        const id = brandString<SessionId>(`output-cap-tier-${testCase.name}`)
+        const created = await ctx.agents.create({ sessionId: id, agentOptions })
+        const producer = makeProducer(id, `tier ${testCase.name}`, testCase.producerCap)
+        const jobId = ctx.jobs.start(producer.spec)
+        // Twice the producer cap so the read really has to drop bytes, with a
+        // payload whose JSON escaping is 2x (quote) or 6x (C0 control).
+        producer.append(testCase.unit.repeat(testCase.producerCap * 2))
+        producer.settle({ status: 'completed' })
+        await waitFor(() => created.agent.session.snapshotEvents().some(event => event.type === 'job/callback'))
+        const result = await call(ctx, 'job_output', { job_id: jobId }, created.agent)
+        await ctx.sessions.flush(created.agent.session)
+        const { lines } = await sessionLines(root, id)
+        const row = lines.find(line => (JSON.parse(line) as { type: string }).type === 'job/callback-collection')
+        const data = (JSON.parse(row!) as { data: { text: string; truncation?: { omittedBytes: number } } }).data
+        // Deployment ceiling holds for every producer tier, in encoded bytes.
+        expect(encodeJsonBytes(data.text), testCase.name).toBeLessThanOrEqual(DEFAULT_OUTPUT_LIMIT_BYTES)
+        expect(Buffer.byteLength(row!, 'utf8'), testCase.name)
+          .toBeLessThanOrEqual(DEFAULT_OUTPUT_LIMIT_BYTES + EVENT_ENVELOPE_OVERHEAD_BYTES)
+        expect(data.truncation?.omittedBytes ?? 0, testCase.name).toBeGreaterThan(0)
+        // The raw producer contract still caps the retained payload's raw bytes.
+        expect(Buffer.byteLength(data.text, 'utf8'), testCase.name)
+          .toBeLessThanOrEqual(Math.min(testCase.producerCap, DEFAULT_OUTPUT_LIMIT_BYTES))
+        expect(encodeJsonBytes(textOf(result)), testCase.name).toBeLessThanOrEqual(DEFAULT_OUTPUT_LIMIT_BYTES)
+      } finally {
+        await ctx.fiber.dispose()
+        await rm(root, { recursive: true, force: true })
+      }
+    }
+  }, 180_000)
+
+  it('reports the ring produced total separately when a lossy read is already missing bytes', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-output-cap-lossy-'))
+    // A small live retention makes the ring drop bytes before the model cursor
+    // moves, so the preview this settlement reads is genuinely lossy.
+    const ctx = await mount(root, {}, 64 * 1024)
+    try {
+      const id = brandString<SessionId>('output-cap-lossy')
+      const created = await ctx.agents.create({ sessionId: id, agentOptions })
+      const producer = makeProducer(id, 'lossy stream')
+      const jobId = ctx.jobs.start(producer.spec)
+      const appended = 2 * 1024 * 1024
+      producer.append('y'.repeat(appended))
+      producer.settle({ status: 'completed' })
+      await waitFor(() => created.agent.session.snapshotEvents().some(event => event.type === 'job/callback'))
+      const result = await call(ctx, 'job_output', { job_id: jobId }, created.agent)
+      await ctx.sessions.flush(created.agent.session)
+      const { lines } = await sessionLines(root, id)
+      const row = lines.find(line => (JSON.parse(line) as { type: string }).type === 'job/callback-collection')
+      const data = (JSON.parse(row!) as { data: { truncation?: { originalBytes: number; producedBytes?: number } } }).data
+      const facts = data.truncation
+      expect(facts).toBeDefined()
+      // The ring's cumulative total is reported as produced bytes, apart from
+      // the bounded payload's own original size.
+      expect(facts?.producedBytes).toBe(appended)
+      expect((facts?.producedBytes ?? 0)).toBeGreaterThan(facts?.originalBytes ?? 0)
+      // The marker keeps describing the payload this layer bounded.
+      const value = (result as { value?: { truncation?: { producedBytes?: number } } }).value
+      expect(value?.truncation?.producedBytes).toBe(appended)
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 120_000)
+
+  it('bounds a job_list result whose labels are escape-heavy', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-output-cap-list-escapes-'))
+    const ctx = await mount(root, {}, 1024 * 1024)
+    try {
+      const id = brandString<SessionId>('output-cap-list-escapes')
+      const created = await ctx.agents.create({ sessionId: id, agentOptions })
+      // 2 x 600 KB control-character labels: raw UTF-8 alone is already over
+      // the ceiling, and JSON escaping would be six times that.
+      for (const index of [1, 2]) {
+        const producer = makeProducer(id, `job-${index} ${'\u0001'.repeat(600_000)}`)
+        ctx.jobs.start(producer.spec)
+      }
+      const result = await call(ctx, 'job_list', {}, created.agent)
+      const body = textOf(result)
+      expect(Buffer.byteLength(body, 'utf8')).toBeLessThanOrEqual(DEFAULT_OUTPUT_LIMIT_BYTES)
+      expect(encodeJsonBytes(body)).toBeLessThanOrEqual(DEFAULT_OUTPUT_LIMIT_BYTES)
+      expect(body).toContain('[result truncated]')
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 120_000)
+
   it('returns durable truncation facts after a cold reopen', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-output-cap-facts-'))
     const limit = 32 * 1024

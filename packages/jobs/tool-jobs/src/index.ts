@@ -36,6 +36,7 @@ import {
   boundPersistedOutput,
   boundSnapshotField,
   encodeJsonBytes,
+  encodedTail,
   resolveOutputLimit,
 } from './output-cap.ts'
 import {
@@ -164,12 +165,14 @@ const MARKER_FLOOR_BYTES = 48
 
 /** Persisted truncation accounting, carried as structured facts in an event. */
 interface PersistedTruncationFacts {
-  /** UTF-8 bytes of the payload before truncation. */
+  /** UTF-8 bytes this read handed to the ceiling, before it was bounded. */
   readonly originalBytes: number
   /** UTF-8 bytes retained in the persisted payload. */
   readonly keptBytes: number
-  /** UTF-8 bytes omitted from the payload. */
+  /** UTF-8 bytes omitted from the payload this read bounded. */
   readonly omittedBytes: number
+  /** Cumulative produced bytes when the ring already dropped bytes this read never saw. */
+  readonly producedBytes?: number | undefined
 }
 
 /**
@@ -180,10 +183,18 @@ interface PersistedTruncationFacts {
  * @param keptBytes - UTF-8 bytes persisted.
  * @returns the accounting, or undefined when nothing was dropped.
  */
-function truncationFactsOf(originalBytes: number, keptBytes: number): PersistedTruncationFacts | undefined {
-  return originalBytes > keptBytes
-    ? { originalBytes, keptBytes, omittedBytes: originalBytes - keptBytes }
-    : undefined
+function truncationFactsOf(
+  originalBytes: number,
+  keptBytes: number,
+  producedBytes?: number,
+): PersistedTruncationFacts | undefined {
+  if (originalBytes <= keptBytes && (producedBytes === undefined || producedBytes <= keptBytes)) return undefined
+  return {
+    originalBytes,
+    keptBytes,
+    omittedBytes: Math.max(0, originalBytes - keptBytes),
+    ...(producedBytes !== undefined && producedBytes > originalBytes ? { producedBytes } : {}),
+  }
 }
 
 /**
@@ -217,12 +228,80 @@ function boundedSnapshot(summary: {
 }
 
 /**
+ * Clamp a producer-capped payload by the deployment's encoded ceiling too: the
+ * producer's contract bounds raw UTF-8 bytes, but JSON escaping can multiply
+ * the bytes a Session stores, so the persisted record must still fit the
+ * encoded ceiling. Producers keep their own (silent) byte contract; the
+ * structured facts carry the loss.
+ * @param text - payload already bounded by the producer's own cap.
+ * @param encodedLimit - encoded-byte ceiling for the persisted payload.
+ * @returns the payload unchanged when it fits, otherwise an encoded-byte tail.
+ */
+function clampEncoded(text: string, encodedLimit: number): string {
+  return encodeJsonBytes(text) <= encodedLimit ? text : encodedTail(text, encodedLimit)
+}
+
+/**
  * Bound the persisted snapshot of one registry projection.
  * @param job - the registry projection.
  * @returns a bounded model-safe snapshot.
  */
 function snapshotOfJob(job: JobView): PublicJobSnapshot {
   return boundedSnapshot(publicJob(job))
+}
+
+/**
+ * Bound one rendered tool result by both the UTF-8 cap and the deployment's
+ * encoded ceiling. A listing or other single-text render bounded only by raw
+ * bytes can still expand 2x-6x inside a JSON record when labels or output
+ * escape, so the encoded ceiling applies here as well, with its own explicit
+ * marker when it drops content.
+ * @param content - the rendered content blocks.
+ * @param maxBytes - the caller's UTF-8 byte cap.
+ * @param encodedCeiling - maximum JSON-encoded bytes for the rendered text.
+ * @returns bounded content blocks, or undefined when this render is not a single text block.
+ */
+function boundRenderedBlocks(
+  content: readonly ContentBlock[],
+  maxBytes: number,
+  encodedCeiling: number,
+): ContentBlock[] | undefined {
+  const bounded = boundSingleText(content, maxBytes)
+  const boundedText = bounded === undefined ? undefined : rawSingleText(bounded)
+  if (boundedText === undefined) return bounded
+  if (encodeJsonBytes(boundedText) <= encodedCeiling) return bounded
+  const fixed = '\n[result truncated]'
+  const fixedBytes = encodeJsonBytes(fixed)
+  return [{
+    type: 'text',
+    text: fixedBytes >= encodedCeiling
+      ? retainHead(fixed, encodedCeiling)
+      : `${encodedTail(boundedText, encodedCeiling - fixedBytes)}${fixed}`,
+  }]
+}
+
+/**
+ * Clamp a rendered job result by the deployment's encoded ceiling: a result
+ * already bounded by a small producer cap can still exceed the Session's
+ * encoded budget when its payload escapes, so the model-facing text is held to
+ * the same encoded ceiling and an explicit marker is kept at the head.
+ * @param text - the candidate result text.
+ * @param content - the raw output text the result wraps.
+ * @param suffix - the status suffix appended after the output.
+ * @param encodedCeiling - maximum encoded bytes for the rendered text.
+ * @returns the text unchanged when it fits, otherwise a marked clamped text.
+ */
+function clampRenderedText(
+  text: string,
+  content: string,
+  suffix: string,
+  encodedCeiling: number,
+): string {
+  if (encodeJsonBytes(text) <= encodedCeiling) return text
+  const fixed = `\n[output truncated]${suffix}`
+  const fixedBytes = encodeJsonBytes(fixed)
+  if (fixedBytes >= encodedCeiling) return retainHead(fixed, encodedCeiling)
+  return `${encodedTail(content, encodedCeiling - fixedBytes)}${fixed}`
 }
 
 /**
@@ -471,13 +550,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       // truncation marker the result must still carry.
       const suffix = `\n${statusLine(boundedSnapshot(value.job))}`
       if (rawSingleText(result.content) === `${content}${suffix}`) {
+        const fitted = fitWithSuffix(content, suffix, maxBytes, '\n[output truncated]')
         return [{
           type: 'text',
-          text: fitWithSuffix(content, suffix, maxBytes, '\n[output truncated]'),
+          text: clampRenderedText(fitted, content, suffix, defaultOutputLimitBytes),
         }]
       }
     }
-    return boundSingleText(result.content, maxBytes)
+    return boundRenderedBlocks(result.content, maxBytes, defaultOutputLimitBytes)
   }
 
   // Producers may start work only while a controller is attached.
@@ -852,23 +932,31 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const heldTextLimit = deploymentCeilingApplies
         ? Math.max(1, heldLimit - snapshotReserve(heldLimit, persistedSnapshot))
         : heldLimit
+      // A lossy ring already dropped bytes this read never saw: its cumulative
+      // total is reported separately so the cap marker keeps describing only
+      // the payload this layer bounded.
+      const lossyProduced = preview?.lossy === true ? preview.job.output.total : undefined
       if (deploymentCeilingApplies) {
         const bounded = boundPersistedOutput(held, heldTextLimit,
           preview?.job.output.spillPaths === undefined ? undefined : { spillPaths: preview.job.output.spillPaths })
         persistedHeld = bounded.text
         // The accounting comes from the bounder itself: `keptBytes` excludes
         // the marker, so the persisted text length would overstate what survived.
-        heldFacts = bounded.truncated
-          ? { originalBytes: bounded.originalBytes, keptBytes: bounded.keptBytes, omittedBytes: bounded.omittedBytes }
-          : undefined
+        heldFacts = truncationFactsOf(bounded.originalBytes, bounded.keptBytes, lossyProduced)
       } else {
-        persistedHeld = retainTail(held, heldTextLimit)
+        // The producer's raw-byte contract first, then the deployment's
+        // encoded ceiling: escaping can multiply the stored bytes even when
+        // the producer cap is small.
+        persistedHeld = clampEncoded(
+          retainTail(held, heldTextLimit),
+          Math.max(1, defaultOutputLimitBytes - snapshotReserve(defaultOutputLimitBytes, persistedSnapshot)),
+        )
         // A smaller producer cap truncates inside `previewRead`; the ring's
         // reported total is the produced size the read started from.
-        // `retainTail` adds no marker, so the retained suffix length is the
+        // Neither path adds a marker, so the retained suffix length is the
         // kept byte count and cannot overstate what survived.
         const heldOriginal = preview?.job.output.total ?? encoder.encode(held).byteLength
-        heldFacts = truncationFactsOf(heldOriginal, encoder.encode(persistedHeld).byteLength)
+        heldFacts = truncationFactsOf(heldOriginal, encoder.encode(persistedHeld).byteLength, lossyProduced)
       }
     }
     const message = createUserMessage({
@@ -1001,6 +1089,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
               originalBytes: { type: 'integer', required: true },
               keptBytes: { type: 'integer', required: true },
               omittedBytes: { type: 'integer', required: true },
+              producedBytes: { type: 'integer' },
             },
           },
         },
@@ -1118,25 +1207,28 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                 Math.max(1, limit - snapshotReserve(limit, snapshot)),
                 preview?.job.output.spillPaths === undefined ? undefined : { spillPaths: preview.job.output.spillPaths })
               : undefined
-            const collectionText = boundedCollection?.text ?? retainTail(initial.text, limit)
+            const collectionText = boundedCollection?.text ?? clampEncoded(
+              retainTail(initial.text, limit),
+              Math.max(1, defaultOutputLimitBytes - snapshotReserve(defaultOutputLimitBytes, snapshot)),
+            )
             // A durable collection or held read already carries the original
             // accounting; recomputing it from the bounded text would understate
             // the loss on a cold reopen.
             const durableFacts = entry.collection?.truncation ?? entry.truncation
+            const lossyProduced = preview?.lossy === true ? preview.job.output.total : undefined
             const collectionFacts = (boundedCollection !== undefined
-              ? boundedCollection.truncated
-                ? {
-                  originalBytes: boundedCollection.originalBytes,
-                  keptBytes: boundedCollection.keptBytes,
-                  omittedBytes: boundedCollection.omittedBytes,
-                }
-                : undefined
+              ? truncationFactsOf(
+                boundedCollection.originalBytes,
+                boundedCollection.keptBytes,
+                lossyProduced,
+              )
               // A smaller producer cap truncates inside the registry read; the
               // ring total is the produced size, and the retained text excludes
               // any marker because this path does not add one.
               : truncationFactsOf(
                 preview?.job.output.total ?? encoder.encode(initial.text).byteLength,
                 encoder.encode(collectionText).byteLength,
+                lossyProduced,
               )) ?? durableFacts
             markAgentJob(pendingCollections, agent, id)
             try {
@@ -1194,7 +1286,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     finalizeContent: (exec, result) => {
       const maxBytes = outputLimits.get(exec) ?? visibleOutputLimit(ctx, exec, defaultOutputLimitBytes)
       outputLimits.delete(exec)
-      return boundSingleText(result.content, maxBytes)
+      return boundRenderedBlocks(result.content, maxBytes, defaultOutputLimitBytes)
     },
     output: {
       schema: { type: 'array', items: PUBLIC_JOB_SCHEMA },

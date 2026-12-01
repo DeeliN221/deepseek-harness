@@ -49,12 +49,19 @@ export type JobCallbackEventData =
  * A payload too small for a readable marker still records the fact here.
  */
 export interface JobCallbackTruncation {
-  /** UTF-8 bytes of the payload before truncation. */
+  /** UTF-8 bytes this read handed to the ceiling, before it was bounded. */
   readonly originalBytes: number
   /** UTF-8 bytes retained in the persisted payload. */
   readonly keptBytes: number
-  /** UTF-8 bytes omitted from the payload. */
+  /** UTF-8 bytes omitted from the payload this read bounded. */
   readonly omittedBytes: number
+  /**
+   * Cumulative bytes the producer appended, when the ring had already dropped
+   * bytes this read never saw. It can exceed `originalBytes` because it counts
+   * bytes this read did not receive, so it is reported separately rather than
+   * folded into the bounded payload's own total.
+   */
+  readonly producedBytes?: number | undefined
 }
 
 /** Confirmation recorded only after the notice was enqueued or consumed and the session flushed. */
@@ -124,6 +131,7 @@ const jobCallbackEntrySchema = z.object({
     originalBytes: z.number().int().nonnegative(),
     keptBytes: z.number().int().nonnegative(),
     omittedBytes: z.number().int().nonnegative(),
+    producedBytes: z.number().int().nonnegative().optional(),
   }).optional(),
   collection: z.object({
     callId: z.custom<ToolCallId>(val => typeof val === 'string' && val.length > 0),
@@ -137,6 +145,7 @@ const jobCallbackEntrySchema = z.object({
       originalBytes: z.number().int().nonnegative(),
       keptBytes: z.number().int().nonnegative(),
       omittedBytes: z.number().int().nonnegative(),
+      producedBytes: z.number().int().nonnegative().optional(),
     }).optional(),
   }).optional(),
   consumed: z.boolean(),

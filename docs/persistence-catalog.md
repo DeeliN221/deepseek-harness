@@ -48,8 +48,8 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:hook/invoked` | event | `8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0` | [`{ type: "hook/invoked" }`](#persistence-type-sha256-8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0) |
 | `event:hook/result` | event | `e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4` | [`{ type: "hook/result" }`](#persistence-type-sha256-e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4) |
 | `event:image/offload` | event | `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e` | [`{ type: "image/offload" }`](#persistence-type-sha256-b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e) |
-| `event:job/callback` | event | `bb9c47efb9082c561c58a7ca698c966a1cd795b0a084f84bc1c8e0434ac79601` | [`{ type: "job/callback" }`](#persistence-type-sha256-bb9c47efb9082c561c58a7ca698c966a1cd795b0a084f84bc1c8e0434ac79601) |
-| `event:job/callback-collection` | event | `dcc340b9e5e44d851fb4ed7778e7b019cf6ac617c26293044fa20abb5dab51f6` | [`{ type: "job/callback-collection" }`](#persistence-type-sha256-dcc340b9e5e44d851fb4ed7778e7b019cf6ac617c26293044fa20abb5dab51f6) |
+| `event:job/callback` | event | `e41f4a4daf7e39aab8d73fdb3517399a498295d098021be600817326cf7ff737` | [`{ type: "job/callback" }`](#persistence-type-sha256-e41f4a4daf7e39aab8d73fdb3517399a498295d098021be600817326cf7ff737) |
+| `event:job/callback-collection` | event | `34d5ee57dbbf69a6a891e67bfa1f734f5f05f4b19f8b6bbbc3d4be8e7acebf26` | [`{ type: "job/callback-collection" }`](#persistence-type-sha256-34d5ee57dbbf69a6a891e67bfa1f734f5f05f4b19f8b6bbbc3d4be8e7acebf26) |
 | `event:job/callback-delivered` | event | `e56cdc6ca9650309b25493bbcf6fc6e80092be265d9137596444fc322d2cb1f2` | [`{ type: "job/callback-delivered" }`](#persistence-type-sha256-e56cdc6ca9650309b25493bbcf6fc6e80092be265d9137596444fc322d2cb1f2) |
 | `event:job/callback-preparation-failed` | event | `ed8e7753b8e56faa8887461aa9102e84fc24fd8aa3bbfa9b488563cd188105ad` | [`{ type: "job/callback-preparation-failed" }`](#persistence-type-sha256-ed8e7753b8e56faa8887461aa9102e84fc24fd8aa3bbfa9b488563cd188105ad) |
 | `event:job/callback-wake` | event | `6da2e28a12b2945941a82ac805b0dd12251375f7cd61bf262146be3a9adaf466` | [`{ type: "job/callback-wake" }`](#persistence-type-sha256-6da2e28a12b2945941a82ac805b0dd12251375f7cd61bf262146be3a9adaf466) |
@@ -713,7 +713,7 @@ Source: [`packages/compaction/compaction-image-offload/src/projection.ts:25`](..
 'job/callback': JobCallbackEventData
 ```
 
-Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:79`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:86`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 <a id="jobcallback-collection--log-only"></a>
 
@@ -735,7 +735,7 @@ Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:79`](../packages/jo
 
 Types: [ToolCallId](subsystems/core.md)
 
-Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:86`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:93`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 <a id="jobcallback-delivered--log-only"></a>
 
@@ -749,7 +749,7 @@ Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:86`](../packages/jo
 'job/callback-delivered': JobCallbackDeliveredData
 ```
 
-Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:84`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:91`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 <a id="jobcallback-preparation-failed--log-only"></a>
 
@@ -771,7 +771,7 @@ Source: [`packages/jobs/jobs/src/types.ts:66`](../packages/jobs/jobs/src/types.t
 'job/callback-wake': { readonly jobId: JobId; readonly owner: SessionId; readonly messageId: MessageId }
 ```
 
-Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:97`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:104`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 <a id="jobregistered--log-only"></a>
 
@@ -4274,7 +4274,7 @@ One of:
 
 SHA-256: `dc3fe6722d012a93a1352d106952c05ef8411edf10604fb0d384bc294c801fe3`
 
-Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:61`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:68`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4302,7 +4302,7 @@ One of:
 - `"followup"`
 - `"inject"`
 
-<a id="persistence-type-sha256-927d814442c1355d12c28b6e1f7578b721cd91c59105fc0f27bc614ca9440290"></a>
+<a id="persistence-type-sha256-79c41b242563eb3292e1bbd079cb0d89bf17bd60207c1055489cb0cb86bdcac8"></a>
 
 <a id="persistence-type-jobcallbackeventdata"></a>
 
@@ -4310,16 +4310,16 @@ One of:
 
 ### `JobCallbackEventData`
 
-SHA-256: `927d814442c1355d12c28b6e1f7578b721cd91c59105fc0f27bc614ca9440290`
+SHA-256: `79c41b242563eb3292e1bbd079cb0d89bf17bd60207c1055489cb0cb86bdcac8`
 
 Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:22`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 One of:
 
 - [`{ canceledAt, jobId, messageId, owner, … }`](#persistence-type-sha256-ed687be56e288b4e3caa7f3b64ffe0a6bd1401530860e223905ba6c95084abd3)
-- [`{ createdAt, deliveryMode, held?, inline, … }`](#persistence-type-sha256-f1591e6d3edc2c17d02b35e2002b6d65b621d9c41d2548d96dd2725049c9df89)
+- [`{ createdAt, deliveryMode, held?, inline, … }`](#persistence-type-sha256-1f7e15666d8b1dff4818e5da4e996de835161828a7dd79fbdb6ba053e913f4a8)
 
-<a id="persistence-type-sha256-e9342ac2bd0d8f4180e9d8e7735bc008c31b12c54d7d919ff617505ed5a3dd82"></a>
+<a id="persistence-type-sha256-555f4896fa504067f755c542d34919b4e4c9247baf540b69bfb11e92847f9209"></a>
 
 <a id="persistence-type-jobcallbacktruncation"></a>
 
@@ -4327,7 +4327,7 @@ One of:
 
 ### `JobCallbackTruncation`
 
-SHA-256: `e9342ac2bd0d8f4180e9d8e7735bc008c31b12c54d7d919ff617505ed5a3dd82`
+SHA-256: `555f4896fa504067f755c542d34919b4e4c9247baf540b69bfb11e92847f9209`
 
 Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:51`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
@@ -4336,6 +4336,7 @@ Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:51`](../packages/j
 | `keptBytes` | required | `number` |
 | `omittedBytes` | required | `number` |
 | `originalBytes` | required | `number` |
+| `producedBytes` | optional | `number` |
 
 <a id="persistence-type-sha256-e3056e0dda3a379e895386e368c3ce42131460ea65e410e1d091cca98a347305"></a>
 
@@ -6472,13 +6473,13 @@ Sources: [`packages/deliverables/tool-present/src/types.ts:15`](../packages/deli
 | `files` | required | [`PresentedFile[]`](#persistence-type-sha256-1d9cb3caa96100b18b1911fa3ff8c751ef6992971a03c5f4d9aefc1a0004a345) |
 | `turn` | required | `number` |
 
-<a id="persistence-type-sha256-e4a9ff8d9dd7b2e42de0562f257bcdfd0a9a1ced439063a717f3e64f1ecb9d5a"></a>
+<a id="persistence-type-sha256-97dbca525577b05346e56f66a90bb0e2cbe8b1bef3d186aeff4d05ead6bba0da"></a>
 
 ### `{ callId, job, jobId, messageId, … }`
 
-SHA-256: `e4a9ff8d9dd7b2e42de0562f257bcdfd0a9a1ced439063a717f3e64f1ecb9d5a`
+SHA-256: `97dbca525577b05346e56f66a90bb0e2cbe8b1bef3d186aeff4d05ead6bba0da`
 
-Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:86`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:93`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -6488,7 +6489,7 @@ Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:86`](../packages/j
 | `messageId` | required | `string` |
 | `owner` | required | `string` |
 | `text` | required | `string` |
-| `truncation` | optional | [`JobCallbackTruncation`](#persistence-type-sha256-e9342ac2bd0d8f4180e9d8e7735bc008c31b12c54d7d919ff617505ed5a3dd82) |
+| `truncation` | optional | [`JobCallbackTruncation`](#persistence-type-sha256-555f4896fa504067f755c542d34919b4e4c9247baf540b69bfb11e92847f9209) |
 
 <a id="persistence-type-sha256-45f2a07ea94573123b6ae14db787a40062dec3834f36d8be92c523d40ba28448"></a>
 
@@ -6765,11 +6766,11 @@ Sources: [`packages/compaction/compaction/src/types.ts:24`](../packages/compacti
 | `sourceCommandId` | optional | `string` |
 | `turn` | required | [`OptionalSessionSeq`](#persistence-type-sha256-3bd652ebfa8726b3ce3937a4f1bd2759e02f86b3a08a20f9e41a8513656fbc5f) |
 
-<a id="persistence-type-sha256-f1591e6d3edc2c17d02b35e2002b6d65b621d9c41d2548d96dd2725049c9df89"></a>
+<a id="persistence-type-sha256-1f7e15666d8b1dff4818e5da4e996de835161828a7dd79fbdb6ba053e913f4a8"></a>
 
 ### `{ createdAt, deliveryMode, held?, inline, … }`
 
-SHA-256: `f1591e6d3edc2c17d02b35e2002b6d65b621d9c41d2548d96dd2725049c9df89`
+SHA-256: `1f7e15666d8b1dff4818e5da4e996de835161828a7dd79fbdb6ba053e913f4a8`
 
 Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:23`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
@@ -6785,7 +6786,7 @@ Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:23`](../packages/j
 | `outputLimitBytes` | optional | `number` |
 | `owner` | required | `string` |
 | `status` | required | `"pending"` |
-| `truncation` | optional | [`JobCallbackTruncation`](#persistence-type-sha256-e9342ac2bd0d8f4180e9d8e7735bc008c31b12c54d7d919ff617505ed5a3dd82) |
+| `truncation` | optional | [`JobCallbackTruncation`](#persistence-type-sha256-555f4896fa504067f755c542d34919b4e4c9247baf540b69bfb11e92847f9209) |
 
 <a id="persistence-type-sha256-da60ed58a8fa23d7aa4920ab5c1f4e3d28109cb0797ef9e5c8b125721b847582"></a>
 
@@ -7193,7 +7194,7 @@ Sources: [`packages/core/session/src/types.ts:349`](../packages/core/session/src
 
 SHA-256: `cc744bd85aebd36d7d83a4f1a95d22d8b23b06d88f0b4503ae1a0c4bcdd969b8`
 
-Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:97`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:104`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9397,33 +9398,33 @@ SHA-256: `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e`
 | `time` | required | `number` |
 | `type` | required | `"image/offload"` |
 
-<a id="persistence-type-sha256-bb9c47efb9082c561c58a7ca698c966a1cd795b0a084f84bc1c8e0434ac79601"></a>
+<a id="persistence-type-sha256-e41f4a4daf7e39aab8d73fdb3517399a498295d098021be600817326cf7ff737"></a>
 
 <a id="persistence-type-eventjobcallback"></a>
 
 ### `{ type: "job/callback" }`
 
-SHA-256: `bb9c47efb9082c561c58a7ca698c966a1cd795b0a084f84bc1c8e0434ac79601`
+SHA-256: `e41f4a4daf7e39aab8d73fdb3517399a498295d098021be600817326cf7ff737`
 
 | Property | Presence | Type |
 |---|---|---|
-| `data` | required | [`JobCallbackEventData`](#persistence-type-sha256-927d814442c1355d12c28b6e1f7578b721cd91c59105fc0f27bc614ca9440290) |
+| `data` | required | [`JobCallbackEventData`](#persistence-type-sha256-79c41b242563eb3292e1bbd079cb0d89bf17bd60207c1055489cb0cb86bdcac8) |
 | `ignorable` | optional | `true` |
 | `seq` | required | `number` |
 | `time` | required | `number` |
 | `type` | required | `"job/callback"` |
 
-<a id="persistence-type-sha256-dcc340b9e5e44d851fb4ed7778e7b019cf6ac617c26293044fa20abb5dab51f6"></a>
+<a id="persistence-type-sha256-34d5ee57dbbf69a6a891e67bfa1f734f5f05f4b19f8b6bbbc3d4be8e7acebf26"></a>
 
 <a id="persistence-type-eventjobcallback-collection"></a>
 
 ### `{ type: "job/callback-collection" }`
 
-SHA-256: `dcc340b9e5e44d851fb4ed7778e7b019cf6ac617c26293044fa20abb5dab51f6`
+SHA-256: `34d5ee57dbbf69a6a891e67bfa1f734f5f05f4b19f8b6bbbc3d4be8e7acebf26`
 
 | Property | Presence | Type |
 |---|---|---|
-| `data` | required | [`{ callId, job, jobId, messageId, … }`](#persistence-type-sha256-e4a9ff8d9dd7b2e42de0562f257bcdfd0a9a1ced439063a717f3e64f1ecb9d5a) |
+| `data` | required | [`{ callId, job, jobId, messageId, … }`](#persistence-type-sha256-97dbca525577b05346e56f66a90bb0e2cbe8b1bef3d186aeff4d05ead6bba0da) |
 | `ignorable` | optional | `true` |
 | `seq` | required | `number` |
 | `time` | required | `number` |

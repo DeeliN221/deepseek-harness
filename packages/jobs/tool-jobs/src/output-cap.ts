@@ -31,6 +31,7 @@ export {
   SNAPSHOT_FIELD_BUDGET_BYTES,
   boundSnapshotField,
   encodeJsonBytes,
+  encodedTail,
   type BoundedSnapshotField,
 } from '@deepseek-ai/dsh-jobs'
 
