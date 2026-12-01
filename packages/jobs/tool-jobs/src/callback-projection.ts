@@ -101,6 +101,7 @@ const jobCallbackProjectionSchema = z.object({
   owner: sessionIdSchema,
   wakeCount: z.number().int().nonnegative(),
   humanInboxIds: z.array(messageIdSchema).readonly(),
+  foreignCallbackIds: z.array(messageIdSchema).readonly(),
 }).readonly()
 
 /** Projected state for one background job's completion callback. */
@@ -177,6 +178,7 @@ function emptyState(owner: SessionId): JobCallbackProjectionState {
     callbacks: {},
     wakeCount: 0,
     humanInboxIds: [],
+    foreignCallbackIds: [],
   }
 }
 
@@ -184,7 +186,10 @@ function applyJobCallbackEvent(
   state: JobCallbackProjectionState,
   data: JobCallbackEventData,
 ): JobCallbackProjectionState {
-  if (data.owner !== state.owner) return state
+  if (data.owner !== state.owner) {
+    if (data.status !== 'pending' || state.foreignCallbackIds.includes(data.message.id)) return state
+    return { ...state, foreignCallbackIds: [...state.foreignCallbackIds, data.message.id] }
+  }
   const prev = state.callbacks[data.jobId]
   let nextEntry: JobCallbackEntry
   switch (data.status) {
@@ -367,5 +372,5 @@ export const jobCallbackProjectionDefinition: ProjectionDefinition<'tool-jobs/ca
         return state
     }
   },
-  stateVersion: 2,
+  stateVersion: 3,
 }

@@ -531,15 +531,22 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   const recoverOwnerCallbacks = async (owner: Agent): Promise<void> => {
     if (recoveringAgents.has(owner) || !isCurrentOwner(owner)) return
-    const state = callbacksProjection.stateOf(owner.session)
-    const retryReceipts = [...unflushedReceipts.get(owner) ?? []]
-    const recoverableIds: JobId[] = []
-    for (const entry of Object.values(state.callbacks)) {
-      if (entry.owner === owner.id && entry.status === 'pending') recoverableIds.push(entry.jobId)
-    }
-    if (recoverableIds.length === 0 && retryReceipts.length === 0 && wakeableReceipts(owner).length === 0) return
     recoveringAgents.add(owner)
     try {
+      const state = callbacksProjection.stateOf(owner.session)
+      // A fork inherits the parent's inbox, but its jobs remain parent-owned.
+      // Withdraw inherited completion notices before the child can consume them.
+      let removedForeign = false
+      for (const id of state.foreignCallbackIds) {
+        if (isMessageInInbox(state, id)) removedForeign = owner.inbox.remove(id) || removedForeign
+      }
+      if (removedForeign) await ctx.sessions.flush(owner.session)
+      const retryReceipts = [...unflushedReceipts.get(owner) ?? []]
+      const recoverableIds: JobId[] = []
+      for (const entry of Object.values(state.callbacks)) {
+        if (entry.owner === owner.id && entry.status === 'pending') recoverableIds.push(entry.jobId)
+      }
+      if (recoverableIds.length === 0 && retryReceipts.length === 0 && wakeableReceipts(owner).length === 0) return
       await ctx.jobs.runAgentDeliveryTransaction(owner, async () => {
         for (const id of retryReceipts) {
           let ok = false

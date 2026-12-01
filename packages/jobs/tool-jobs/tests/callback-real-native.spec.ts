@@ -101,6 +101,37 @@ afterEach(() => {
 })
 
 describe('real Native AgentLoop with JSONL persistence', () => {
+  it('removes an inherited parent-owned callback from a real fork inbox', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-tool-jobs-fork-'))
+    const ctx = await mount(root, [textChunks('parent completed')], true)
+    try {
+      const parent = await ctx.agents.create({ sessionId: brandString<SessionId>('fork-owner'), agentOptions })
+      const jobId = brandString<JobId>('parent-owned-job')
+      const message = createUserMessage({
+        content: [{ type: 'text', text: 'parent completion' }],
+        source: { kind: 'tool-jobs', form: 'notice', summary: 'done', jobId },
+      })
+      parent.agent.session.append('job/callback', {
+        jobId, owner: parent.agent.id, status: 'pending', message,
+        deliveryMode: 'followup', inline: false, createdAt: Date.now(),
+      })
+      parent.agent.send(message, 'next-turn', false)
+      const seed = parent.agent.session.snapshotEvents()
+      const child = await ctx.agents.create({
+        sessionId: brandString<SessionId>('ordinary-fork-child'), seed,
+        inheritedEventCount: parent.agent.session.seq, meta: { isSeeded: true, parentSession: parent.agent.id }, agentOptions,
+      })
+      expect(child.agent.inbox.nextTurn.some(item => item.id === message.id)).toBe(false)
+      expect(child.agent.session.snapshotEvents().some(event => event.type === 'agent/inbox/spliced'
+        && event.data.outcome === 'canceled')).toBe(true)
+      expect(child.agent.session.snapshotEvents().some(event => event.type === 'job/callback-delivered'
+        && event.data.owner === child.agent.id)).toBe(false)
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('preserves the three-wake budget on a cold JSONL resume', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-tool-jobs-budget-'))
     const id = brandString<SessionId>('budget-cold')
