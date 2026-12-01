@@ -933,6 +933,7 @@ export function WorkspaceBrowser({
   wide,
   usePanelInfo,
   expandSidebar,
+  headerLeading,
   useSectionScroller,
   useSessions,
   useSidebarHiddenSessions,
@@ -1271,6 +1272,9 @@ export function WorkspaceBrowser({
           <span className={clsx(css.sectionLabel, css.wide, searchExpanded && css.sectionLabelHidden)}>
             {groupBy === 'flat' ? t('section.sessions') : t('section.workspaces')}
           </span>
+        )}
+        {wide && headerLeading !== undefined && (
+          <div className={css.headerLeading}>{headerLeading()}</div>
         )}
         {wide && (
           <div className={clsx(css.searchSlot, searchExpanded && css.searchSlotExpanded)}>

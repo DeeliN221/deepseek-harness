@@ -171,6 +171,26 @@ function rerender(b: ReturnType<typeof mount>, overrides: Partial<WorkspaceBrows
 }
 
 describe('WorkspaceBrowser', () => {
+  it('renders the shell-owned leading control in the section header, before search', () => {
+    const { view } = mount({ headerLeading: () => <button type="button" aria-label="Settings">gear</button> })
+    const header = view.container.querySelector<HTMLElement>('[data-sidebar-workspace-header]')
+    if (header === null) throw new Error('section header not rendered')
+    const settings = within(header).getByRole('button', { name: 'Settings' })
+    const search = within(header).getByRole('button', { name: zh['search.sessions.aria'] })
+    // Directly beside the search control, on its left: the gear takes the row's
+    // free space and the search slot drops its own auto margin to yield it.
+    expect(settings.parentElement?.className).toContain('headerLeading')
+    expect(settings.parentElement?.nextElementSibling?.contains(search)).toBe(true)
+  })
+
+  it.each([{ wide: false }, {}] as const)(
+    'omits the leading control when the shell supplies none (%o)',
+    (overrides) => {
+      const { view } = mount({ ...overrides })
+      expect(view.container.querySelector('[class*="headerLeading"]')).toBeNull()
+    },
+  )
+
   it.each(['workspace', 'flat', 'ungrouped'] as const)('passes the standard menu factory through the %s list', (mode) => {
     const preferences = createWorkspaceViewStore().create()
     preferences.actions.setGroupBy(mode === 'flat' ? 'flat' : 'workspace')

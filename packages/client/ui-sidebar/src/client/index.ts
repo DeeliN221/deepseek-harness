@@ -75,12 +75,17 @@ export function apply(ctx: ClientContext): void {
   const panelPins = createPanelPins()
   // 常驻工具行的设置/成就入口只在对应槽真有注册者时出现：快照直接由槽的
   // subscribe 驱动（注册/注销即时生效），不新增轮询。
-  const seatOccupancy = (name: 'sidebar.settings' | 'sidebar.footer.action'): ObservableSnapshot<boolean> => ({
+  const seatOccupancy = (
+    name: 'sidebar.settings' | 'sidebar.footer.action' | 'sidebar.workspaces',
+  ): ObservableSnapshot<boolean> => ({
     getSnapshot: () => ctx.slots.entriesOfSlot(name).length > 0,
     subscribe: (listener: () => void) => ctx.slots.subscribe(name, listener),
   })
   const settingsSeats = seatOccupancy('sidebar.settings')
   const footerActions = seatOccupancy('sidebar.footer.action')
+  // 设置入口在大屏时让位给工作区段头（见 SidebarSectionOwnerProps.headerLeading），
+  // 座位本身不搬动；这个快照只用来判断段头是否存在、能否接住它。
+  const workspacesSeats = seatOccupancy('sidebar.workspaces')
   const entryActions = {
     getSnapshot: () => ctx.slots.entriesOfSlot('sidebar.panellist.actions').length > 0,
     subscribe: (listener: () => void) => ctx.slots.subscribe('sidebar.panellist.actions', listener),
@@ -101,6 +106,7 @@ export function apply(ctx: ClientContext): void {
       entryActions,
       settingsSeats,
       footerActions,
+      workspacesSeats,
     },
   })
   ctx.slots.inject('sidebar', function* () {

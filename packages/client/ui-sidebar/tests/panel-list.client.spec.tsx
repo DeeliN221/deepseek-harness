@@ -201,6 +201,30 @@ async function mountSeats(runtime: SlotTestRuntime, on: {
   })
 }
 
+/**
+ * Mount the browsing region a deployment fills `sidebar.workspaces` with — the
+ * one hole whose section header can carry the shell's leading control.
+ * @param runtime - slot test runtime.
+ * @returns the mounted registration, disposable as one unit.
+ */
+async function mountSection(runtime: SlotTestRuntime) {
+  function Section({ wide, headerLeading }: PropsRuntime<'sidebar.workspaces'>) {
+    return (
+      <div data-testid="workspaces">
+        {wide && headerLeading !== undefined && (
+          <header data-testid="section-header">{headerLeading()}</header>
+        )}
+      </div>
+    )
+  }
+  return runtime.mount({
+    inject: ['slots'],
+    apply(ctx: Context) {
+      ctx.slots.inject('sidebar.workspaces', () => ctx.slots.register({ name: 'sidebar.workspaces' }, Section))
+    },
+  })
+}
+
 describe('sidebar fixed tool strip', () => {
   it('renders no panel rows and no More menu, and keeps a panel body reachable by selection', async () => {
     const { runtime, view } = await bench()
@@ -399,6 +423,36 @@ describe('sidebar logo row layout', () => {
     expect(document.activeElement).toBe(context)
     // A focused launcher reveals itself in the row's scroller.
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+  })
+
+  it('hands the settings entry to the browsing region header once that hole is filled', async () => {
+    const { runtime, view } = await bench()
+    await mountSeats(runtime)
+    // No browsing region yet: the strip keeps the gear, so it stays reachable.
+    expect(within(strip(view)).getByRole('button', { name: 'Settings' })).toBeTruthy()
+
+    await mountSection(runtime)
+    const header = await view.findByTestId('section-header')
+    // 2026-12-01 user requirement: the gear sits in the section header row
+    // (beside search) and leaves the logo row, which cannot fit it on a phone.
+    await waitFor(() => {
+      expect(within(header).getByRole('button', { name: 'Settings' })).toBeTruthy()
+    })
+    expect(within(strip(view)).queryByRole('button', { name: 'Settings' })).toBeNull()
+    expect(launcherOrder(view)).not.toContain('settings')
+    // The parked seat keeps its own trigger: the header button only proxies it.
+    expect(view.container.querySelector('[data-slot="sidebar.settings"]')).not.toBeNull()
+  })
+
+  it('keeps the settings entry in the rail strip while the region is mounted', async () => {
+    const { runtime, view } = await bench(true)
+    await mountSeats(runtime)
+    await mountSection(runtime)
+    // The rail has no section header, so the strip must keep carrying the gear.
+    await waitFor(() => {
+      expect(within(strip(view)).getByRole('button', { name: 'Settings' })).toBeTruthy()
+    })
+    expect(view.queryByTestId('section-header')).toBeNull()
   })
 })
 
