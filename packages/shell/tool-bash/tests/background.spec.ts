@@ -1,3 +1,4 @@
+import SessionStore from '@deepseek-ai/dsh-session'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -43,6 +44,7 @@ async function setup() {
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(SessionStore)
   await ctx.plugin(NativeToolExecutor)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(LocalJobRegistry, { pumpPollMs: 25 })
@@ -382,6 +384,58 @@ describe('foreground commands as jobs', () => {
     await until(() => ctx.jobs.get(job.id).status === 'killed' ? true : undefined)
   })
 
+  it('preserves foreground output and reports failed callback withdrawal', async () => {
+    const ctx = await setup()
+    const remove = vi.spyOn(ctx.jobs, 'removeForeground').mockRejectedValue(new Error('storage unavailable'))
+    const result = await call(ctx, { command: 'printf stdout; printf stderr >&2; exit 7', description: 'test command' })
+    expect(result.isError).toBe(false)
+    if (result.isError) throw new Error('expected foreground result')
+    const job = ctx.jobs.list()[0]!
+    const warning = `callback withdrawal for job ${job.id} was not durably confirmed: Error: storage unavailable`
+    expect(remove).toHaveBeenCalledOnce()
+    expect(job.status).toBe('completed')
+    expect(result.value).toMatchObject({ kind: 'foreground', exitCode: 7, stdout: { text: 'stdout' }, stderr: { text: 'stderr' }, cleanupWarning: warning })
+    expect(text(result)).toContain('stdout')
+    expect(text(result)).toContain('stderr')
+    expect(text(result)).toContain('[exit code: 7]')
+    expect(text(result)).toContain(`[warning: ${warning}]`)
+    await ctx.fiber.dispose()
+  })
+
+  it('keeps the abort code and warns when callback withdrawal fails', async () => {
+    const ctx = await setup()
+    vi.spyOn(ctx.jobs, 'removeForeground').mockRejectedValue(new Error('storage unavailable'))
+    const controller = new AbortController()
+    const pending = executeToolFixture(ctx, {
+      signal: controller.signal, callId: brandString<ToolCallId>('bash-abort-withdrawal-failure'), name: 'bash',
+      arguments: { command: 'sleep 30', description: 'test command' },
+    })
+    const job = await until(() => ctx.jobs.list()[0])
+    controller.abort()
+    const result = await pending
+    expect(result.isError).toBe(true)
+    expect(result.error?.info).toMatchObject({ name: 'AbortError', code: TOOL_ABORTED })
+    expect(result.error?.message).toContain(`callback withdrawal for job ${job.id} was not durably confirmed: Error: storage unavailable`)
+    expect(ctx.jobs.list()).toHaveLength(1)
+    await ctx.fiber.dispose()
+  })
+
+  it('reports failed callback withdrawal on a preparation timeout', async () => {
+    const ctx = await setup()
+    vi.spyOn(ctx.jobs, 'removeForeground').mockRejectedValue(new Error('storage unavailable'))
+    vi.spyOn(ctx.shell, 'execute').mockImplementation(spec => new Promise((_resolve, reject) => {
+      spec.signal?.addEventListener('abort', () => { reject(new Error('fixture preparation aborted')) }, { once: true })
+    }))
+    const result = await call(ctx, { command: 'sleep 30', description: 'test command', timeoutMs: 250 })
+    expect(result.isError).toBe(false)
+    if (result.isError) throw new Error('expected foreground result')
+    const job = ctx.jobs.list()[0]!
+    const warning = `callback withdrawal for job ${job.id} was not durably confirmed: Error: storage unavailable`
+    expect(result.value).toMatchObject({ kind: 'foreground', timedOut: true, cleanupWarning: warning })
+    expect(text(result)).toContain(`[warning: ${warning}]`)
+    await ctx.fiber.dispose()
+  })
+
   it('a wait that expires before the process spawned ends as the preparation timeout, not a hand-over', async () => {
     const ctx = await setup()
     // Preparation that only ends with the job's own cancellation.
@@ -472,6 +526,7 @@ describe('foreground commands as jobs', () => {
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(SessionStore)
     await ctx.plugin(NativeToolExecutor)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LocalJobRegistry, { pumpPollMs: 25 })

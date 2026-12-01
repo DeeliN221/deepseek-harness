@@ -429,7 +429,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (!autoDelivery || delivery !== 'wakeup' || !isCurrentOwner(owner) || owner.status !== 'idle') return
     if (isSubagentSession(owner.session) || isArchivedSession(ctx, owner.id)) return
     const state = callbacksProjection.stateOf(owner.session)
-    if (state.callbacks[jobId]?.owner !== owner.id || !isMessageInTarget(state, messageId, 'next-turn')) return
+    if (state.callbacks[jobId]?.owner !== owner.id || state.callbacks[jobId].status !== 'delivered'
+      || !isMessageInTarget(state, messageId, 'next-turn')) return
     if (!supportsResume(owner)) return
     if (!hasAgentJob(unflushedWakes, owner, jobId)) {
       if (state.wakeCount >= wakeBudget) return
@@ -441,9 +442,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (!await flushOwner(owner, jobId)) return
     unflushedWakes.get(owner)?.delete(jobId)
     // Status may change while the persistence flush is pending.
+    const latest = callbacksProjection.stateOf(owner.session)
     // oxlint-disable-next-line typescript/no-unnecessary-condition
-    if (!isCurrentOwner(owner) || owner.status !== 'idle'
-      || !isMessageInTarget(callbacksProjection.stateOf(owner.session), messageId, 'next-turn')) return
+    if (!isCurrentOwner(owner) || owner.status !== 'idle' || latest.callbacks[jobId]?.status !== 'delivered'
+      || !isMessageInTarget(latest, messageId, 'next-turn')) return
     markAgentJob(dispatchedInProcess, owner, jobId)
     try {
       owner.resumePending?.()
@@ -578,6 +580,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           if (isMessageInInbox(state, id)) removedForeign = owner.inbox.remove(id) || removedForeign
         }
         for (const entry of Object.values(state.callbacks)) {
+          if (entry.owner === owner.id && entry.status === 'canceled' && entry.reason === 'removed'
+            && isMessageInInbox(state, entry.messageId)) {
+            removedForeign = owner.inbox.remove(entry.messageId) || removedForeign
+          }
           if (entry.owner !== owner.id || entry.status === 'canceled' || entry.consumed || !unavailableAfterRestart(owner, entry)) continue
           const queued = [...owner.inbox.nextTurn, ...owner.inbox.nextStep].find(message => message.id === entry.messageId)
           if (queued !== undefined) {
@@ -740,14 +746,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
   const withdrawRemoved = (owner: Agent, jobId: JobId): boolean => {
     const entry = callbacksProjection.stateOf(owner.session).callbacks[jobId]
-    if (entry === undefined || entry.status === 'canceled' || (entry.consumed && entry.held === undefined)) return false
-    if (!entry.consumed) owner.inbox.remove(entry.messageId)
+    if (entry === undefined || (entry.consumed && entry.held === undefined)) return false
+    if (entry.status === 'canceled') {
+      if (entry.reason === 'removed' && isMessageInInbox(callbacksProjection.stateOf(owner.session), entry.messageId)) {
+        owner.inbox.remove(entry.messageId)
+      }
+      return false
+    }
+    // Record the withdrawal first: an append failure must leave the notice
+    // intact. Recovery removes a stale inbox copy if a later remove fails.
     owner.session.append('job/callback', {
       jobId, owner: entry.owner, status: 'canceled', messageId: entry.messageId,
       reason: 'removed', canceledAt: Date.now(),
     })
+    if (!entry.consumed) owner.inbox.remove(entry.messageId)
     return true
   }
+  ctx.effect(() => ctx.jobs.onCallbackRemovalCheck((owner, id) =>
+    isCurrentOwner(owner) && callbacksProjection.stateOf(owner.session).callbacks[id] !== undefined))
   ctx.effect(() => ctx.jobs.onDurableRemovalPrepare((owner, id) => {
     if (!isCurrentOwner(owner)) return false
     withdrawRemoved(owner, id)
@@ -759,6 +775,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   events.subscribe({ owners: 'scope' }, (event) => {
     if (event.type === 'removed') {
       killedByModel.delete(event.job.id)
+      suppressedSettlements.delete(event.job.id)
       if (event.job.owner !== undefined) {
         const owner = ctx.get('agents')?.get(event.job.owner)
         if (owner !== undefined) {

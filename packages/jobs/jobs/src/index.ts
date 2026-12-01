@@ -195,6 +195,33 @@ export abstract class JobRegistry extends Service {
    */
   abstract remove(id: JobId, caller?: SessionId): void
 
+  private readonly callbackRemovalChecks = new Set<(owner: Agent, id: JobId) => boolean>()
+  /** Register a synchronous check for a callback needing withdrawal. */
+  onCallbackRemovalCheck(listener: (owner: Agent, id: JobId) => boolean): () => void {
+    this.callbackRemovalChecks.add(listener)
+    return () => { this.callbackRemovalChecks.delete(listener) }
+  }
+
+  /**
+   * Remove a foreground job; wait for callback withdrawal durability only if
+   * a callback exists or a released read has a suppressed settlement.
+   * @param id - settled foreground job.
+   * @param caller - owning session, if any.
+   */
+  async removeForeground(id: JobId, caller?: SessionId): Promise<void> {
+    const job = this.get(id, caller)
+    const owner = job.owner === undefined ? undefined : this.ctx.get('agents')?.get(job.owner)
+    if (job.owner !== undefined && owner === undefined) {
+      throw new Error(`job ${id}: owner is unavailable; callback withdrawal cannot be confirmed`)
+    }
+    if (owner !== undefined && (this.completionClaims.suppressedSettlements.has(id)
+      || [...this.callbackRemovalChecks].some(check => check(owner, id)))) {
+      await this.removeDurably(id, caller)
+    } else {
+      this.remove(id, caller)
+    }
+  }
+
   private readonly durableRemovalPreparers = new Set<(owner: Agent, id: JobId) => boolean>()
   /** Register synchronous callback withdrawal; return true when this owner was checked. */
   onDurableRemovalPrepare(listener: (owner: Agent, id: JobId) => boolean): () => void {

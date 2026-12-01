@@ -95,7 +95,7 @@ This section explains the design decisions behind the tools and points at the co
 
 ### Notice delivery lanes
 
-The registry prepares a durable callback intent before journaling settlement. It skips awaited jobs, model-requested kills, unowned jobs, and teardown. Wake reservations are persisted before starting a turn; an inbox claim marked `user` resets the budget. A `user` marker is not proof of human origin. `remove()` remains synchronous and does not acknowledge persistence; callers requiring a flush acknowledgment can await `removeDurably()`.
+The registry prepares a durable callback intent before journaling settlement. It skips awaited jobs, model-requested kills, unowned jobs, and teardown. Wake reservations are persisted before starting a turn; an inbox claim marked `user` resets the budget. A `user` marker is not proof of human origin. `remove()` remains synchronous and does not acknowledge persistence; callers requiring a flush acknowledgment can await `removeDurably()`. Bash and PowerShell foreground cleanup waits for a durable withdrawal when a callback exists; a failure preserves the command result and adds a warning that withdrawal was not confirmed.
 
 When a complete notice cannot inline retained output, `job_output` collects the held read. A persisted held read with its job snapshot and byte limit remains available after restart; unpersisted output from a lost in-memory registry is reported unavailable. The callback journal is required on read, so older readers fail closed on new events.
 

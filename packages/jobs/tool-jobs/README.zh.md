@@ -95,7 +95,7 @@ kind: "package-reference"
 
 ### 通知投递通道
 
-注册表在记录结算之前准备持久化 callback intent；已等待、模型请求杀停、无所有者及 teardown 的任务会跳过。唤醒预留在启动轮次前持久化；领取标记为 `user` 的 inbox 消息会重置预算，但该标记不能证明真人来源。`remove()` 仍是同步接口，不确认持久化；需要 flush 确认的调用方可等待 `removeDurably()`。
+注册表在记录结算之前准备持久化 callback intent；已等待、模型请求杀停、无所有者及 teardown 的任务会跳过。唤醒预留在启动轮次前持久化；领取标记为 `user` 的 inbox 消息会重置预算，但该标记不能证明真人来源。`remove()` 仍是同步接口，不确认持久化；需要 flush 确认的调用方可等待 `removeDurably()`。Bash 和 PowerShell 的前台清理遇到 callback 时会等待撤回持久化；失败时保留命令结果并明确警告撤回未获确认。
 
 完整通知无法内联暂存输出时，`job_output` 可收取 held 读取。持久化了任务快照和字节上限的 held 读取在重启后仍可获得；仅存于已消失的内存注册表中的输出会报告不可用。callback 日志事件读取时不可忽略，因此旧 reader 遇到新事件会安全拒绝。
 
