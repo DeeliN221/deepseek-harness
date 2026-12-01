@@ -10,6 +10,12 @@
   "references": [
     {
       "path": "../release-ledger"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
     }
   ]
 }
