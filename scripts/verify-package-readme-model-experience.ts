@@ -72,6 +72,7 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/telemetry/otel': { kind: 'none', reason: 'The service delivers caller-selected records without changing model context.' },
   'packages/release/release-ledger': { kind: 'none', reason: 'Release bookkeeping over file digests contributes no model input.' },
   'packages/release/release-switcher': { kind: 'none', reason: 'Rewrites a systemd unit and observes the loopback listener without contributing model input.' },
+  'packages/client/ui-settings-release': { kind: 'none', reason: 'Renders a release position read from disk without contributing model input.' },
   'packages/host/product-telemetry-otel': { kind: 'none', reason: 'The plugin exports explicit analytics records without contributing model context.' },
   'packages/host/authentication-token': { kind: 'none', reason: 'Launch-token exchange and Cookie verification authenticate HTTP callers without contributing model input.' },
   'packages/host/authentication-desktop': { kind: 'none', reason: 'Private Desktop credential verification authenticates HTTP callers without contributing model input.' },
