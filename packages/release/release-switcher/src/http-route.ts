@@ -1,6 +1,7 @@
 /** The read-only status route the release panel fetches. @module @deepseek-ai/dsh-release-switcher/http-route */
 
 import type { ReleaseStatus } from '@deepseek-ai/dsh-release-ledger'
+import type { IntentPhase } from './intent.ts'
 
 /** Authenticated path the panel reads this device's release position from. */
 export const RELEASE_STATUS_PATH = '/api/release/status'
@@ -11,10 +12,25 @@ export const RELEASE_STATUS_ROUTE = RELEASE_STATUS_PATH.slice(1)
 /** Authenticated path a queued switch is submitted to. */
 export const RELEASE_SWITCH_PATH = '/api/release/switch'
 
+/** The status a panel renders: the position, plus the switch a restart will act on. */
+export interface ReleaseStatusView extends ReleaseStatus {
+  /** Whether this device can restart itself into another set. */
+  readonly switching: boolean
+  /** The pending switch, or `null` when this device is not mid-switch. */
+  readonly pending: {
+    /** Half of the transaction still to run. */
+    readonly phase: IntentPhase
+    /** Set the switch is moving to. */
+    readonly targetSetId: string
+    /** When the switch was requested. */
+    readonly requestedAt: string
+  } | null
+}
+
 /** What the route needs from the service behind it. */
 export interface StatusSource {
-  /** Current position and listings for this device. */
-  status(): Promise<ReleaseStatus>
+  /** Current position, listings, and any pending switch for this device. */
+  status(): Promise<ReleaseStatusView>
 }
 
 /**
@@ -49,16 +65,23 @@ export async function handleStatusHttp(source: StatusSource, request: Request): 
 export interface SwitchSource {
   /** Record a pending switch to one set and report the intent it wrote. */
   queueSwitch(targetSetId: string): Promise<{ readonly id: string; readonly phase: string }>
+  /**
+   * Start applying the intent that was just queued.
+   *
+   * It is called only after the answer exists, because applying restarts this
+   * process: a trigger that ran first would take the answer down with it.
+   */
+  applyQueued(): void
 }
 
 /**
- * Queue one switch.
+ * Queue one switch and start applying it.
  *
- * The route never restarts the host: it records the intent and answers 202, and
- * the restart that follows is what makes the pending intent take effect on the
- * next start. Answering only after a restart would have to survive the process
- * that is writing the answer.
- * @param source - service that records the intent.
+ * The route answers before the restart: it records the intent, builds the 202,
+ * and only then lets the service schedule the activation and restart. Answering
+ * after the restart would have to survive the process that was writing the
+ * answer, which is the failure this ordering exists to avoid.
+ * @param source - service that records the intent and applies it.
  * @param request - HTTP request from Connection.
  * @returns the recorded intent, or a refusal.
  */
@@ -82,9 +105,11 @@ export async function handleSwitchHttp(source: SwitchSource, request: Request): 
   }
   try {
     const intent = await source.queueSwitch(target)
-    return new Response(JSON.stringify({ ok: true, intent }), {
+    const response = new Response(JSON.stringify({ ok: true, intent }), {
       status: 202, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
     })
+    source.applyQueued()
+    return response
   } catch (error) {
     return new Response(JSON.stringify({
       ok: false,

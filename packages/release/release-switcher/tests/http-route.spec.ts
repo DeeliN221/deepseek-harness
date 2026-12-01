@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { ReleaseStatus } from '@deepseek-ai/dsh-release-ledger'
-import { RELEASE_STATUS_PATH, RELEASE_STATUS_ROUTE, handleStatusHttp } from '../src/http-route.ts'
+import { RELEASE_STATUS_PATH, RELEASE_STATUS_ROUTE, handleStatusHttp, type ReleaseStatusView } from '../src/http-route.ts'
 
 /** A status a device could report. */
-const STATUS: ReleaseStatus = {
+const STATUS: ReleaseStatusView = {
   current: '0.2.18-28c0ecb3-19f606a8',
   previous: '0.2.17-4a57dd4b-19f606a8',
   sets: [
@@ -12,6 +11,8 @@ const STATUS: ReleaseStatus = {
   ],
   rejected: [],
   corruptLedgerLines: [],
+  switching: true,
+  pending: { phase: 'judge', targetSetId: '0.2.18-28c0ecb3-19f606a8', requestedAt: '2026-12-01T10:00:00.000Z' },
 }
 
 /**
@@ -19,7 +20,7 @@ const STATUS: ReleaseStatus = {
  * @param fail - whether the source rejects.
  * @returns the source.
  */
-function sourceOf(fail = false): { status: () => Promise<ReleaseStatus> } {
+function sourceOf(fail = false): { status: () => Promise<ReleaseStatusView> } {
   return {
     status: async () => {
       if (fail) throw new Error('ledger unreadable')

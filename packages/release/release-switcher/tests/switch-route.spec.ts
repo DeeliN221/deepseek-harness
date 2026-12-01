@@ -6,16 +6,19 @@ import { RELEASE_SWITCH_PATH, handleSwitchHttp, type SwitchSource } from '../src
  * @param refuse - whether queueing throws.
  * @returns the source and the target ids it received.
  */
-function sourceOf(refuse = false): { source: SwitchSource; asked: string[] } {
+function sourceOf(refuse = false): { source: SwitchSource; asked: string[]; applied: () => number } {
   const asked: string[] = []
+  let applied = 0
   return {
     asked,
+    applied: () => applied,
     source: {
       queueSwitch: async (targetSetId) => {
         asked.push(targetSetId)
         if (refuse) throw new Error('target set is not on this device')
         return { id: targetSetId, phase: 'judge' }
       },
+      applyQueued: () => { applied += 1 },
     },
   }
 }
@@ -30,12 +33,20 @@ function post(body: string): Request {
 }
 
 describe('handleSwitchHttp', () => {
-  it('records the intent and answers 202 without restarting anything', async () => {
-    const { source, asked } = sourceOf()
+  it('records the intent, answers 202, and only then starts applying it', async () => {
+    const { source, asked, applied } = sourceOf()
     const response = await handleSwitchHttp(source, post(JSON.stringify({ targetSetId: 'S2' })))
     expect(response.status).toBe(202)
     expect(asked).toEqual(['S2'])
+    expect(applied()).toBe(1)
     expect(await response.json()).toEqual({ ok: true, intent: { id: 'S2', phase: 'judge' } })
+  })
+
+  it('does not start applying a switch it refused', async () => {
+    const { source, applied } = sourceOf(true)
+    const response = await handleSwitchHttp(source, post(JSON.stringify({ targetSetId: 'S9' })))
+    expect(response.status).toBe(409)
+    expect(applied()).toBe(0)
   })
 
   it('refuses a GET, because reading is a different route', async () => {

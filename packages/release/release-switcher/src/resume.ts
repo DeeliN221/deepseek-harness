@@ -1,6 +1,12 @@
 /** Finishing a switch in the process the switch restarted into. @module @deepseek-ai/dsh-release-switcher/resume */
 
-import { evaluateGate, type HealthGateObservation, type LedgerEntry, type ReleaseSet } from '@deepseek-ai/dsh-release-ledger'
+import {
+  evaluateGate,
+  loadSet,
+  type HealthGateObservation,
+  type LedgerEntry,
+  type ReleaseSet,
+} from '@deepseek-ai/dsh-release-ledger'
 import { decideAfterProbe, runningTarget, type IntentDecision, type SwitchIntent } from './intent.ts'
 
 /** Host effects the resumed switch needs. */
@@ -25,6 +31,9 @@ export interface ResumeResult {
 
 /**
  * Build the set a gate judges, from what the intent recorded.
+ *
+ * This is the fallback when the set on disk cannot be read: the intent carries
+ * the target's identity, which is what a judge of the target needs.
  * @param intent - the pending intent.
  * @returns a set carrying only the fields the gate reads.
  */
@@ -53,8 +62,14 @@ function setOfIntent(intent: SwitchIntent): ReleaseSet {
  */
 export async function resumeIntent(intent: SwitchIntent, ports: ResumePorts): Promise<ResumeResult> {
   const running = runningTarget(intent)
+  // The set that is running is the one being judged: during a rollback that is
+  // the previous set, whose version the intent does not carry. Reading the
+  // installed descriptor keeps the version criterion honest for both halves;
+  // an unreadable set falls back to the intent, which fails the version check
+  // rather than silently passing it.
+  const judged = await loadSet(running.setRoot).catch(() => setOfIntent(intent))
   const observation = await ports.probe()
-  const verdict = evaluateGate(setOfIntent(intent), observation, running.setRoot)
+  const verdict = evaluateGate(judged, observation, running.setRoot)
   const decision = decideAfterProbe(intent, verdict.pass, observation)
   if (decision.kind === 'rollback') return { decision, entry: null }
   await ports.append(decision.entry)

@@ -53,7 +53,7 @@ function defaultLauncher(setRoot: string): string {
  * @param path - absolute file to replace.
  * @param content - complete new content.
  */
-async function replaceFile(path: string, content: string): Promise<void> {
+export async function replaceFile(path: string, content: string): Promise<void> {
   const temporary = join(dirname(path), `.${process.pid}-${Date.now()}.unit.tmp`)
   let mode = 0o644
   try {
