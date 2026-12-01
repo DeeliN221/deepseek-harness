@@ -6,7 +6,7 @@ import type {
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ChatConversationViewNode, ChatNode, ChatNodeDataMap, ChatNodeKind } from '../contract/chat-nodes.ts'
 import { isRunningTool } from '../contract/chat-nodes.ts'
-import { isVisibleChatNode } from '../contract/chat-visibility.ts'
+import { isTurnFooterNode, isVisibleChatNode, turnHasVisibleContent } from '../contract/chat-visibility.ts'
 import type {
   ChatLocationNodeIndex, ChatNodeProcessSource, ChatNodeSource, ChatNodeStore, ChatSnapshot,
   ChatTurnNavigationIndex, ChatTurnProcessPresentation, LegacyConversationSlice, TurnNavigationItem,
@@ -22,6 +22,7 @@ const EMPTY_KEYS: readonly string[] = []
 const EMPTY_TURNS: readonly number[] = []
 const EMPTY_ITEMS: readonly TurnNavigationItem[] = []
 const EMPTY_LIST: readonly never[] = []
+const EMPTY_NODES: readonly ChatConversationViewNode[] = []
 
 function sameReferences<T>(left: readonly T[], right: readonly T[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index])
@@ -95,6 +96,11 @@ class TurnKindNodes {
     this.observable?.publish()
   }
 
+  /** @returns the kind's materialized Nodes, hidden ones included. */
+  values(): readonly ChatConversationViewNode[] {
+    return [...this.nodes.values()]
+  }
+
   private read(): readonly unknown[] {
     if (this.dirty) {
       this.current = [...this.nodes.values()].sort((a, b) => a.anchorSeq - b.anchorSeq).map(node => node.data)
@@ -153,6 +159,18 @@ class MutableChatNodeStore implements ChatNodeStore {
 
   turnDataSource<Kind extends ChatNodeKind>(turn: number, kind: Kind): ObservableSnapshot<readonly ChatNodeDataMap[Kind][]> {
     return this.turnKind(turn, kind).source() as ObservableSnapshot<readonly ChatNodeDataMap[Kind][]>
+  }
+
+  /**
+   * @param turn - resolved Turn number.
+   * @returns the Turn's materialized Nodes, hidden ones included.
+   */
+  turnNodes(turn: number): readonly ChatConversationViewNode[] {
+    const kinds = this.turnKinds.get(turn)
+    if (kinds === undefined) return EMPTY_NODES
+    const nodes: ChatConversationViewNode[] = []
+    for (const collection of kinds.values()) nodes.push(...collection.values())
+    return nodes
   }
 
   private turnKind(turn: number, kind: string): TurnKindNodes {
@@ -532,6 +550,56 @@ export function orderedVisibleChatNodes(
       || leftPosition.originalAnchor - rightPosition.originalAnchor
       || left.key.localeCompare(right.key)
   })
+}
+
+/**
+ * Hide a Turn's footer Nodes while the Turn has no visible content. A silent
+ * self-check Turn keeps only its hidden injection and sentinel reply, so the
+ * completed-Turn control and closing actions would otherwise claim work the
+ * reader cannot see. Footer Definitions build their Nodes visible; this
+ * projection is the only place that hides them, and it restores them when
+ * content arrives.
+ * @param nodes - materialized Chat Nodes for one complete projection.
+ * @returns the same array when every footer is already correct, else replaced Nodes.
+ */
+export function withEmptyTurnFootersHidden(
+  nodes: readonly ChatConversationViewNode[],
+): readonly ChatConversationViewNode[] {
+  const content = new Set<number>()
+  for (const raw of nodes) {
+    const node = raw as ChatNode
+    const turn = settledTurnOf(node)
+    if (turn === undefined || !isVisibleChatNode(node) || isTurnFooterNode(node)) continue
+    content.add(turn)
+  }
+  const next: ChatConversationViewNode[] = []
+  let changed = false
+  for (const raw of nodes) {
+    const node = raw as ChatNode
+    const turn = settledTurnOf(node)
+    if (turn === undefined || !isTurnFooterNode(node) || content.has(turn) || node.visibility === 'hidden') {
+      next.push(raw)
+      continue
+    }
+    changed = true
+    next.push({ ...raw, visibility: 'hidden' })
+  }
+  return changed ? next : nodes
+}
+
+/**
+ * Resolve the Turn of a fully loaded, completed Turn Node. Partial windows
+ * (missing `turn/start`) and still-open Turns keep their footer: it is the
+ * only anchor those windows have.
+ * @param node - any Chat node.
+ * @returns the completed Turn number, otherwise undefined.
+ */
+function settledTurnOf(node: ChatNode): number | undefined {
+  const location = node.location
+  if (location.kind !== 'turn' && location.kind !== 'step') return undefined
+  return location.turn.start !== undefined && location.turn.status === 'closed'
+    ? location.turn.turn
+    : undefined
 }
 
 function referenceMessageSeq(node: ChatConversationViewNode): number | undefined {
@@ -1111,7 +1179,9 @@ export class ChatSnapshotBuilder implements ConversationViewBuilder<ChatConversa
     readonly nodes: readonly ChatConversationViewNode[]
     readonly timeline: ConversationTimelineSnapshot
   }): ChatSnapshot {
-    const nodes = this.skillNames.replace(this.referenceLabels.replace(input.nodes))
+    const nodes = withEmptyTurnFootersHidden(
+      this.skillNames.replace(this.referenceLabels.replace(input.nodes)),
+    )
     this.store.replace(nodes)
     this.order = orderedVisibleChatNodes(nodes).map(node => node.key)
     this.locations.rebuild(this.order, this.store)
@@ -1136,13 +1206,34 @@ export class ChatSnapshotBuilder implements ConversationViewBuilder<ChatConversa
     readonly timeline: ConversationTimelineSnapshot
     readonly changedTurns?: readonly number[]
   }): ChatSnapshot {
-    const upserts = this.skillNames.apply(this.referenceLabels.apply(input.upserts, this.store), this.store)
+    const projected = this.skillNames.apply(this.referenceLabels.apply(input.upserts, this.store), this.store)
+    const previousNodes = new Map<string, ChatConversationViewNode | undefined>()
+    const notePrevious = (node: ChatConversationViewNode): void => {
+      if (!previousNodes.has(node.key)) previousNodes.set(node.key, this.store.get(node.key))
+    }
+    for (const node of projected) notePrevious(node)
+    this.store.upsert(projected)
+    const touchedTurns = new Set<number>()
+    for (const node of projected) {
+      const turn = locationCoordinates(node.location).turn
+      if (turn !== undefined) touchedTurns.add(turn)
+    }
+    for (const node of previousNodes.values()) {
+      const turn = node === undefined ? undefined : locationCoordinates(node.location).turn
+      if (turn !== undefined) touchedTurns.add(turn)
+    }
+    const footerUpdates = this.normalizeTurnFooters(touchedTurns)
+    if (footerUpdates.length > 0) {
+      for (const node of footerUpdates) notePrevious(node)
+      this.store.upsert(footerUpdates)
+    }
+    const upserts = footerUpdates.length === 0 ? projected : [...projected, ...footerUpdates]
     const processTurns = new Set<number>()
     let structural = false
     const contentOnly: ChatConversationViewNode[] = []
     const changes: NodeChange<ChatConversationViewNode>[] = []
     for (const node of upserts) {
-      const previous = this.store.get(node.key)
+      const previous = previousNodes.get(node.key)
       if (previous !== node) changes.push({ previous, current: node })
       const nodeStructural = previous === undefined
         || previous.kind !== node.kind
@@ -1159,7 +1250,6 @@ export class ChatSnapshotBuilder implements ConversationViewBuilder<ChatConversa
         if (nextTurn !== undefined) processTurns.add(nextTurn)
       }
     }
-    this.store.upsert(upserts)
     let changedTurnOrders: readonly number[] = EMPTY_TURNS
     if (structural) {
       const next = orderedVisibleChatNodes(this.store.values()).map(node => node.key)
@@ -1188,6 +1278,28 @@ export class ChatSnapshotBuilder implements ConversationViewBuilder<ChatConversa
     }
     const snapshot = this.snapshot(input.timeline, this.legacy.apply(upserts, input.timeline))
     return snapshot
+  }
+
+  /**
+   * Hide or restore the footer Nodes of the Turns an incremental batch just
+   * changed. Reads the post-batch store so a sentinel reply already hidden by
+   * its own Definition leaves no completed-Turn footer behind.
+   * @param turns - Turns whose Nodes changed in this batch.
+   * @returns footer Nodes whose visibility must be rewritten, if any.
+   */
+  private normalizeTurnFooters(turns: ReadonlySet<number>): ChatConversationViewNode[] {
+    const updates: ChatConversationViewNode[] = []
+    for (const turn of turns) {
+      const members = this.store.turnNodes(turn) as readonly ChatNode[]
+      if (members.length === 0 || !members.some(node => settledTurnOf(node) !== undefined)) continue
+      const content = turnHasVisibleContent(members)
+      for (const node of members) {
+        if (!isTurnFooterNode(node)) continue
+        const visibility = content ? 'visible' : 'hidden'
+        if (node.visibility !== visibility) updates.push({ ...node, visibility })
+      }
+    }
+    return updates
   }
 
   groupInput(): ConversationGroupInput<ChatConversationViewNode> {

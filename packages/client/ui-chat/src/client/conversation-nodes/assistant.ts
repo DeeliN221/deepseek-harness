@@ -6,6 +6,7 @@ import type {
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-llm-retry/types'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
+import { hasVisibleAssistantReply } from '../contract/assistant-content.ts'
 import type { AssistantChatData } from '../contract/chat-nodes.ts'
 import { CHAT_SYNTHETIC_SEQ_OFFSETS, chatNode } from './common.ts'
 import {
@@ -63,10 +64,6 @@ function blockIsVisible(block: AssistantBlock | undefined): boolean {
   if (block === undefined || block.kind === 'tool-call') return false
   if (block.kind === 'text' || block.kind === 'reasoning') return block.text.trim() !== ''
   return true
-}
-
-function hasVisibleContent(blocks: readonly AssistantBlock[]): boolean {
-  return blocks.some(blockIsVisible)
 }
 
 function hasInterruptionEvidence(blocks: readonly AssistantBlock[]): boolean {
@@ -270,7 +267,9 @@ function projectAssistant(context: ConversationNodeContext<AssistantState>): Ass
   if (state === undefined) return undefined
   const settled = finalNode(state, context)
   const blocks = settled?.blocks ?? compactBlocks(state.blocks)
-  const visible = settled === undefined ? state.visibleBlocks > 0 : hasVisibleContent(blocks)
+  const visible = settled === undefined
+    ? state.visibleBlocks > 0
+    : settled.interrupted === true || hasVisibleAssistantReply(blocks)
   const status = settled?.interrupted === true
     ? 'interrupted'
     : settled === undefined ? 'running' : 'settled'
@@ -355,7 +354,12 @@ export const assistantDefinition: ConversationNodeDefinition<AssistantState> = {
       return current == null ? null : { ...current, visibility: 'hidden' }
     }
     const settled = data.finalNode
-    const visible = settled === undefined ? state.visibleBlocks > 0 : hasVisibleContent(data.blocks)
+    // A settled reply that only carries the silent-turn sentinel, blank text,
+    // reasoning, or Tool protocol material stays hidden: the Tool rows are
+    // their own Chat Nodes, so nothing user-facing is lost.
+    const visible = settled === undefined
+      ? state.visibleBlocks > 0
+      : settled.interrupted === true || hasVisibleAssistantReply(data.blocks)
     if (settled === undefined && !visible && current == null) return null
     // A successful message retains its live anchor alongside pending Tool calls.
     const anchorSeq = (settled?.interrupted === true ? settled.seq : state.firstVisibleSeq ?? settled?.seq)
