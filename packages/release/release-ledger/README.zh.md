@@ -1,13 +1,13 @@
 ---
 description: "集合身份、profile 摘要、设备白名单子集与切换台账，用来证明两台 DSH 运行的是同一个 release set。"
-kind: "package-library"
+kind: "package-reference"
 ---
 
 # @deepseek-ai/dsh-release-ledger
 
 [English](README.md) | 中文
 
-## 概要
+## 概述
 
 调用方可以给一个 release set 命名、对 profile 快照取摘要、判断某台设备实际加载了哪些包、从发布物物化一个集合、判定一次切换是否成功，以及读取切换历史。两台设备的集合身份相同、白名单差异仅存在于各自删掉的插件时，即可认为一致。这里全部是纯逻辑：文件内容以字符串传入，宿主副作用以注入函数传入。
 
@@ -18,7 +18,7 @@ kind: "package-library"
 - [延伸阅读](#further-exploration)
 - [模型体验](#model-experience)
 - [已知限制与待办](#known-limitations-and-deferred-work)
-- [开发说明](#dev-note)
+- [开发备注](#dev-note)
 
 -----
 
@@ -81,7 +81,7 @@ const id = releaseSetId('0.2.18', sourceCommit, profileSha256)
 - **`link:` 依赖不在摘要内**：集合记录的是 profile 文件，不包括被链接目录的内容；这些必须收编或标注为不受管。
 - **物化只复制字节，未逐个复核 tarball**：清单里带着发布物自身的摘要可供比对，逐包重算留作后续。
 
-### 开发说明
+### 开发备注
 
 <a id="dev-note"></a>
 

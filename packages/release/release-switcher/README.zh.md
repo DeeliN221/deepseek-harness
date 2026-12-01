@@ -1,13 +1,13 @@
 ---
 description: "把 systemd 用户单元固定到某个 release set，并用浏览器同样的 loopback 面观测重启后的宿主。"
-kind: "package-library"
+kind: "package-reference"
 ---
 
 # @deepseek-ai/dsh-release-switcher
 
 [English](README.md) | 中文
 
-## 概要
+## 概述
 
 调用方可以把 DSH 的 systemd 用户单元指向另一个 release set，然后确认起来的宿主确实可用。改写只动决定"哪个构建会启动"的两条指令，缺任一条即拒绝。探测走 loopback 监听、launch token、一次真实图片上传，以及页面自身的预载列表。
 
@@ -18,7 +18,7 @@ kind: "package-library"
 - [延伸阅读](#further-exploration)
 - [模型体验](#model-experience)
 - [已知限制与待办](#known-limitations-and-deferred-work)
-- [开发说明](#dev-note)
+- [开发备注](#dev-note)
 
 -----
 
@@ -40,6 +40,16 @@ const runtime = systemdRuntime({ unitPath, unitName: 'dsh', run, probe })
 
 `createProbe()` 填充健康门的观测：匿名请求必须被拒、launch token 必须换到 Cookie、真实 PNG 必须上传成功并带回宽高、页面预载的每个 combo 必须返回 200。
 
+### 让切换跨过它自己造成的重启
+
+回答切换请求的进程无法同时报告切换结果，所以事务拆成三段：
+
+1. `applySwitch()` 把 unit 固定到目标集合并重启。两步中任一步被拒都会记一条 `failed` 台账，而不是重启。
+2. `resumeOnStartup()` 在每次启动发现意图时运行：判定起起来的宿主，要么提交，要么把意图改写为回滚并再次重启。
+3. `createSelfProbe()` 从重启后的进程内部提供该判定：loopback 监听、launcher 写下的 launch token、一次真实上传、页面自身的预载列表。
+
+`activateUnit()` 与 `restartUnit()` 是两个阶段共用的设备副作用，systemctl scope 与命令执行器均为注入。
+
 -----
 
 ## 理解实现
@@ -56,6 +66,9 @@ const runtime = systemdRuntime({ unitPath, unitName: 'dsh', run, probe })
 
 - [单元改写](src/unit.ts) 列出那两条指令以及为什么两条都要改。
 - [探测](src/probe.ts) 说明为什么插件状态从 loader 读而不走 HTTP。
+- [驱动器](src/driver.ts) 说明为什么激活被拒时不能重启。
+- [启动续跑](src/resume-boot.ts) 说明每一半各自写哪条台账。
+- [自观测](src/self-probe.ts) 说明为什么每项检查都写进观测而不是抛错。
 
 -----
 
@@ -73,11 +86,11 @@ const runtime = systemdRuntime({ unitPath, unitName: 'dsh', run, probe })
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **只处理用户单元**：系统级单元或容器重启不在范围内。
-- **探测需要 launch token**：宿主如何获得它由调用方负责。
-- **上传探测会写一个一次性会话**：由调用方清理，本包不负责。
+- **unit 必须带齐两条指令**：缺 `Environment=DSH_BIN=` 或 `ConditionPathExists=` 的 unit 会被拒绝而不是被猜。`user` 与 `system` 两种 scope 都能派发，但进程必须有权重启自己所在的 unit。
+- **自观测需要 launch token 与探针会话**：`launchUrlFile` 与 `probeSessionId` 是配置项，因为证明不了自身 Web 面的宿主不该提交切换。
+- **完全起不来的构建不由本包回滚**：启动续跑只在进程起来后才运行，崩溃循环需要进程之外的看门狗。
 
-### 开发说明
+### 开发备注
 
 <a id="dev-note"></a>
 

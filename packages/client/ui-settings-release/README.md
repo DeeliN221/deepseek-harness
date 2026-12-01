@@ -1,6 +1,6 @@
 ---
 description: "A settings row that shows this device's release set, its rollback target, and the sets it could switch to."
-kind: "package-library"
+kind: "package-reference"
 ---
 
 # @deepseek-ai/dsh-client-ui-settings-release
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Readers can see which release set the device runs, which set a one-step rollback would return to, and which sets are on disk with or without a verification stamp. The row names unusable sets and unreadable history lines instead of hiding them. It reads one authenticated status route and changes nothing.
+Readers can see which release set the device runs, which set a one-step rollback would return to, and which sets are on disk with or without a verification stamp. The row names unusable sets and unreadable history lines instead of hiding them. It reads one authenticated status route, and asks for a switch through the one route that restarts the host.
 
 ## Table of Contents
 
@@ -31,6 +31,10 @@ Mount the plugin in a web profile beside the settings page; it registers one row
 ### What the row shows
 
 Running set and its identity, the rollback target, up to five sets with a verified stamp, every directory that is not a usable set, and every ledger line that could not be parsed.
+
+### Switching
+
+Each non-current set carries a switch action, and the rollback target gets one of its own. Both ask for confirmation first, because a switch restarts DSH and interrupts running sessions. After the 202 the row polls the status route while the host restarts, and reports whether DSH came back on the target or on the set it started from.
 
 -----
 
@@ -59,8 +63,9 @@ None; nothing here modifies a model request.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **Read-only** — switching restarts the process that renders this row, so it is driven from a queued intent in a later increment.
-- **English and Chinese only** — other locales fall back to English copy.
+- **The switch is not reversible from this row once it commits** — rolling back is a second switch, and its own confirmation.
+- **A switch that never comes back is reported, not retried** — the row stops polling after ninety seconds and points at the service.
+- **Copy ships in the eight shipped locales** — any other language falls back to English.
 - **Single device** — the cross-device comparison view is not part of this row.
 
 ### Dev Note
