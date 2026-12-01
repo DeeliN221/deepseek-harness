@@ -19,6 +19,7 @@ import {
   discoverSets,
   readLedger,
   releaseStatus,
+  type HealthGateObservation,
   type ReleaseStatus,
 } from '@deepseek-ai/dsh-release-ledger'
 import {
@@ -337,7 +338,7 @@ export class ReleaseSwitcher extends Service implements StatusSource, SwitchSour
     })
     const unit = this.unitOptions()
     return {
-      probe,
+      probe: () => this.probeThenSettle(probe),
       activate: async (target) => { await activateUnit(unit, target) },
       restart: async () => { await restartUnit(unit) },
       append: async (entry) => { await appendEntry(this.config.ledgerPath, entry) },
@@ -345,6 +346,41 @@ export class ReleaseSwitcher extends Service implements StatusSource, SwitchSour
       clearIntent: async () => { await clearIntent(this.config.intentPath) },
       log: (message) => { this.ctx.logger.info(message) },
     }
+  }
+
+  /**
+   * Observe the host, retrying before a failure is taken as final.
+   *
+   * The restarted process answers its own HTTP surface a moment before every
+   * client bundle is served, and a gate that ran once at that instant would roll
+   * a healthy switch back. Only the last observation decides; a probe that
+   * eventually passes is not retried further.
+   * @param probe - the self probe to run.
+   * @returns the first healthy observation, otherwise the last one.
+   */
+  private async probeThenSettle(probe: () => Promise<HealthGateObservation>): Promise<HealthGateObservation> {
+    const attempts = 3
+    let last = await probe()
+    for (let attempt = 1; attempt < attempts; attempt += 1) {
+      if (this.healthy(last)) return last
+      await sleep(1_000)
+      last = await probe()
+    }
+    return last
+  }
+
+  /**
+   * Whether an observation satisfies every gate criterion.
+   * @param observation - what the probe saw.
+   * @returns whether the gate would pass.
+   */
+  private healthy(observation: HealthGateObservation): boolean {
+    return observation.localPort401
+      && observation.requiredPluginsActive
+      && observation.imageUploadOk
+      && observation.clientBundlesOk
+      && observation.version !== ''
+      && observation.processPath !== ''
   }
 
   /**
