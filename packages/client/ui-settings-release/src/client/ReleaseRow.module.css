@@ -1,0 +1,62 @@
+.row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.title {
+  font-weight: 600;
+}
+
+.description,
+.detail {
+  opacity: 0.72;
+  font-size: 0.875em;
+}
+
+.detail {
+  margin-top: 0.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.list {
+  margin: 0.25rem 0 0;
+  padding-left: 1.1rem;
+}
+
+.confirm {
+  margin-top: 0.5rem;
+}
+
+.actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.primary,
+.secondary,
+.link {
+  font: inherit;
+  cursor: pointer;
+  border-radius: 0.375rem;
+  padding: 0.25rem 0.6rem;
+}
+
+.primary {
+  border: 1px solid currentColor;
+}
+
+.secondary {
+  background: transparent;
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+}
+
+.link {
+  background: transparent;
+  border: 0;
+  padding: 0 0 0 0.5rem;
+  text-decoration: underline;
+  opacity: 0.9;
+}

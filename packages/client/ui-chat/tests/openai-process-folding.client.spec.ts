@@ -225,7 +225,8 @@ describe('OpenAI Turn process folding projection', () => {
       openaiFormat: true,
       foldIntermediateReplies: true,
     })
-    expect(keepsAllReplies('all', process?.data)).toBe(false)
+    expect(keepsAllReplies('all')).toBe(true)
+    expect(keepsAllReplies('final')).toBe(false)
     expect(turnProcessAlwaysOpen(process)).toBe(false)
   })
 
@@ -398,6 +399,6 @@ describe('OpenAI Turn process folding projection', () => {
     })
     expect(process?.data.openaiFormat).toBeUndefined()
     expect(process?.data.foldIntermediateReplies).toBeUndefined()
-    expect(keepsAllReplies('all', process?.data)).toBe(true)
+    expect(keepsAllReplies('all')).toBe(true)
   })
 })

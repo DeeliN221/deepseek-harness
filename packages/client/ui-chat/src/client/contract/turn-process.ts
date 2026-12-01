@@ -18,7 +18,7 @@ export interface TurnProcessSpec {
   readonly subagentCount: number
   /** Present when settled Assistant output originates from an OpenAI-format provider. */
   readonly openaiFormat?: true
-  /** Present when intermediate Assistant replies fold into the Turn process by default. */
+  /** Provider folding hint; the selected reply-visibility policy takes precedence. */
   readonly foldIntermediateReplies?: true
 }
 
@@ -43,16 +43,12 @@ export function sameTurnProcessSpec(left: TurnProcessSpec, right: TurnProcessSpe
 }
 
 /**
- * Whether every Assistant reply stays outside whole-Turn folding for one Turn.
- * @param foldedReplies - user-selected reply visibility policy.
- * @param spec - owning Turn's process specification, when available.
+ * Whether the selected policy keeps every Assistant reply outside whole-Turn folding.
+ * @param foldedReplies - user-selected reply visibility policy, independent of provider hints.
  * @returns whether intermediate replies remain visible outside the process fold.
  */
-export function keepsAllReplies(
-  foldedReplies: FoldedReplies,
-  spec: Pick<TurnProcessSpec, 'foldIntermediateReplies'> | undefined,
-): boolean {
-  return foldedReplies === 'all' && spec?.foldIntermediateReplies !== true
+export function keepsAllReplies(foldedReplies: FoldedReplies): boolean {
+  return foldedReplies === 'all'
 }
 
 /**

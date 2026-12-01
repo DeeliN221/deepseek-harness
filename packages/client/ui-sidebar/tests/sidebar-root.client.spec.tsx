@@ -47,9 +47,12 @@ const useSessionStatus: SidebarRootComponentProps['useSessionStatus'] = selector
 // Selector hooks are generic (`<S>(sel) => S`); the fixtures must match that shape,
 // otherwise every direct render fails the client aggregate typecheck.
 const seatHook = (occupied: boolean) => <S,>(selector: (value: boolean) => S): S => selector(occupied)
-const seatHooks = (occupied = true) => ({
+const seatHooks = (occupied = true, workspacesOccupied = false) => ({
   useSettingsSeats: seatHook(occupied),
   useFooterActions: seatHook(occupied),
+  // The browsing region's section header only exists once a registrant fills
+  // the hole; the gear rides the tool strip until then.
+  useWorkspacesSeats: seatHook(workspacesOccupied),
 })
 
 function makeHeaderProps(): HeaderLeadingControlsProps {

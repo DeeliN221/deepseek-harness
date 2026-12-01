@@ -60,6 +60,8 @@ Round 只在整个 agent 进入 idle 时启动；加载了子 agent 服务时，
 
 轮末自检会在以下情况停止：模型声明 `done` 或 `blocked`、人类消息开启新请求、会话属于被委派的子 agent、agent 上存在 goal，或该请求的 `turnGuardMaxRounds` 已耗尽；用户取消会抑制下一次自检。自检的轮次不会消耗 goal 的额度。
 
+`UNSUPPORTED_REASONING_EFFORT` 和 `UNKNOWN_MODEL` 会抑制当前人类请求的后续自检，同时保留原始轮次错误、任务状态及所选模型和思考档位。修正选择或恢复目录后，发送新的人类消息即可恢复自检。仅更改选择不会唤醒 agent，自动消息也不会解除此抑制。
+
 ### resume、fork 或卸载之后
 
 把驱动器挂载到现有 agent 上绝不会启用任何 goal 的续行；会话 resume 或 fork 后，active 的 goal 会保持停用续行，直到用户明确授权 resume——驱动器绝不会自行复活工作。卸载插件会取消进行中的 Round，并确保不再启动后续 Round。

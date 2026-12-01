@@ -63,6 +63,7 @@ export function SidebarRoot({
   usePanels,
   useSettingsSeats,
   useFooterActions,
+  useWorkspacesSeats,
   useShortcuts,
   usePanelInfo,
   t,
@@ -82,6 +83,9 @@ export function SidebarRoot({
   const canSettings = useRemoteAccess('settings/describe')
   const hasSettingsSeat = useSettingsSeats(occupied => occupied)
   const hasFooterAction = useFooterActions(occupied => occupied)
+  // 宽栏时设置齿轮交给工作区段头（段头就在它旁边，顶部行因此少一枚入口），
+  // 段头不存在时仍留在工具行。
+  const hasWorkspacesSeat = useWorkspacesSeats(occupied => occupied)
   const toolsRef = useRef<HTMLElement | null>(null)
   const [toolsOverflow, setToolsOverflow] = useState<'none' | 'start' | 'end' | 'both'>('none')
   useEffect(() => {
@@ -324,40 +328,6 @@ export function SidebarRoot({
     </div>
   )
 
-  // The scrollable strip behind the Plugins launcher: the remaining tools plus
-  // the settings seat. The second row is built separately (below).
-  const toolsNav = (
-    <div
-      className="dshsn-toolsWrap"
-      data-overflow={toolsOverflow}
-      data-wide={wide ? 'true' : 'false'}
-    >
-      <nav
-        ref={toolsRef}
-        className="dshsn-tools"
-        aria-label={t('panels.label')}
-        data-wide={wide ? 'true' : 'false'}
-      >
-        {restPanels.map(panelButton)}
-        {canSettings && hasSettingsSeat && (
-          <Tooltip label={t('tools.settings')} delayMs={400} side="bottom">
-            <button
-              type="button"
-              className="dshsn-icon"
-              aria-label={t('tools.settings')}
-              data-dshsn-tool="settings"
-              onClick={() => { clickParked('sidebar.settings', []) }}
-            >
-              <span className="dshsn-glyph" aria-hidden="true">
-                <NavGlyph name="settings" size={16} />
-              </span>
-            </button>
-          </Tooltip>
-        )}
-      </nav>
-    </div>
-  )
-
   // 工作区 / 智能体团队: one segmented control where the section header used to
   // be. The choice drives both the main view and the region below, and it
   // survives a reload through localStorage.
@@ -374,6 +344,50 @@ export function SidebarRoot({
     setSidebarView(next)
     if (next === 'workspace' && activePanelId != null) selectPanel(null)
   }
+  // 设置齿轮：座位永远停在 parkedSeats 里（对话框与账号状态跟着它），这里只做代理。
+  // 宽栏且工作区段头在场时把它交给段头渲染，否则留在工具行（折叠 rail、团队视图、
+  // 以及没有段头承载的部署）。
+  const settingsTool = canSettings && hasSettingsSeat
+    ? (
+      <Tooltip label={t('tools.settings')} delayMs={400} side="bottom">
+        <button
+          type="button"
+          className="dshsn-icon"
+          aria-label={t('tools.settings')}
+          data-dshsn-tool="settings"
+          onClick={() => { clickParked('sidebar.settings', []) }}
+        >
+          <span className="dshsn-glyph" aria-hidden="true">
+            <NavGlyph name="settings" size={16} />
+          </span>
+        </button>
+      </Tooltip>
+    )
+    : null
+  const settingsInSectionHeader = settingsTool !== null && wide
+    && sidebarView === 'workspace' && hasWorkspacesSeat
+
+  // The scrollable strip behind the Plugins launcher: the remaining tools, plus
+  // the settings gear while its section-header seat is not carrying it. The tab
+  // row is built separately (below).
+  const toolsNav = (
+    <div
+      className="dshsn-toolsWrap"
+      data-overflow={toolsOverflow}
+      data-wide={wide ? 'true' : 'false'}
+    >
+      <nav
+        ref={toolsRef}
+        className="dshsn-tools"
+        aria-label={t('panels.label')}
+        data-wide={wide ? 'true' : 'false'}
+      >
+        {restPanels.map(panelButton)}
+        {settingsInSectionHeader ? null : settingsTool}
+      </nav>
+    </div>
+  )
+
   const viewSwitch = (
     <div className="dshsn-switch" role="tablist" aria-label={t('tabs.label')}>
       <button
@@ -491,6 +505,9 @@ export function SidebarRoot({
               ? renderSlot('sidebar.workspaces', {
                 wide,
                 expandSidebar: () => { if (collapsed) toggleSidebar() },
+                // Spreading only when carried keeps the optional owner fact
+                // absent (exactOptionalPropertyTypes) instead of `undefined`.
+                ...(settingsInSectionHeader ? { headerLeading: () => settingsTool } : {}),
               }, { hookContext: sectionHookContext })
               : renderSlot('sidebar.teams', {
                 wide,

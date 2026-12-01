@@ -1,6 +1,9 @@
 /** Chat-only row visibility; durable events and trajectory inspection remain intact. */
 import type { ChatNode } from './chat-nodes.ts'
 
+/** Chat renderer kinds that form a Turn's footer chrome rather than its content. */
+const TURN_FOOTER_KINDS: ReadonlySet<string> = new Set(['turn-tail', 'turn-process'])
+
 /**
  * Exclude system prompts, permission commands, and normal Team toggle receipts.
  * Failed Team toggles remain visible.
@@ -17,4 +20,24 @@ export function isVisibleChatNode(node: ChatNode): boolean {
   }
   return node.visibility === 'visible'
     && node.kind !== 'system-prompt'
+}
+
+/**
+ * Test whether a Chat renderer kind is Turn footer chrome rather than
+ * user-facing Turn content.
+ * @param kind - projected Chat node kind.
+ * @returns whether the kind only decorates its Turn.
+ */
+export function isTurnFooterKind(kind: string): boolean {
+  return TURN_FOOTER_KINDS.has(kind)
+}
+
+/**
+ * Test whether a visible Chat Node is Turn footer chrome (closing actions or
+ * the completed-Turn process control) instead of user-facing Turn content.
+ * @param node - projected Chat node.
+ * @returns whether the node only decorates its Turn.
+ */
+export function isTurnFooterNode(node: ChatNode): boolean {
+  return isTurnFooterKind(node.kind)
 }

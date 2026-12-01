@@ -116,7 +116,7 @@ export interface TurnProcessChatData {
   readonly subagentCount: number
   /** Present when settled Assistant output originates from an OpenAI-format provider. */
   readonly openaiFormat?: true
-  /** Present when intermediate Assistant replies fold into the Turn process by default. */
+  /** Provider folding hint; the selected reply-visibility policy takes precedence. */
   readonly foldIntermediateReplies?: true
 }
 

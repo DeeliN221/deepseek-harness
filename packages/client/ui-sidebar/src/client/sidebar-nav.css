@@ -439,3 +439,49 @@ html[data-sidebar-collapsed='true'] .dshsn-tools {
   outline: 2px solid var(--dsw-alias-border-selected);
   outline-offset: 1px;
 }
+
+/* ── 顶部一行永远排得下（2026-12-01） ────────────────────────────────────
+ * 手机抽屉里首枚图标被左边缘削掉一半：外部插件给这一行注入过一段「单行合并」
+ * 外观补丁，把 .dshsn-lead / .dshsn-toolsWrap / .dshsn-tools 摊成 display:
+ * contents，于是工具行不再是滚动容器，logo 行的 justify-content: flex-end
+ * 在入口变多时向左侧溢出，被 .logoRow 的 overflow: hidden 裁切。
+ *
+ * 这一行的布局属于侧栏自己：把包装层还原成弹性容器（选择器权重高于那段补丁），
+ * 溢出交给工具行自己的横向滚动与两侧渐隐提示；再给窄屏两档收口，保证
+ * 「抽屉宽度 - 常驻入口」始终留着至少一枚入口的位置。 */
+[data-window-drag]:has(> .dshsn-toolsWrap[data-wide='true']) > .dshsn-lead.dshsn-lead,
+[data-window-drag]:has(> .dshsn-toolsWrap[data-wide='true']) > .dshsn-toolsWrap.dshsn-toolsWrap,
+[data-window-drag]:has(> .dshsn-toolsWrap[data-wide='true']) .dshsn-tools.dshsn-tools {
+  display: flex;
+}
+
+[data-window-drag]:has(> .dshsn-toolsWrap[data-wide='true']) > .dshsn-lead.dshsn-lead {
+  display: inline-flex;
+}
+
+/* 窄屏收口第一档：抽屉只有 280px，常驻入口与折叠按钮之间的间距按 4px 走，
+   工具行保底一枚 28px 入口，其余靠自己横向滚动。 */
+@media (width <= 380px) {
+  [data-window-drag]:has(> .dshsn-toolsWrap) {
+    gap: 4px;
+  }
+
+  .dshsn-lead {
+    gap: 2px;
+  }
+
+  .dshsn-toolsWrap,
+  .dshsn-tools {
+    min-width: 28px;
+  }
+}
+
+/* 窄屏收口第二档：320px 级手机的抽屉只剩 ~230px，插件入口与折叠按钮
+   收到 36px（与 rail 同档，仍是好点的大小），行内 4px 间距。 */
+@media (width <= 340px) and (pointer: coarse) {
+  [data-window-drag]:has(> .dshsn-toolsWrap) > [data-dshsn-plugins],
+  [data-window-drag]:has(> .dshsn-toolsWrap) > [data-sidebar-toggle] {
+    inline-size: 36px;
+    block-size: 36px;
+  }
+}
