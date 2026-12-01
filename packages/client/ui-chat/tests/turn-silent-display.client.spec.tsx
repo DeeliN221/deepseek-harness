@@ -11,7 +11,7 @@ import {
   type ConversationViewDefinition,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SessionSeq, type SessionEvent, type SessionEventMap, type SessionId } from '@deepseek-ai/dsh-session/types'
-import { MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { MessageId, ToolCallId, type MessageSource, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
 import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { inspectSystemPrompt } from '../../ui-conversation/src/client/contract/system-prompt.ts'
@@ -47,6 +47,8 @@ import { renderReasoningSlot, unusedImageLoader } from './reasoning-component-fi
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'turn-guard': { kind: 'turn-guard'; round: number }
+    goal: { kind: 'goal' }
+    'subagent-settled': { kind: 'subagent-settled'; stopReason: string }
   }
 }
 
@@ -89,7 +91,7 @@ function at<Type extends keyof SessionEventMap>(
   }
 }
 
-function userEvent(seq: number, text: string, source: unknown = { kind: 'user' }): SessionLiveEventEntry {
+function userEvent(seq: number, text: string, source: MessageSource = { kind: 'user' }): SessionLiveEventEntry {
   return at(seq, 'user/message', {
     id: MessageId(`u-${seq}`), role: 'user', content: [{ type: 'text', text }], source,
   }, { surfaceOp: 'append' })
@@ -297,19 +299,12 @@ function renderSeats(entries: readonly SessionEventLikeEntry[], options: { folde
 afterEach(cleanup)
 beforeEach(() => { localStorage.clear() })
 
-const guardSource = { kind: 'turn-guard', round: 1 }
-
-function guardMessage(turn: number): {
-  id: ReturnType<typeof MessageId>
-  role: 'user'
-  content: { type: 'text'; text: string }[]
-  source: typeof guardSource
-} {
+function guardMessage(turn: number): UserMessage {
   return {
     id: MessageId(`guard-${turn}`),
     role: 'user',
     content: [{ type: 'text', text: 'Continue the goal; answer NO_REPLY when nothing needs fixing.' }],
-    source: guardSource,
+    source: { kind: 'turn-guard', round: 1 },
   }
 }
 
@@ -320,7 +315,7 @@ function silentGuardTurn(seq = 1, turn = 1): SessionEventLikeEntry[] {
     at(seq, 'agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] }),
     at(seq + 1, 'turn/start', { turn }),
     at(seq + 2, 'agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] }),
-    at(seq + 3, 'user/message', { ...message, time: 1_700_000_000_000 + (seq + 3) * 100 }, { surfaceOp: 'append' }),
+    at(seq + 3, 'user/message', message, { surfaceOp: 'append' }),
     at(seq + 4, 'step/start', { turn, step: 1 }),
     assistantEvent(seq + 5, turn, 1, [{ type: 'text', text: 'NO_REPLY' }]),
     at(seq + 6, 'step/end', { turn, step: 1 }),
@@ -328,18 +323,18 @@ function silentGuardTurn(seq = 1, turn = 1): SessionEventLikeEntry[] {
   ]
 }
 
-function wakingTurn(source: { readonly kind: string }, reply: string, seq = 1, turn = 1): SessionEventLikeEntry[] {
-  const message = {
+function wakingTurn(source: MessageSource, reply: string, seq = 1, turn = 1): SessionEventLikeEntry[] {
+  const message: UserMessage = {
     id: MessageId(`wake-${turn}`),
-    role: 'user' as const,
-    content: [{ type: 'text' as const, text: 'Wake up and continue.' }],
+    role: 'user',
+    content: [{ type: 'text', text: 'Wake up and continue.' }],
     source,
   }
   return [
     at(seq, 'agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] }),
     at(seq + 1, 'turn/start', { turn }),
     at(seq + 2, 'agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] }),
-    at(seq + 3, 'user/message', { ...message, time: 1_700_000_000_000 + (seq + 3) * 100 }, { surfaceOp: 'append' }),
+    at(seq + 3, 'user/message', message, { surfaceOp: 'append' }),
     at(seq + 4, 'step/start', { turn, step: 1 }),
     assistantEvent(seq + 5, turn, 1, [{ type: 'text', text: reply }]),
     at(seq + 6, 'step/end', { turn, step: 1 }),

@@ -160,7 +160,7 @@ export const messageDefinition: ConversationNodeDefinition<MessageNode> = {
       {
         location,
         groupTree: opensExchange ? 'exchange' : (human || waking) ? 'input' : undefined,
-        visibility: silent ? 'hidden' : undefined,
+        ...silent ? { visibility: 'hidden' as const } : {},
       },
     )
   },
