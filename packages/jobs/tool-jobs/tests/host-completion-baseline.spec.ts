@@ -216,7 +216,7 @@ describe('host completion baseline via real Cordis Loader', () => {
           return LOADER_MODULES.get(specifier)
         },
       }
-      ctx.loader.internal = loaderInternal as NonNullable<typeof ctx.loader.internal>
+      ctx.loader.internal = loaderInternal as unknown as NonNullable<typeof ctx.loader.internal>
 
       await ctx.loader.create({
         name: 'cordis:include',
@@ -551,7 +551,7 @@ describe('host completion baseline via real Cordis Loader', () => {
         error: testFailure instanceof Error
           ? { name: testFailure.name, message: testFailure.message, stack: testFailure.stack }
           : testFailure !== undefined
-            ? String(testFailure)
+            ? JSON.stringify(testFailure) ?? null
             : null,
       }, null, 2)}\n`, 'utf8')
 

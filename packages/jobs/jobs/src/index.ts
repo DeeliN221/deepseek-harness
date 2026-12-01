@@ -13,7 +13,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { installJobArchiveAdmission } from './archive-admission.ts'
-import type { JobEvent, JobEvents, JobId, JobOutputRead, JobRead, JobSpec, JobView } from './types.ts'
+import type { JobCompletionClaims, JobEvent, JobEvents, JobId, JobOutputRead, JobRead, JobSpec, JobView } from './types.ts'
 
 export { JobId } from './brand.ts'
 export { JOB_ERROR_CODES, JobError, type JobErrorCode } from './error.ts'
@@ -21,6 +21,7 @@ export type {
   JobAppendOptions,
   JobChannel,
   JobChunk,
+  JobCompletionClaims,
   JobEvent,
   JobEventFilter,
   JobEventListener,
@@ -308,7 +309,7 @@ export abstract class JobRegistry extends Service {
   }
 
   /** Shared delivery claims across tool-jobs mounts on this registry. */
-  readonly completionClaims = {
+  readonly completionClaims: JobCompletionClaims = {
     killedByModel: new Set<JobId>(),
     releasedReads: new Map<JobId, { pending: number }>(),
     suppressedSettlements: new Map<JobId, Extract<JobEvent, { type: 'settled' }>>(),

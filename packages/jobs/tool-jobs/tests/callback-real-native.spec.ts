@@ -8,7 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import LlmRuntime, { createUserMessage, type StreamChunk, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import SessionStore, { type Session, type SessionId, type SessionLogOffset } from '@deepseek-ai/dsh-session'
+import SessionStore, { SessionLogOffset, type Session, type SessionId } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -294,7 +294,7 @@ describe('real Native AgentLoop with JSONL persistence', () => {
             await reopened.close()
             const state = stored.events.reduce(
               (prev, event) => jobCallbackProjectionDefinition.apply(prev, event),
-              jobCallbackProjectionDefinition.init(handle.agent.session.header, brandString<SessionLogOffset>(0)),
+              jobCallbackProjectionDefinition.init(handle.agent.session.header, SessionLogOffset(0)),
             )
             expect(state.callbacks[jobId]?.status).toBe(expected)
             expect(state.callbacks[jobId]?.collection !== undefined).toBe(expected === 'delivered')

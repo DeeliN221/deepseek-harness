@@ -129,7 +129,7 @@ async function fakeAgent(ctx: Context, sessionId: string, delivery: FakeDelivery
       yield ctx.sessions.enter(prepared)
       ctx.sessions.announce(prepared)
     })
-    scopeFiber.ctx.on('dispose', () => {
+    scopeFiber.ctx.effect(() => () => {
       if (sessionMap?.get(id) === prepared) sessionMap.delete(id)
     })
   }

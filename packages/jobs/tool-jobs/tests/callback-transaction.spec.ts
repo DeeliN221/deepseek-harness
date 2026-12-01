@@ -228,9 +228,9 @@ describe('job callback transaction and durability', () => {
     const { agent, session, followupSpy, injectSpy } = await createDurableAgent(ctx, 'archived-sess')
     const originalGet = ctx.get.bind(ctx)
     const fakeWorkspace: Partial<NonNullable<Context['workspaceRegistry']>> = {
-      archivedSessionIds: new Set([agent.id]),
+      archivedSessionIds: [agent.id],
     }
-    Reflect.set(ctx, 'get', (name: keyof Context) => (
+    Reflect.set(ctx, 'get', (name: string): unknown => (
       name === 'workspaceRegistry' ? fakeWorkspace : originalGet(name)
     ))
     try {
@@ -249,7 +249,7 @@ describe('job callback transaction and durability', () => {
 
   it('does not reset consecutive wake budget when claiming a tool-jobs notice', async () => {
     const { ctx } = await setupContext({ maxConsecutiveWakes: 1 })
-    ctx.on('session/flush', async () => true)
+    ctx.on('session/flush', async () => {})
     const { agent, followupSpy, injectSpy } = await createDurableAgent(ctx, 'no-self-reset')
 
     const p1 = makeProducer(agent.id, 'first')
@@ -337,7 +337,7 @@ describe('job callback transaction and durability', () => {
     const { ctx, proj } = await setupContext({ maxConsecutiveWakes: 1 })
     const events: SessionEvent[] = []
     ctx.on('session/event', (_session, event) => { events.push(event) })
-    ctx.on('session/flush', async () => true)
+    ctx.on('session/flush', async () => {})
 
     const { agent, session, followupSpy, injectSpy } = await createDurableAgent(ctx, 'concurrent-sess')
     const p1 = makeProducer(agent.id, 'job-1')
@@ -401,7 +401,7 @@ describe('job callback transaction and durability', () => {
 
   it('only requires a durable flush for foreground removal when a callback exists', async () => {
     const { ctx } = await setupContext()
-    ctx.on('session/flush', async () => true)
+    ctx.on('session/flush', async () => {})
     const { agent } = await createDurableAgent(ctx, 'foreground-removal', { status: 'running' })
     const foreground = makeProducer(agent.id)
     const first = ctx.jobs.start(foreground.spec)
@@ -439,7 +439,7 @@ describe('job callback transaction and durability', () => {
 
   it('does not acknowledge or remove a job if callback withdrawal append fails', async () => {
     const { ctx } = await setupContext()
-    ctx.on('session/flush', async () => true)
+    ctx.on('session/flush', async () => {})
     const { agent, session } = await createDurableAgent(ctx, 'durable-removal-append-failure', { status: 'running' })
     const p = makeProducer(agent.id)
     const id = ctx.jobs.start(p.spec)
@@ -460,7 +460,7 @@ describe('job callback transaction and durability', () => {
 
   it('retries an inbox removal failure after recording withdrawal', async () => {
     const { ctx, proj } = await setupContext()
-    ctx.on('session/flush', async () => true)
+    ctx.on('session/flush', async () => {})
     const { agent, session } = await createDurableAgent(ctx, 'durable-inbox-failure', { status: 'running' })
     const p = makeProducer(agent.id)
     const id = ctx.jobs.start(p.spec)
@@ -478,7 +478,7 @@ describe('job callback transaction and durability', () => {
 
   it('coalesces concurrent durable removals for the same caller', async () => {
     const { ctx } = await setupContext()
-    ctx.on('session/flush', async () => true)
+    ctx.on('session/flush', async () => {})
     const { agent } = await createDurableAgent(ctx, 'durable-removal-parallel', { status: 'running' })
     const p = makeProducer(agent.id)
     const id = ctx.jobs.start(p.spec)
@@ -492,7 +492,7 @@ describe('job callback transaction and durability', () => {
 
   it('retries failed removal on a replacement Agent sharing the same Session', async () => {
     const { ctx } = await setupContext()
-    ctx.on('session/flush', async () => true)
+    ctx.on('session/flush', async () => {})
     const original = await createDurableAgent(ctx, 'durable-removal-replaced', { status: 'running' })
     const p = makeProducer(original.agent.id)
     const id = ctx.jobs.start(p.spec)
@@ -509,7 +509,7 @@ describe('job callback transaction and durability', () => {
 
   it('acknowledges durable removal only after a successful flush and permits retry', async () => {
     const { ctx, proj } = await setupContext()
-    ctx.on('session/flush', async () => true)
+    ctx.on('session/flush', async () => {})
     const { agent, session } = await createDurableAgent(ctx, 'durable-removal', { status: 'running' })
     const p = makeProducer(agent.id)
     const id = ctx.jobs.start(p.spec)
@@ -528,7 +528,7 @@ describe('job callback transaction and durability', () => {
 
   it('withdraws an unconsumed receipted notice when its job is removed', async () => {
     const { ctx, proj } = await setupContext()
-    ctx.on('session/flush', async () => true)
+    ctx.on('session/flush', async () => {})
     const { agent, session } = await createDurableAgent(ctx, 'remove-receipt', { status: 'running' })
     const p = makeProducer(agent.id)
     const id = ctx.jobs.start(p.spec)
@@ -549,7 +549,6 @@ describe('job callback transaction and durability', () => {
     let calls = 0
     ctx.on('session/flush', async () => {
       if (++calls === 3) await gate
-      return true
     })
     const { agent, session, resumeSpy } = await createDurableAgent(ctx, 'remove-during-wake')
     const p = makeProducer(agent.id)
@@ -573,7 +572,6 @@ describe('job callback transaction and durability', () => {
     let first = true
     ctx.on('session/flush', async () => {
       if (first) { first = false; await gate }
-      return true
     })
     const { agent, session, resumeSpy } = await createDurableAgent(ctx, 'remove-during-flush')
     const p = makeProducer(agent.id)
@@ -597,7 +595,6 @@ describe('job callback transaction and durability', () => {
     let first = true
     ctx.on('session/flush', async () => {
       if (first) { first = false; await gate }
-      return true
     })
     const { agent, session, resumeSpy } = await createDurableAgent(ctx, 'cancel-during-flush')
     const p = makeProducer(agent.id)
@@ -634,7 +631,7 @@ describe('job callback transaction and durability', () => {
   it('distinguishes pre-splice throw from post-splice wakeDriver throw and retries with the same messageId', async () => {
     let failMode: 'pre-splice' | 'post-splice' | 'none' = 'pre-splice'
     const { ctx, proj } = await setupContext()
-    ctx.on('session/flush', async () => true)
+    ctx.on('session/flush', async () => {})
 
     const { agent, session, followupSpy, resumeSpy } = await createDurableAgent(ctx, 'throw-modes', {
       followupBehavior(msg, sess, nextTurn) {
@@ -680,7 +677,7 @@ describe('job callback transaction and durability', () => {
 
   it('does not confirm delivered if receipt append throws', async () => {
     const { ctx, proj } = await setupContext()
-    ctx.on('session/flush', async () => true)
+    ctx.on('session/flush', async () => {})
     const { agent, session } = await createDurableAgent(ctx, 'receipt-append-fail')
     const originalAppend = session.append.bind(session)
     vi.spyOn(session, 'append').mockImplementation(((type: Parameters<Session['append']>[0], data: Parameters<Session['append']>[1]) => {
@@ -829,7 +826,7 @@ describe('job callback transaction and durability', () => {
     const { ctx } = await setupContext()
     const captured: SessionEvent[] = []
     ctx.on('session/event', (_s, ev) => { captured.push(ev) })
-    ctx.on('session/flush', async () => true)
+    ctx.on('session/flush', async () => {})
     const { agent, session } = await createDurableAgent(ctx, 'checkpoint-sess')
     const p = makeProducer(agent.id, 'checkpoint-job')
     ctx.jobs.start(p.spec)
@@ -868,7 +865,7 @@ describe('job callback transaction and durability', () => {
     await ctx.plugin(ToolJobs)
     const proj = await ctx.sessionProjections.register(jobCallbackProjectionDefinition)
 
-    ctx.on('session/flush', async () => true)
+    ctx.on('session/flush', async () => {})
     const userMessages: UserMessage[] = []
     ctx.on('session/event', (_s, ev) => {
       if (ev.type === 'user/message') userMessages.push(ev.data)

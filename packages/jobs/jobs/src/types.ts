@@ -156,6 +156,19 @@ export interface JobHandle {
   updateProgress(line: string): void
 }
 
+/**
+ * Delivery claims shared by every `tool-jobs` mount composed over one
+ * registry, so overlapping mounts never deliver one settlement twice.
+ */
+export interface JobCompletionClaims {
+  /** Jobs whose completion notice the model already withdrew by killing them. */
+  readonly killedByModel: Set<JobId>
+  /** Reads still held open; `pending` counts overlapping held reads. */
+  readonly releasedReads: Map<JobId, { pending: number }>
+  /** Settlements a released read is about to carry, held back from the notice path. */
+  readonly suppressedSettlements: Map<JobId, Extract<JobEvent, { type: 'settled' }>>
+}
+
 /** Hooks through which the runtime controls and observes producer work. */
 export interface JobHooks {
   /**
