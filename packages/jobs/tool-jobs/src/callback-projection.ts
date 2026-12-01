@@ -30,6 +30,8 @@ export type JobCallbackEventData =
     readonly held?: string
     readonly job?: PublicJobSnapshot
     readonly outputLimitBytes?: number
+    /** Structured facts when the held read dropped bytes, marker or not. */
+    readonly truncation?: JobCallbackTruncation
     readonly createdAt: number
   }
   | {
@@ -40,6 +42,20 @@ export type JobCallbackEventData =
     readonly reason: JobCallbackCancelReason
     readonly canceledAt: number
   }
+
+/**
+ * Structured truncation accounting persisted beside a bounded payload: the
+ * bytes the producer reported, the bytes this record kept, and the difference.
+ * A payload too small for a readable marker still records the fact here.
+ */
+export interface JobCallbackTruncation {
+  /** UTF-8 bytes of the payload before truncation. */
+  readonly originalBytes: number
+  /** UTF-8 bytes retained in the persisted payload. */
+  readonly keptBytes: number
+  /** UTF-8 bytes omitted from the payload. */
+  readonly omittedBytes: number
+}
 
 /** Confirmation recorded only after the notice was enqueued or consumed and the session flushed. */
 export interface JobCallbackDeliveredData {
@@ -74,6 +90,8 @@ declare module '@deepseek-ai/dsh-session/types' {
       readonly callId: ToolCallId
       readonly text: string
       readonly job: PublicJobSnapshot
+      /** Structured facts when this record dropped bytes, marker or not. */
+      readonly truncation?: JobCallbackTruncation
     }
     /** Durable reservation for an automatic callback wake. */
     'job/callback-wake': { readonly jobId: JobId; readonly owner: SessionId; readonly messageId: MessageId }
@@ -102,6 +120,11 @@ const jobCallbackEntrySchema = z.object({
     detail: z.string().optional(), startedAt: z.number(), finishedAt: z.number().optional(),
   }).optional(),
   outputLimitBytes: z.number().optional(),
+  truncation: z.object({
+    originalBytes: z.number().int().nonnegative(),
+    keptBytes: z.number().int().nonnegative(),
+    omittedBytes: z.number().int().nonnegative(),
+  }).optional(),
   collection: z.object({
     callId: z.custom<ToolCallId>(val => typeof val === 'string' && val.length > 0),
     text: z.string(),
@@ -110,6 +133,11 @@ const jobCallbackEntrySchema = z.object({
       status: z.enum(['running', 'stopping', 'completed', 'killed', 'failed']),
       detail: z.string().optional(), startedAt: z.number(), finishedAt: z.number().optional(),
     }),
+    truncation: z.object({
+      originalBytes: z.number().int().nonnegative(),
+      keptBytes: z.number().int().nonnegative(),
+      omittedBytes: z.number().int().nonnegative(),
+    }).optional(),
   }).optional(),
   consumed: z.boolean(),
   inboxRemovedCanceled: z.boolean(),
@@ -235,6 +263,7 @@ function applyJobCallbackEvent(
         ...(data.held === undefined ? {} : { held: data.held }),
         ...(data.job === undefined ? {} : { job: data.job }),
         ...(data.outputLimitBytes === undefined ? {} : { outputLimitBytes: data.outputLimitBytes }),
+        ...(data.truncation === undefined ? {} : { truncation: data.truncation }),
         consumed: sameId ? prev.consumed : false,
         inboxRemovedCanceled: isMessageInInbox(state, data.message.id)
           ? false
@@ -399,7 +428,11 @@ export const jobCallbackProjectionDefinition: ProjectionDefinition<'tool-jobs/ca
         if (event.data.owner !== state.owner || entry === undefined || entry.owner !== state.owner
           || entry.messageId !== event.data.messageId || entry.status === 'canceled') return state
         return { ...state, callbacks: { ...state.callbacks, [entry.jobId]: {
-          ...entry, collection: { callId: event.data.callId, text: event.data.text, job: event.data.job },
+          ...entry,
+          collection: {
+            callId: event.data.callId, text: event.data.text, job: event.data.job,
+            ...(event.data.truncation === undefined ? {} : { truncation: event.data.truncation }),
+          },
         } } }
       }
       case 'job/callback-preparation-failed':
@@ -432,5 +465,5 @@ export const jobCallbackProjectionDefinition: ProjectionDefinition<'tool-jobs/ca
         return state
     }
   },
-  stateVersion: 6,
+  stateVersion: 7,
 }

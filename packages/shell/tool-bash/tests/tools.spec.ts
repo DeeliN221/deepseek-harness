@@ -1,4 +1,5 @@
 import SessionStore, { Session, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { agentDouble } from '../../../jobs/tool-jobs/tests/agent-double.ts'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -93,12 +94,12 @@ async function setupWithJobs() {
 async function registerFakeAgent(ctx: Context, sessionId: string, inject: (...args: unknown[]) => void = () => {}): Promise<Agent> {
   const scopeFiber = ctx.plugin(() => {})
   const id = brandString<SessionId>(sessionId)
-  const agent = {
+  const agent = agentDouble({
     id,
     ctx: scopeFiber.ctx,
     inject,
     session: Session.create(id, undefined, { version: SESSION_FORMAT_VERSION, id, createdAt: 0, cwd: process.cwd(), isSeeded: false }),
-  } as unknown as Agent
+  })
   await ctx.agents.register(agent)
   return agent
 }

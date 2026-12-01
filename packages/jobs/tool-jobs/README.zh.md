@@ -59,6 +59,9 @@ kind: "package-reference"
 | `completionDelivery` | `wakeup` | `wakeup` 为空闲所有者开启一轮；`quiet` 让通知继续待领 |
 | `maxConsecutiveWakes` | `3` | 自动唤醒次数上限，超出后通知降级为注入 |
 | `inlineOutputBytes` | `2048` | 内联携带任务输出和最终结果的完整通知的最大长度；`0` 表示从不内联 |
+| `defaultOutputLimitBytes` | `1,048,576` | 单个持久化任务输出载荷的上限，以 UTF-8 字节计并包含截断标记；生产方更小的 `outputLimitBytes` 优先，更大的值被收敛到该上限 |
+
+每个持久化的任务输出载荷——`job/callback` 携带的 held 读取，以及后续 `job_output` 会返回的 `job/callback-collection` 重试文本——都受 `defaultOutputLimitBytes` 约束（包含标记）。生产方更小的 `outputLimitBytes` 保留其既有字节约定；生产方更大的上限会被收敛到该上限，并对每个任务报告一次。被部署上限截断的载荷以 `[output truncated: <总字节> bytes total, kept the last <保留字节> bytes (cap <上限> bytes); …]` 开头：生产方保留完整流文件时会列出这些文件，否则明确说明被省略的字节无法从该次读取中取回。该上限只约束 UTF-8 载荷本身，不包含其外层的 JSON 信封。`inlineOutputBytes` 不得超过该上限，因为内联通知及其 held 读取同样会持久化。
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-jobs)是每个受支持字段及其 JSDoc 的穷尽式真源。
 

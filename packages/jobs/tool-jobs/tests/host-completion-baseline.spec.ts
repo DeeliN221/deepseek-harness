@@ -206,17 +206,14 @@ describe('host completion baseline via real Cordis Loader', () => {
       ctx.baseUrl = `${pathToFileURL(homeDir).href}/`
       await ctx.plugin(Loader)
       ctx.loader.builtins.include = Include
-      const loaderInternal: {
-        version?: string
-        import(specifier: string): Promise<unknown>
-      } = {
-        version: 'v2',
-        async import(specifier: string) {
-          importedSpecifiers.push(specifier)
-          return LOADER_MODULES.get(specifier)
-        },
+      // Redirect plugin imports through the fixture map on the real internal
+      // loader: only `import` is replaced, so no loader surface is fabricated.
+      const loaderInternal = ctx.loader.internal
+      if (loaderInternal === undefined) throw new Error('loader internals are unavailable in this runtime')
+      loaderInternal.import = async (specifier: string) => {
+        importedSpecifiers.push(specifier)
+        return LOADER_MODULES.get(specifier)
       }
-      ctx.loader.internal = loaderInternal as unknown as NonNullable<typeof ctx.loader.internal>
 
       await ctx.loader.create({
         name: 'cordis:include',

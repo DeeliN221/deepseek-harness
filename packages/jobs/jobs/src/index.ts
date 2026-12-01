@@ -16,6 +16,7 @@ import { installJobArchiveAdmission } from './archive-admission.ts'
 import type { JobCompletionClaims, JobEvent, JobEvents, JobId, JobOutputRead, JobRead, JobSpec, JobView } from './types.ts'
 
 export { JobId } from './brand.ts'
+export { SNAPSHOT_FIELD_BUDGET_BYTES, boundSnapshotField, encodeJsonBytes, encodedTail, type BoundedSnapshotField } from './snapshot-text.ts'
 export { JOB_ERROR_CODES, JobError, type JobErrorCode } from './error.ts'
 export type {
   JobAppendOptions,

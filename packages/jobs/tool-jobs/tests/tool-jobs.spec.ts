@@ -22,6 +22,7 @@ import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { JobAppendOptions, JobHandle, JobHooks, JobOutcome, JobOutputSource, JobSpec, JobView } from '@deepseek-ai/dsh-jobs'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import { publicJob, renderModelDelta, statusLine } from '../src/render.ts'
+import { agentDouble, inboxDouble } from './agent-double.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 declare module '@deepseek-ai/dsh-jobs' {
@@ -135,7 +136,7 @@ async function fakeAgent(ctx: Context, sessionId: string, delivery: FakeDelivery
   }
   const nextStep: UserMessage[] = []
   const nextTurn: UserMessage[] = []
-  const agent = {
+  const agent = agentDouble({
     id,
     ctx: scopeFiber.ctx,
     inject(message: UserMessage) {
@@ -171,7 +172,7 @@ async function fakeAgent(ctx: Context, sessionId: string, delivery: FakeDelivery
     },
     status: delivery.status ?? 'running',
     session,
-    inbox: {
+    inbox: inboxDouble({
       nextStep,
       nextTurn,
       remove(messageId: MessageId): boolean {
@@ -203,8 +204,8 @@ async function fakeAgent(ctx: Context, sessionId: string, delivery: FakeDelivery
         }
         return delivery.remove !== undefined ? delivery.remove(messageId) : removed
       },
-    },
-  } as unknown as Agent
+    }),
+  })
   fakeInboxes.set(agent, nextStep)
   agentRegistryDisposers.set(agent, await ctx.agents.register(agent))
   agentScopeFibers.set(agent, scopeFiber)

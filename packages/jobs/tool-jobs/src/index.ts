@@ -31,6 +31,14 @@ import { publicJob, renderModelDelta, statusLine } from './render.ts'
 import type { PublicJobSnapshot } from './render.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
+  DEFAULT_OUTPUT_LIMIT_BYTES,
+  assertOutputLimit,
+  boundPersistedOutput,
+  boundSnapshotField,
+  encodeJsonBytes,
+  resolveOutputLimit,
+} from './output-cap.ts'
+import {
   classifyJobCallback,
   isMessageInInbox,
   isMessageInTarget,
@@ -77,9 +85,19 @@ export interface Config {
    * Largest complete completion notice, in UTF-8 bytes, that carries the
    * job's output and final result inline (default 2048); a larger one, or one
    * over the producer's `outputLimitBytes`, leaves them for `job_output`. 0
-   * never inlines.
+   * never inlines. Must not exceed `defaultOutputLimitBytes`, because an
+   * inlined notice and its held read are both persisted.
    */
   inlineOutputBytes?: number
+  /**
+   * Ceiling for one persisted job-output payload, in UTF-8 bytes, marker
+   * included (default 1048576 = 1 MiB). It bounds the durable `job/callback`
+   * held read, the `job/callback-collection` retry text, and the `job_output`
+   * result derived from them. A producer's `outputLimitBytes` wins when it is
+   * smaller; a larger producer cap is clamped here because this ceiling
+   * protects the Session, and the clamp is logged once per job.
+   */
+  defaultOutputLimitBytes?: number
 }
 
 export const Config: z<Config> = z.object({
@@ -89,6 +107,7 @@ export const Config: z<Config> = z.object({
   completionDelivery: z.union(['quiet', 'wakeup'] as const).default('wakeup'),
   maxConsecutiveWakes: z.number().min(1).default(3),
   inlineOutputBytes: z.natural().default(2048),
+  defaultOutputLimitBytes: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_OUTPUT_LIMIT_BYTES),
 })
 
 /** Shared schema for job-control outputs. */
@@ -134,8 +153,76 @@ function fitWithSuffix(
   if (maxBytes === undefined || encoder.encode(complete).byteLength <= maxBytes) return complete
   const fixed = `${content.endsWith(omitted.trimStart()) ? '' : omitted}${suffix}`
   const fixedBytes = encoder.encode(fixed).byteLength
-  if (fixedBytes >= maxBytes) return retainTail(fixed, maxBytes)
+  // The fixed part leads with the truncation marker: keep its head so an
+  // oversized status line cannot hide that content was dropped.
+  if (fixedBytes >= maxBytes) return retainHead(fixed, maxBytes)
   return `${retainTail(content, maxBytes - fixedBytes)}${fixed}`
+}
+
+/** Reserve kept for the shortest truncation marker, in JSON-encoded bytes. */
+const MARKER_FLOOR_BYTES = 48
+
+/** Persisted truncation accounting, carried as structured facts in an event. */
+interface PersistedTruncationFacts {
+  /** UTF-8 bytes of the payload before truncation. */
+  readonly originalBytes: number
+  /** UTF-8 bytes retained in the persisted payload. */
+  readonly keptBytes: number
+  /** UTF-8 bytes omitted from the payload. */
+  readonly omittedBytes: number
+}
+
+/**
+ * Facts describing a payload that dropped bytes, or undefined when it kept
+ * everything. Persisting these lets a payload too small for a readable marker
+ * still record that it was truncated.
+ * @param originalBytes - UTF-8 bytes before truncation.
+ * @param keptBytes - UTF-8 bytes persisted.
+ * @returns the accounting, or undefined when nothing was dropped.
+ */
+function truncationFactsOf(originalBytes: number, keptBytes: number): PersistedTruncationFacts | undefined {
+  return originalBytes > keptBytes
+    ? { originalBytes, keptBytes, omittedBytes: originalBytes - keptBytes }
+    : undefined
+}
+
+/**
+ * Bound a job snapshot for persistence. The registry keeps the producer's raw
+ * label and detail; a Session event and a tool result instead carry a fixed
+ * small budget per field with an explicit omission marker, so one event line
+ * stays bounded however long the producer text grows.
+ * @param summary - the model-safe snapshot.
+ * @returns a bounded copy, marker included when a field was cut.
+ */
+function boundedSnapshot(summary: {
+  readonly id: string
+  readonly kind: string
+  readonly label: string
+  readonly status: PublicJobSnapshot['status']
+  readonly startedAt: number
+  readonly detail?: string | undefined
+  readonly finishedAt?: number | undefined
+}): PublicJobSnapshot {
+  const bounded: PublicJobSnapshot = {
+    id: summary.id,
+    kind: summary.kind,
+    label: boundSnapshotField(summary.label).text,
+    status: summary.status,
+    startedAt: summary.startedAt,
+    ...(summary.finishedAt === undefined ? {} : { finishedAt: summary.finishedAt }),
+  }
+  return summary.detail === undefined
+    ? bounded
+    : { ...bounded, detail: boundSnapshotField(summary.detail).text }
+}
+
+/**
+ * Bound the persisted snapshot of one registry projection.
+ * @param job - the registry projection.
+ * @returns a bounded model-safe snapshot.
+ */
+function snapshotOfJob(job: JobView): PublicJobSnapshot {
+  return boundedSnapshot(publicJob(job))
 }
 
 /**
@@ -144,7 +231,7 @@ function fitWithSuffix(
  * @returns its kind, label, and status, bounded like every notice summary.
  */
 function completionSummary(job: JobView): string {
-  return boundContextSummary(`${job.kind} ${job.label} ${statusLine(publicJob(job))}`)
+  return boundContextSummary(`${job.kind} ${job.label} ${statusLine(boundedSnapshot(publicJob(job)))}`)
 }
 
 /**
@@ -157,7 +244,7 @@ function noticeDetail(job: JobView): string {
   const text = job.label.trimStart()
   const newline = text.indexOf('\n')
   const label = boundContextSummary(newline === -1 ? text : `${text.slice(0, newline)}…`)
-  return ` (${job.kind}: ${label}) finished ${statusLine(publicJob(job))}`
+  return ` (${job.kind}: ${label}) finished ${statusLine(boundedSnapshot(publicJob(job)))}`
 }
 
 /**
@@ -215,12 +302,19 @@ function boundSingleText(content: readonly ContentBlock[], maxBytes: number): Co
   }]
 }
 
-/** The producer's cap for the job a `job_output` or `job_kill` call names, when it is visible to the caller. */
-function visibleOutputLimit(ctx: Context, exec: ToolExecution): number | undefined {
-  if (exec.name !== 'job_output' && exec.name !== 'job_kill') return undefined
+/**
+ * The ceiling for the job a `job_output` or `job_kill` call names: the
+ * producer's cap when smaller, else the deployment ceiling. An unknown job
+ * still gets the deployment ceiling, so one `job_output` result can never
+ * exceed the configured bound.
+ */
+function visibleOutputLimit(ctx: Context, exec: ToolExecution, defaultLimit: number): number {
+  if (exec.name !== 'job_output' && exec.name !== 'job_kill') return defaultLimit
   const jobId = (exec.arguments as { job_id?: unknown } | null | undefined)?.job_id
-  if (typeof jobId !== 'string' || jobId.length === 0) return undefined
-  return ctx.jobs.list(exec.agent?.id).find(job => job.id === jobId)?.outputLimitBytes
+  const producer = typeof jobId === 'string' && jobId.length > 0
+    ? ctx.jobs.list(exec.agent?.id).find(job => job.id === jobId)?.outputLimitBytes
+    : undefined
+  return resolveOutputLimit(producer, defaultLimit)
 }
 
 /** Validate the non-empty constraint that ParameterSchemaSpec cannot express. */
@@ -265,6 +359,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const delivery = config.completionDelivery ?? 'wakeup'
   const wakeBudget = config.maxConsecutiveWakes ?? 3
   const inlineBytes = config.inlineOutputBytes ?? 2048
+  const defaultOutputLimitBytes = assertOutputLimit(config.defaultOutputLimitBytes ?? DEFAULT_OUTPUT_LIMIT_BYTES)
+  if (inlineBytes > defaultOutputLimitBytes) {
+    throw new Error(`tool-jobs: inlineOutputBytes (${inlineBytes}) exceeds defaultOutputLimitBytes (${defaultOutputLimitBytes}); an inlined notice and its held read must fit the persisted-output ceiling`)
+  }
 
   if (autoDelivery && ctx.jobs.events.beforeSettled === undefined) {
     throw new Error('tool-jobs: autoDelivery requires a job registry with beforeSettled support; disable autoDelivery for legacy registries')
@@ -316,30 +414,62 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const hasAgentJob = (map: WeakMap<Agent, Set<JobId>>, agent: Agent, jobId: JobId): boolean =>
     map.get(agent)?.has(jobId) ?? false
 
+  // Producer caps above the deployment ceiling are clamped rather than honored;
+  // say so once per job, without letting the bookkeeping grow with job count.
+  const clampedOutputLimits = new Set<JobId>()
+  /** Effective ceiling for one job's persisted payload, noting a clamped producer cap once. */
+  const effectiveOutputLimit = (jobId: JobId, producerLimit: number | undefined): number => {
+    const limit = resolveOutputLimit(producerLimit, defaultOutputLimitBytes)
+    if (producerLimit !== undefined && producerLimit > defaultOutputLimitBytes && !clampedOutputLimits.has(jobId)) {
+      if (clampedOutputLimits.size >= 1024) clampedOutputLimits.clear()
+      clampedOutputLimits.add(jobId)
+      ctx.logger.warn(`tool-jobs: job "${jobId}" producer outputLimitBytes ${producerLimit} exceeds defaultOutputLimitBytes ${defaultOutputLimitBytes}; persisting at most ${defaultOutputLimitBytes} bytes`)
+    }
+    return limit
+  }
+  // A capped payload reserves everything the persisted record carries besides
+  // its text: the tool result's status line and the bounded snapshot metadata,
+  // both measured in JSON-encoded bytes because that is what the Session
+  // stores. The marker keeps a floor so a reserved status can never squeeze it
+  // out, and the reserve never consumes the whole ceiling.
+  // It counts only the metadata and status this record really carries; the
+  // remaining fixed event fields are covered by the documented envelope
+  // allowance instead of being conflated with the payload ceiling.
+  const snapshotReserve = (limit: number, snapshot: PublicJobSnapshot): number =>
+    Math.min(limit - 1, Math.max(
+      MARKER_FLOOR_BYTES,
+      encodeJsonBytes(`\n${statusLine(snapshot)}`) + encodeJsonBytes(JSON.stringify(snapshot)),
+    ))
+
   const outputLimits = new WeakMap<ToolExecution, number>()
   ctx.on('tools/pre-execute', (exec, next) => {
-    let maxBytes = visibleOutputLimit(ctx, exec)
-    if (maxBytes === undefined && exec.name === 'job_output' && exec.agent !== undefined) {
+    // A durable collection intent can hold the producer's cap after the live
+    // registry entry is gone; it is the stricter source when it exists.
+    let producerLimit: number | undefined
+    if (exec.name === 'job_output' && exec.agent !== undefined) {
       const id = (exec.arguments as { job_id?: unknown } | null | undefined)?.job_id
       if (typeof id === 'string') {
         const entry = callbacksProjection.stateOf(exec.agent.session).callbacks[id]
-        if (entry?.owner === exec.agent.id) maxBytes = entry.outputLimitBytes
+        if (entry?.owner === exec.agent.id) producerLimit = entry.outputLimitBytes
       }
     }
-    if (maxBytes !== undefined) outputLimits.set(exec, maxBytes)
+    outputLimits.set(exec, producerLimit === undefined
+      ? visibleOutputLimit(ctx, exec, defaultOutputLimitBytes)
+      : resolveOutputLimit(producerLimit, defaultOutputLimitBytes))
     return next()
   }, { prepend: true })
   const finalizeJobContent: NonNullable<ToolDefinition['finalizeContent']> = (exec, result) => {
-    const maxBytes = outputLimits.get(exec) ?? visibleOutputLimit(ctx, exec)
+    const maxBytes = outputLimits.get(exec) ?? visibleOutputLimit(ctx, exec, defaultOutputLimitBytes)
     outputLimits.delete(exec)
-    if (maxBytes === undefined) return undefined
     if (exec.name === 'job_output' && !result.isError) {
       // This definition owns and schema-validates the canonical value. Preserve
       // its output/status split only while policy left the default rendering intact.
       const value = result.value as unknown as { text: string; job: PublicJobSnapshot }
       const body = value.text.length > 0 ? value.text : '(no new output)'
       const content = body.endsWith('\n') ? body.slice(0, -1) : body
-      const suffix = `\n${statusLine(value.job)}`
+      // A bounded status keeps an oversized detail from crowding out the
+      // truncation marker the result must still carry.
+      const suffix = `\n${statusLine(boundedSnapshot(value.job))}`
       if (rawSingleText(result.content) === `${content}${suffix}`) {
         return [{
           type: 'text',
@@ -704,6 +834,33 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       : undefined
     const held = preview === undefined ? undefined : readBody(preview).text
     const inline = held === undefined ? undefined : inlineCompletionNotice(event.job, held, inlineBytes)
+    // The durable intent must respect the same ceiling as a later read: an
+    // inline notice already fits `inlineOutputBytes`, while a held read can
+    // still carry an unbounded `JobOutcome.result`. A producer's smaller cap
+    // keeps its existing byte contract; the deployment ceiling adds the
+    // explicit marker because the producer never asked for that truncation.
+    const producerLimit = event.job.outputLimitBytes
+    const deploymentCeilingApplies = producerLimit === undefined || producerLimit > defaultOutputLimitBytes
+    // The persisted snapshot is bounded before any budget is reserved, so an
+    // unbounded label or kill reason cannot enlarge the event or eat the
+    // payload budget; the registry keeps its raw values.
+    const persistedSnapshot = snapshotOfJob(event.job)
+    let persistedHeld = held
+    let heldFacts: PersistedTruncationFacts | undefined
+    if (held !== undefined && inline === undefined) {
+      const heldLimit = effectiveOutputLimit(event.job.id, producerLimit)
+      const heldTextLimit = deploymentCeilingApplies
+        ? Math.max(1, heldLimit - snapshotReserve(heldLimit, persistedSnapshot))
+        : heldLimit
+      persistedHeld = deploymentCeilingApplies
+        ? boundPersistedOutput(held, heldTextLimit,
+          preview?.job.output.spillPaths === undefined ? undefined : { spillPaths: preview.job.output.spillPaths }).text
+        : retainTail(held, heldTextLimit)
+      // A producer cap can truncate inside `previewRead` itself, so the ring's
+      // reported total is the honest original size when it exceeds the text.
+      const heldOriginal = Math.max(encoder.encode(held).byteLength, preview?.job.output.total ?? 0)
+      heldFacts = truncationFactsOf(heldOriginal, encoder.encode(persistedHeld).byteLength)
+    }
     const message = createUserMessage({
       content: [{
         type: 'text',
@@ -727,7 +884,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       message,
       deliveryMode: intendedMode,
       inline: inline !== undefined,
-      ...(held === undefined ? {} : { held, job: publicJob(event.job) }),
+      ...(persistedHeld === undefined
+        ? {}
+        : {
+          held: persistedHeld,
+          job: persistedSnapshot,
+          ...(heldFacts === undefined ? {} : { truncation: heldFacts }),
+        }),
       ...(event.job.outputLimitBytes === undefined ? {} : { outputLimitBytes: event.job.outputLimitBytes }),
       createdAt: Date.now(),
     })
@@ -821,6 +984,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         properties: {
           text: { type: 'string', required: true },
           job: { ...PUBLIC_JOB_SCHEMA, required: true },
+          truncation: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              originalBytes: { type: 'integer', required: true },
+              keptBytes: { type: 'integer', required: true },
+              omittedBytes: { type: 'integer', required: true },
+            },
+          },
         },
       },
       render: (_args, value) => {
@@ -921,20 +1093,39 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
               ? { text: `${entry.held ?? ''}${readBody(preview).text}`, job: readBody(preview).job }
               : entry.collection ?? (entry.job === undefined ? undefined : { text: entry.held ?? '', job: entry.job })
             if (initial === undefined) throw new Error(`job ${id}: output is unavailable after restart`)
-            const limit = entry.outputLimitBytes ?? jobs.list(agent.id).find(job => job.id === id)?.outputLimitBytes
-            // Keep at most what a capped producer allows in the durable retry payload.
-            const collectionText = limit === undefined ? initial.text : retainTail(initial.text, limit)
-            const snapshot = {
-              id: initial.job.id, kind: initial.job.kind, label: initial.job.label,
-              status: initial.job.status, startedAt: initial.job.startedAt,
-              ...(initial.job.detail === undefined ? {} : { detail: initial.job.detail }),
-              ...(initial.job.finishedAt === undefined ? {} : { finishedAt: initial.job.finishedAt }),
-            }
+            const producerLimit = entry.outputLimitBytes ?? jobs.list(agent.id).find(job => job.id === id)?.outputLimitBytes
+            const limit = effectiveOutputLimit(id, producerLimit)
+            // Keep at most what a capped producer allows in the durable retry
+            // payload. When the deployment ceiling is what bounds the read, the
+            // marker says so and reserves the status line the tool result adds,
+            // so one `job_output` result stays inside the configured bound.
+            const deploymentCeilingApplies = producerLimit === undefined || producerLimit > defaultOutputLimitBytes
+            // The snapshot is bounded before the reserve is taken, so a huge
+            // kill reason cannot shrink the payload budget or the marker.
+            const snapshot = boundedSnapshot(initial.job)
+            const collectionText = deploymentCeilingApplies
+              ? boundPersistedOutput(initial.text,
+                Math.max(1, limit - snapshotReserve(limit, snapshot)),
+                preview?.job.output.spillPaths === undefined ? undefined : { spillPaths: preview.job.output.spillPaths }).text
+              : retainTail(initial.text, limit)
+            // A durable collection or held read already carries the original
+            // accounting; recomputing it from the bounded text would understate
+            // the loss on a cold reopen.
+            const durableFacts = entry.collection?.truncation ?? entry.truncation
+            const collectionOriginal = Math.max(
+              encoder.encode(initial.text).byteLength,
+              preview?.job.output.total ?? 0,
+            )
+            const collectionFacts = truncationFactsOf(
+              collectionOriginal,
+              encoder.encode(collectionText).byteLength,
+            ) ?? durableFacts
             markAgentJob(pendingCollections, agent, id)
             try {
               agent.session.append('job/callback-collection', {
                 jobId: id, owner: entry.owner, messageId: entry.messageId,
                 callId: exec.callId, text: collectionText, job: snapshot,
+                ...(collectionFacts === undefined ? {} : { truncation: collectionFacts }),
               })
               if (!await flushOwner(agent, id)) {
                 throw new Error(`job ${id}: could not persist output collection; do not treat this read as delivered`)
@@ -948,7 +1139,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
               if (!entry.consumed) ctx.get('agents')?.get(entry.owner)?.inbox.remove(entry.messageId)
               if (snapshot.status !== 'running' && snapshot.status !== 'stopping') suppressedSettlements.delete(id)
               markAgentJob(collectedInProcess, agent, id)
-              return { text: collectionText, job: snapshot }
+              return {
+                text: collectionText,
+                job: snapshot,
+                ...(collectionFacts === undefined ? {} : { truncation: collectionFacts }),
+              }
             } finally {
               pendingCollections.get(agent)?.delete(id)
             }
@@ -975,6 +1170,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     parameters: {},
     // Listing reads a status snapshot and consumes no output cursor or completion notice.
     isConcurrencySafe: () => true,
+    // Labels stay readable at their raw length until this bound applies: the
+    // listing is bounded with an explicit marker instead of relying on the
+    // spill policy a custom composition may not install.
+    finalizeContent: (exec, result) => {
+      const maxBytes = outputLimits.get(exec) ?? visibleOutputLimit(ctx, exec, defaultOutputLimitBytes)
+      outputLimits.delete(exec)
+      return boundSingleText(result.content, maxBytes)
+    },
     output: {
       schema: { type: 'array', items: PUBLIC_JOB_SCHEMA },
       render: (_args, jobs) => [{

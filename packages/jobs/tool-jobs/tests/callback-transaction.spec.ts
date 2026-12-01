@@ -7,12 +7,13 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import AgentRegistry, { emitAgentEvent, type Agent } from '@deepseek-ai/dsh-agent'
+import AgentRegistry, { emitAgentEvent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { JobId, JobOutcome, JobSpec } from '@deepseek-ai/dsh-jobs'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import { classifyJobCallback, jobCallbackProjectionDefinition } from '../src/callback-projection.ts'
+import { agentDouble, inboxDouble } from './agent-double.ts'
 import { ScriptedAdapter } from './scripted-adapter.ts'
 
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 10))
@@ -72,7 +73,7 @@ async function createDurableAgent(
   const followupSpy = vi.fn()
   const resumeSpy = vi.fn()
 
-  const agent = {
+  const agent = agentDouble({
     id,
     ctx: scopeFiber.ctx,
     status: opts.status ?? 'idle',
@@ -112,7 +113,7 @@ async function createDurableAgent(
     resumePending() {
       resumeSpy()
     },
-    inbox: {
+    inbox: inboxDouble({
       nextStep,
       nextTurn,
       remove(messageId: MessageId): boolean {
@@ -142,8 +143,8 @@ async function createDurableAgent(
         }
         return false
       },
-    },
-  } as unknown as Agent
+    }),
+  })
 
   const disposeReg = await ctx.agents.register(agent)
   return { agent, session, injectSpy, followupSpy, resumeSpy, disposeReg, scopeFiber }

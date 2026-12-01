@@ -4527,7 +4527,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-jobs`
 
 - `inject`: `tools` · `jobs` · `systemPrompt` · `sessions` · `sessionProjections`
-- `source`: [`packages/jobs/tool-jobs/src/index.ts:59`](../packages/jobs/tool-jobs/src/index.ts)
+- `source`: [`packages/jobs/tool-jobs/src/index.ts:67`](../packages/jobs/tool-jobs/src/index.ts)
 
 ```ts config-catalog
 /** Configures bounded `job_output` waits and completion-notice delivery. */
@@ -4552,9 +4552,19 @@ export interface Config {
    * Largest complete completion notice, in UTF-8 bytes, that carries the
    * job's output and final result inline (default 2048); a larger one, or one
    * over the producer's `outputLimitBytes`, leaves them for `job_output`. 0
-   * never inlines.
+   * never inlines. Must not exceed `defaultOutputLimitBytes`, because an
+   * inlined notice and its held read are both persisted.
    */
   inlineOutputBytes?: number
+  /**
+   * Ceiling for one persisted job-output payload, in UTF-8 bytes, marker
+   * included (default 1048576 = 1 MiB). It bounds the durable `job/callback`
+   * held read, the `job/callback-collection` retry text, and the `job_output`
+   * result derived from them. A producer's `outputLimitBytes` wins when it is
+   * smaller; a larger producer cap is clamped here because this ceiling
+   * protects the Session, and the clamp is logged once per job.
+   */
+  defaultOutputLimitBytes?: number
 }
 
 /**

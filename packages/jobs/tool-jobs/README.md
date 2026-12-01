@@ -59,6 +59,9 @@ Loading the plugin with no config is the common path; a `waitTimeoutMs` above `m
 | `completionDelivery` | `wakeup` | `wakeup` opens a turn on an idle owner; `quiet` leaves the notice pending |
 | `maxConsecutiveWakes` | `3` | Automatic wake attempts before notices degrade to injection |
 | `inlineOutputBytes` | `2048` | Largest complete notice that carries the job's output and final result inline; `0` never inlines |
+| `defaultOutputLimitBytes` | `1,048,576` | Ceiling for one persisted job-output payload, in UTF-8 bytes, marker included; a smaller producer `outputLimitBytes` wins, a larger one is clamped |
+
+Each persisted job-output payload — the `job/callback` held read and the `job/callback-collection` retry text that a later `job_output` returns — is bounded by `defaultOutputLimitBytes`, marker included. A producer's smaller `outputLimitBytes` keeps its existing byte contract; a larger producer cap is clamped to the ceiling and reported once per job. A payload cut by the deployment ceiling starts with `[output truncated: <total> bytes total, kept the last <kept> bytes (cap <limit> bytes); …]`, naming the job's complete-stream files when the producer keeps them and otherwise stating that the omitted bytes are not retrievable from that read. The ceiling bounds the UTF-8 payload only, not the JSON envelope around it. `inlineOutputBytes` must not exceed this ceiling, because an inlined notice and its held read are persisted too.
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-jobs) is the exhaustive source for every accepted field and its JSDoc.
 

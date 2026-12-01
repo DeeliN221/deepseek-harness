@@ -17,7 +17,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ScopedLayers, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
-import { JobError, JobRegistry, type JobId } from '@deepseek-ai/dsh-jobs'
+import { JobError, JobRegistry, boundSnapshotField, type JobId } from '@deepseek-ai/dsh-jobs'
 import type {
   JobAppendOptions, JobEvent, JobEvents, JobHandle, JobKind, JobOutcome, JobOutputRead, JobOutputSource,
   JobRead, JobRegisteredData, JobSettleCause, JobSettledData, JobSpec, JobStatus, JobToolCall, JobView,
@@ -480,9 +480,12 @@ export class LocalJobRegistry extends JobRegistry {
     const owner = job.owner
     if (owner === undefined) return
     const session = owner.session
+    // A required lifecycle record must stay bounded: the registry keeps the
+    // producer's raw label and detail, while this persisted copy carries a
+    // fixed small budget with an explicit omission marker.
     const data: JobRegisteredData = {
       jobId: job.id, owner: owner.id,
-      kind: job.kind, label: job.label, startedAt: job.startedAt,
+      kind: job.kind, label: boundSnapshotField(job.label).text, startedAt: job.startedAt,
       ...job.toolCall !== undefined ? { toolCall: job.toolCall } : {},
     }
     try {
@@ -665,7 +668,7 @@ export class LocalJobRegistry extends JobRegistry {
     if (mayJournal) {
       this.recordSessionEvent(job, {
         finishedAt: job.finishedAt, status: outcome.status, cause, producerReported,
-        ...job.detail !== undefined ? { detail: job.detail } : {},
+        ...job.detail === undefined ? {} : { detail: boundSnapshotField(job.detail).text },
       })
     } else {
       this.selfCtx.logger.warn(`jobs: settlement journal omitted after preparation failure for ${job.id}`)
