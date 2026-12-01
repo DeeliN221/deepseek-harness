@@ -852,14 +852,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const heldTextLimit = deploymentCeilingApplies
         ? Math.max(1, heldLimit - snapshotReserve(heldLimit, persistedSnapshot))
         : heldLimit
-      persistedHeld = deploymentCeilingApplies
-        ? boundPersistedOutput(held, heldTextLimit,
-          preview?.job.output.spillPaths === undefined ? undefined : { spillPaths: preview.job.output.spillPaths }).text
-        : retainTail(held, heldTextLimit)
-      // A producer cap can truncate inside `previewRead` itself, so the ring's
-      // reported total is the honest original size when it exceeds the text.
-      const heldOriginal = Math.max(encoder.encode(held).byteLength, preview?.job.output.total ?? 0)
-      heldFacts = truncationFactsOf(heldOriginal, encoder.encode(persistedHeld).byteLength)
+      if (deploymentCeilingApplies) {
+        const bounded = boundPersistedOutput(held, heldTextLimit,
+          preview?.job.output.spillPaths === undefined ? undefined : { spillPaths: preview.job.output.spillPaths })
+        persistedHeld = bounded.text
+        // The accounting comes from the bounder itself: `keptBytes` excludes
+        // the marker, so the persisted text length would overstate what survived.
+        heldFacts = bounded.truncated
+          ? { originalBytes: bounded.originalBytes, keptBytes: bounded.keptBytes, omittedBytes: bounded.omittedBytes }
+          : undefined
+      } else {
+        persistedHeld = retainTail(held, heldTextLimit)
+        // A smaller producer cap truncates inside `previewRead`; the ring's
+        // reported total is the produced size the read started from.
+        // `retainTail` adds no marker, so the retained suffix length is the
+        // kept byte count and cannot overstate what survived.
+        const heldOriginal = preview?.job.output.total ?? encoder.encode(held).byteLength
+        heldFacts = truncationFactsOf(heldOriginal, encoder.encode(persistedHeld).byteLength)
+      }
     }
     const message = createUserMessage({
       content: [{
@@ -1103,23 +1113,31 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             // The snapshot is bounded before the reserve is taken, so a huge
             // kill reason cannot shrink the payload budget or the marker.
             const snapshot = boundedSnapshot(initial.job)
-            const collectionText = deploymentCeilingApplies
+            const boundedCollection = deploymentCeilingApplies
               ? boundPersistedOutput(initial.text,
                 Math.max(1, limit - snapshotReserve(limit, snapshot)),
-                preview?.job.output.spillPaths === undefined ? undefined : { spillPaths: preview.job.output.spillPaths }).text
-              : retainTail(initial.text, limit)
+                preview?.job.output.spillPaths === undefined ? undefined : { spillPaths: preview.job.output.spillPaths })
+              : undefined
+            const collectionText = boundedCollection?.text ?? retainTail(initial.text, limit)
             // A durable collection or held read already carries the original
             // accounting; recomputing it from the bounded text would understate
             // the loss on a cold reopen.
             const durableFacts = entry.collection?.truncation ?? entry.truncation
-            const collectionOriginal = Math.max(
-              encoder.encode(initial.text).byteLength,
-              preview?.job.output.total ?? 0,
-            )
-            const collectionFacts = truncationFactsOf(
-              collectionOriginal,
-              encoder.encode(collectionText).byteLength,
-            ) ?? durableFacts
+            const collectionFacts = (boundedCollection !== undefined
+              ? boundedCollection.truncated
+                ? {
+                  originalBytes: boundedCollection.originalBytes,
+                  keptBytes: boundedCollection.keptBytes,
+                  omittedBytes: boundedCollection.omittedBytes,
+                }
+                : undefined
+              // A smaller producer cap truncates inside the registry read; the
+              // ring total is the produced size, and the retained text excludes
+              // any marker because this path does not add one.
+              : truncationFactsOf(
+                preview?.job.output.total ?? encoder.encode(initial.text).byteLength,
+                encoder.encode(collectionText).byteLength,
+              )) ?? durableFacts
             markAgentJob(pendingCollections, agent, id)
             try {
               agent.session.append('job/callback-collection', {

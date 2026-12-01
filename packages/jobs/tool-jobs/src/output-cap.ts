@@ -249,20 +249,27 @@ export function boundPersistedOutput(
   // counts only lose digits as the tail shrinks, so a few passes settle. The
   // retained tail is measured in JSON-encoded bytes, so quote- and
   // control-character payloads cannot expand past the ceiling.
-  let marker = markerVariants(totalBytes, ceiling, ceiling, clause)[0] as MarkerVariant
-  let budget = Math.max(0, ceiling - marker.bytes)
-  for (let pass = 0; pass < 4; pass += 1) {
-    const kept = encodedTail(body, budget)
-    const keptBytes = utf8Bytes(kept)
-    marker = markerVariants(totalBytes, keptBytes, ceiling, clause).find(
-      variant => variant.bytes + encodeJsonBytes(kept) <= ceiling,
-    ) ?? markerVariants(totalBytes, 0, ceiling, clause)[2] as MarkerVariant
-    const next = Math.max(0, ceiling - marker.bytes)
-    if (next === budget) {
-      const result = `${marker.text}${kept}`
-      if (encodeJsonBytes(result) <= ceiling) return base(true, keptBytes, totalBytes, result)
+  // Try marker variants from most to least descriptive; each attempt keeps
+  // the longest tail that fits beside that marker's exact size and settles in
+  // a few monotone passes, so a digit-count boundary can never starve the
+  // marker or the tail.
+  const attempt = (preferred: number): { text: string; keptBytes: number } | undefined => {
+    let budget = Math.max(0, ceiling - (markerVariants(totalBytes, ceiling, ceiling, clause)[preferred] as MarkerVariant).bytes)
+    for (let pass = 0; pass < 3; pass += 1) {
+      const kept = encodedTail(body, budget)
+      const keptBytes = utf8Bytes(kept)
+      const variant = markerVariants(totalBytes, keptBytes, ceiling, clause)[preferred] as MarkerVariant
+      const text = `${variant.text}${kept}`
+      if (encodeJsonBytes(text) <= ceiling) return { text, keptBytes }
+      const next = Math.max(0, ceiling - encodeJsonBytes(variant.text))
+      if (next === budget) return undefined
+      budget = next
     }
-    budget = next
+    return undefined
+  }
+  for (const preferred of [0, 1, 2]) {
+    const attemptResult = attempt(preferred)
+    if (attemptResult !== undefined) return base(true, attemptResult.keptBytes, totalBytes, attemptResult.text)
   }
   // A ceiling too small for even the shortest marker degrades to a bare tail
   // cut: the caller chose a cap below any explicit marker, and the payload
