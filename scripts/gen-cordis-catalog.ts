@@ -1198,6 +1198,10 @@ export const CORDIS_CATALOG_POLICY: CordisCatalogPolicy = {
   linkedTypePages: LINK_MAP,
   foundationTypeNames: FOUNDATION_TYPE_NAMES,
   typeLinkExemptions: TYPE_LINK_EXEMPTIONS,
+  // `CommandResult` is exported by both commands (the command-outcome union)
+  // and release-switcher (a command runner's {code,stdout,stderr}). Keep the
+  // commands declaration so CommandDefinition/CommandExecution stay resolvable.
+  typeDeclarationPrecedence: { CommandResult: 'packages/interaction/commands/src/types.ts' },
   runtimeServiceExclusions: new Set(['cordisInspect', 'dynamicCordisRunner']),
   runtimeServices: [{
     key: 'timer',
