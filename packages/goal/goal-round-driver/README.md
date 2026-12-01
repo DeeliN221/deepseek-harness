@@ -62,6 +62,8 @@ A round starts only at whole-agent idle and, when the subagent service is loaded
 
 The turn-end self-check stops when the model declares `done` or `blocked`, when a human message starts a new request, when a delegated subagent owns the session, when a goal exists on the agent, or when `turnGuardMaxRounds` is exhausted for that request; a user cancellation suppresses the next question. Its rounds never consume a goal's allowance.
 
+`UNSUPPORTED_REASONING_EFFORT` and `UNKNOWN_MODEL` suppress further self-checks for the current human request while preserving the original turn error, task status, and selected model and effort. After correcting the selection or restoring the catalog, send a new human message to restore self-checks. Selection changes alone do not wake the agent, and automatic messages do not clear this suppression.
+
 Mounting the driver over an existing agent never arms a goal, and after session resume or fork an active goal stays disarmed until an explicit human-authorized resume — the driver never revives work on its own. Unloading the plugin cancels any in-flight round and ensures no later round starts.
 
 -----

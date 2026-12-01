@@ -93,6 +93,8 @@ interface DriverState {
   stopping: boolean
   /** Consecutive turns ended by the model output limit, reset by any other end. */
   truncated: number
+  /** A model configuration error suppresses self-checks until a human message is claimed. */
+  guardSuppressed: boolean
   /** Turn-end self-check facts for the current human request. */
   readonly guard: TurnGuardState
 }
@@ -148,6 +150,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       run: undefined,
       stopping: false,
       truncated: 0,
+      guardSuppressed: false,
       guard: createTurnGuardState(),
     }
     states.set(agent, state)
@@ -186,7 +189,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   /** Queue one turn-end self-check prompt when a turn ends with work still open. */
   function maybeGuard(state: DriverState): void {
-    if (!guard.enabled || state.stopping) return
+    if (!guard.enabled || state.stopping || state.guardSuppressed) return
     if (ctx.fiber.state !== FiberState.ACTIVE) return
     if (ctx.agents.get(state.agent.id) !== state.agent) return
     if (state.agent.status !== 'idle') return
@@ -486,6 +489,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         attempt.phase = 'claimed'
       }
       if (message.source.kind === 'user') {
+        state.guardSuppressed = false
         resetTurnGuard(state.guard)
         // A claimed human message opens a turn, so the work marker survives any
         // turn/start ordering race with this reset.
@@ -547,6 +551,11 @@ export function apply(ctx: Context, config: Config = {}): void {
             return
           }
           state.truncated = 0
+          if (event.data.reason.kind === 'error'
+            && (event.data.reason.error.code === 'UNSUPPORTED_REASONING_EFFORT'
+              || event.data.reason.error.code === 'UNKNOWN_MODEL')) {
+            state.guardSuppressed = true
+          }
           if (event.data.reason.kind !== 'aborted') return
           const abortReason = event.data.reason.reason
           // A human cancellation must not be answered by an automatic self-check.
