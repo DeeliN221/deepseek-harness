@@ -8,7 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import LlmRuntime, { createUserMessage, type StreamChunk, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import SessionStore, { type Session, type SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore, { type Session, type SessionId, type SessionLogOffset } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -60,7 +60,7 @@ function makeProducer(owner: SessionId, label = 'bg task') {
   return { spec, settle: (outcome: JobOutcome) => { settle(outcome) } }
 }
 
-async function mount(root: string, script: StreamChunk[][], withJobs: boolean): Promise<Context> {
+async function mount(root: string, script: StreamChunk[][], withJobs: boolean, config: ToolJobs.Config = {}): Promise<Context> {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
@@ -73,7 +73,7 @@ async function mount(root: string, script: StreamChunk[][], withJobs: boolean): 
   await ctx.plugin(AgentLoop, { agents: [] })
   if (withJobs) {
     await ctx.plugin(LocalJobRegistry)
-    await ctx.plugin(ToolJobs)
+    await ctx.plugin(ToolJobs, config)
   }
   ctx.llm.registerAdapter(['mock'], new ScriptedAdapter(script))
   return ctx
@@ -233,6 +233,122 @@ describe('real Native AgentLoop with JSONL persistence', () => {
         })
         expect(again.isError).toBe(true)
       }
+    } finally {
+      await second?.fiber.dispose()
+      await first.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+      await rm(coldRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('commits collection only on the matching real AgentLoop tool result', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-collection-real-result-'))
+    const id = brandString<SessionId>('collection-real-result')
+    const script: StreamChunk[][] = []
+    const ctx = await mount(root, script, true, { completionDelivery: 'quiet' })
+    try {
+      const handle = await ctx.agents.create({ sessionId: id, agentOptions })
+      const p = makeProducer(id)
+      p.spec.outputLimitBytes = 140
+      const start = p.spec.run.bind(p.spec)
+      p.spec.run = (job) => { job.append('x'.repeat(1000)); return start(job) }
+      const jobId = ctx.jobs.start(p.spec)
+      p.settle({ status: 'completed', result: 'result through agent loop' })
+      await waitFor(() => handle.agent.session.snapshotEvents().some(event => event.type === 'job/callback-delivered'))
+      const callId = brandString<ToolCallId>('collection-real-call')
+      const args = JSON.stringify({ job_id: jobId })
+      script.push([
+        { type: 'block-start', index: 0, blockType: 'tool-call' },
+        { type: 'tool-call-delta', index: 0, id: callId, name: 'job_output', argumentsDelta: args },
+        { type: 'block-end', index: 0, block: { type: 'tool-call', id: callId, name: 'job_output', arguments: args } },
+        { type: 'finish', reason: { kind: 'tool-calls' } },
+      ], textChunks('done'))
+      handle.agent.send(createUserMessage({ content: [{ type: 'text', text: 'read it' }], source: { kind: 'user' } }), 'next-turn', true)
+      await waitFor(() => handle.agent.session.snapshotEvents().some(event => event.type === 'tool/result' && event.data.message.toolCallId === callId))
+      const events = handle.agent.session.snapshotEvents()
+      expect(events.some(event => event.type === 'job/callback-collection' && event.data.callId === callId)).toBe(true)
+      expect(events.some(event => event.type === 'tool/result' && event.data.message.toolCallId === callId && !event.data.message.isError)).toBe(true)
+      const projection = await ctx.sessionProjections.register(jobCallbackProjectionDefinition)
+      expect(projection.stateOf(handle.agent.session).callbacks[jobId]).toMatchObject({ status: 'canceled', reason: 'collected' })
+      expect(projection.stateOf(handle.agent.session).callbacks[jobId]?.collection).toBeUndefined()
+      expect(await ctx.sessions.flush(handle.agent.session)).toBe(true)
+      const names = await readdir(root, { recursive: true })
+      const relative = names.find(name => name.endsWith('.jsonl') && name.includes(`/${id}/`))
+      expect(relative).toBeDefined()
+      const lines = (await readFile(join(root, relative!), 'utf8')).trimEnd().split('\n')
+      const index = lines.findIndex(line => (JSON.parse(line) as { type: string }).type === 'job/callback-collection')
+      const receipt = lines.findIndex((line) => {
+        const event = JSON.parse(line) as { type: string; data?: { message?: { toolCallId?: string; isError?: boolean } } }
+        return event.type === 'tool/result' && event.data?.message?.toolCallId === callId && event.data.message.isError === false
+      })
+      expect(receipt).toBeGreaterThan(index)
+      for (const [end, expected] of [[index, 'delivered'], [receipt, 'canceled']] as const) {
+        const cold = await mkdtemp(join(tmpdir(), 'dsh-collection-result-prefix-'))
+        try {
+          await cp(root, cold, { recursive: true })
+          await writeFile(join(cold, relative!), `${lines.slice(0, end + 1).join('\n')}\n`)
+          const reader = await mount(cold, [], false)
+          try {
+            const reopened = await reader.sessionPersistence.open(id, 'read')
+            const stored = await reopened.read()
+            await reopened.close()
+            const state = stored.events.reduce(
+              (prev, event) => jobCallbackProjectionDefinition.apply(prev, event),
+              jobCallbackProjectionDefinition.init(handle.agent.session.header, brandString<SessionLogOffset>(0)),
+            )
+            expect(state.callbacks[jobId]?.status).toBe(expected)
+            expect(state.callbacks[jobId]?.collection !== undefined).toBe(expected === 'delivered')
+          } finally { await reader.fiber.dispose() }
+        } finally { await rm(cold, { recursive: true, force: true }) }
+      }
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('recovers held output after collection flush reports failure even if bytes reached disk', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-collection-flush-failure-'))
+    const coldRoot = await mkdtemp(join(tmpdir(), 'dsh-collection-flush-cold-'))
+    const id = brandString<SessionId>('collection-failure-cold')
+    const first = await mount(root, [], true, { completionDelivery: 'quiet' })
+    let second: Context | undefined
+    try {
+      const handle = await first.agents.create({ sessionId: id, agentOptions })
+      const p = makeProducer(id)
+      const start = p.spec.run.bind(p.spec)
+      p.spec.run = (job) => { job.append('x'.repeat(1000)); return start(job) }
+      p.spec.outputLimitBytes = 140
+      const jobId = first.jobs.start(p.spec)
+      p.settle({ status: 'completed', result: 'held result' })
+      await waitFor(() => handle.agent.session.snapshotEvents().some(event => event.type === 'job/callback-delivered'))
+      const flush = first.sessions.flush.bind(first.sessions)
+      const spy = vi.spyOn(first.sessions, 'flush').mockImplementation(async (session) => { await flush(session); return false })
+      const failed = await executeToolFixture(first, {
+        signal: new AbortController().signal, callId: brandString<ToolCallId>('held-failed-flush'),
+        name: 'job_output', arguments: { job_id: jobId }, agent: handle.agent,
+      })
+      expect(failed.isError).toBe(true)
+      const collection = handle.agent.session.snapshotEvents().find(event => event.type === 'job/callback-collection')
+      expect(collection?.type).toBe('job/callback-collection')
+      if (collection?.type === 'job/callback-collection') expect(Buffer.byteLength(collection.data.text)).toBeLessThanOrEqual(140)
+      const names = await readdir(root, { recursive: true })
+      const relative = names.find(name => name.endsWith('.jsonl') && name.includes(`/${id}/`))
+      expect(relative).toBeDefined()
+      const prefix = await readFile(join(root, relative!), 'utf8')
+      spy.mockRestore()
+      await handle.dispose()
+      await first.fiber.dispose()
+      await cp(root, coldRoot, { recursive: true })
+      await writeFile(join(coldRoot, relative!), prefix)
+      second = await mount(coldRoot, [], true, { completionDelivery: 'quiet' })
+      const resumed = await second.agents.resume({ resumeSessionId: id, agentOptions })
+      const retry = await executeToolFixture(second, {
+        signal: new AbortController().signal, callId: brandString<ToolCallId>('held-after-failed-flush'),
+        name: 'job_output', arguments: { job_id: jobId }, agent: resumed.agent,
+      })
+      expect(retry.isError).toBe(false)
+      expect(JSON.stringify(retry.content)).toContain('x'.repeat(10))
     } finally {
       await second?.fiber.dispose()
       await first.fiber.dispose()

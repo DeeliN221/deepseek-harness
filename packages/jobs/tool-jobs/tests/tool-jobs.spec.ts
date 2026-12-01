@@ -12,7 +12,7 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import AgentRegistry, { emitAgentEvent } from '@deepseek-ai/dsh-agent'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore from '@deepseek-ai/dsh-session'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
@@ -1760,6 +1760,22 @@ describe('released waits crossed by a settlement', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
+  it('keeps a suppressed settlement recoverable when the collection flush fails', async () => {
+    const { ctx, owner } = await releaseSetup()
+    try {
+      const { p, id, pending } = await awaitingRead(ctx, owner)
+      const flush = vi.spyOn(ctx.sessions, 'flush').mockResolvedValue(false)
+      p.settle({ status: 'completed', result: 'suppressed result' })
+      insertNextStep(ctx, owner, 'RELEASE_INPUT')
+      expect((await pending).isError).toBe(true)
+      flush.mockResolvedValue(true)
+      const recovered = await call(ctx, 'job_output', { job_id: id }, owner)
+      expect(recovered.isError).toBe(false)
+      expect(text(recovered)).toContain('partial')
+      expect(text(recovered)).toContain('suppressed result')
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('still notifies a settlement that follows a released read reporting running', async () => {
     const { ctx, owner, inject } = await releaseSetup()
     try {
@@ -1965,10 +1981,52 @@ it('does not report output delivered when collection flush fails', async () => {
   p.append('x'.repeat(1000))
   p.settle({ status: 'completed' })
   await tick()
-  vi.spyOn(ctx.sessions, 'flush').mockResolvedValue(false)
+  const flush = vi.spyOn(ctx.sessions, 'flush').mockResolvedValue(false)
   const result = await call(ctx, 'job_output', { job_id: id }, owner)
   expect(result.isError).toBe(true)
   expect(text(result)).not.toContain('x'.repeat(10))
+  flush.mockResolvedValue(true)
+  const retry = await call(ctx, 'job_output', { job_id: id }, owner)
+  expect(retry.isError).toBe(false)
+  expect(text(retry)).toContain('x'.repeat(10))
+  expect(Buffer.byteLength(text(retry))).toBeLessThanOrEqual(140)
+  const again = await call(ctx, 'job_output', { job_id: id }, owner)
+  expect(text(again)).not.toContain('x'.repeat(10))
+})
+
+it('retries persisted output after the result pipeline reports an error', async () => {
+  const { ctx } = await setup({ inlineOutputBytes: 0 })
+  const owner = await fakeAgent(ctx, 'collection-result-error', { inject: vi.fn() })
+  const p = producer({ owner: owner.id })
+  const id = ctx.jobs.start(p.spec)
+  p.append('only once')
+  p.settle({ status: 'completed' })
+  await tick()
+  const first = await call(ctx, 'job_output', { job_id: id }, owner)
+  expect(text(first)).toContain('only once')
+  const intent = owner.session.snapshotEvents().find(event => event.type === 'job/callback-collection')
+  if (intent?.type !== 'job/callback-collection') throw new Error('missing collection intent')
+  owner.session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({
+    callId: intent.data.callId, isError: true, content: [{ type: 'text', text: 'policy failed' }],
+  }) }, { surfaceOp: 'append' })
+  const retry = await call(ctx, 'job_output', { job_id: id }, owner)
+  expect(text(retry)).toContain('only once')
+})
+
+it('retries the newer preview after a collection commit conflict', async () => {
+  const { ctx } = await setup({ inlineOutputBytes: 0 })
+  const owner = await fakeAgent(ctx, 'collection-preview-conflict', { inject: vi.fn() })
+  const p = producer({ owner: owner.id })
+  const id = ctx.jobs.start(p.spec)
+  p.append('first')
+  p.settle({ status: 'completed', result: 'the result' })
+  await tick()
+  vi.spyOn(ctx.jobs, 'commitPreviewRead').mockReturnValueOnce(false)
+  expect((await call(ctx, 'job_output', { job_id: id }, owner)).isError).toBe(true)
+  const retry = await call(ctx, 'job_output', { job_id: id }, owner)
+  expect(retry.isError).toBe(false)
+  expect(text(retry)).toContain('first')
+  expect(text(retry)).toContain('the result')
 })
 
 it('collects non-inline held output once without duplicating its receipt or withdrawing consumed input', async () => {

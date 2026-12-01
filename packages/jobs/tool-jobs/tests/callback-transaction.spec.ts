@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import LlmRuntime, { createUserMessage, type MessageId, type StreamChunk, type UserMessage } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createToolResultMessage, createUserMessage, type MessageId, type StreamChunk, type ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { KNOWN_SESSION_EVENT_TYPES, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -744,6 +744,34 @@ describe('job callback transaction and durability', () => {
     } finally {
       await ctx.fiber.dispose()
     }
+  })
+
+  it('retains collection across missing, failed and unrelated results, but commits the matching success', async () => {
+    const { ctx } = await setupContext()
+    const session = ctx.sessions.create(brandString<SessionId>('collection-prefix-fold'))
+    const jobId = brandString<JobId>('collection-prefix-job')
+    const callId = brandString<ToolCallId>('collection-call')
+    const other = brandString<ToolCallId>('unrelated-call')
+    const notice = createUserMessage({ content: [{ type: 'text', text: 'notice' }], source: { kind: 'tool-jobs', form: 'notice', summary: 'done', jobId } })
+    const events: SessionEvent[] = [
+      session.append('job/callback', { jobId, owner: session.id, status: 'pending', message: notice, deliveryMode: 'inject', inline: false, held: 'held', createdAt: 1 }),
+      session.append('job/callback-collection', { jobId, owner: session.id, messageId: notice.id, callId, text: 'held', job: { id: jobId, kind: 'bash', label: 'x', status: 'completed', startedAt: 1 } }),
+    ]
+    const replay = (rows: SessionEvent[], owner = session.id) => rows.reduce(
+      (state, event) => jobCallbackProjectionDefinition.apply(state, event),
+      jobCallbackProjectionDefinition.init({ ...session.header, id: owner }, session.inheritedEventCount),
+    )
+    expect(replay(events).callbacks[jobId]?.collection?.text).toBe('held')
+    const result = (id: ToolCallId, isError: boolean) => session.append('tool/result', {
+      turn: 1, step: 1, message: createToolResultMessage({ callId: id, isError, content: [{ type: 'text', text: 'result' }] }),
+    }, { surfaceOp: 'append' })
+    expect(replay([...events, result(other, false)]).callbacks[jobId]?.collection?.text).toBe('held')
+    expect(replay([...events, result(callId, true)]).callbacks[jobId]?.collection?.text).toBe('held')
+    expect(replay([...events, result(callId, false)]).callbacks[jobId]).toMatchObject({ status: 'canceled', reason: 'collected' })
+    expect(replay(events, brandString<SessionId>('foreign-collection')).callbacks[jobId]).toBeUndefined()
+    const legacy = session.append('job/callback', { jobId, owner: session.id, status: 'canceled', messageId: notice.id, reason: 'collected', canceledAt: 2 })
+    expect(replay([events[0]!, legacy]).callbacks[jobId]).toMatchObject({ status: 'canceled', reason: 'collected' })
+    await ctx.fiber.dispose()
   })
 
   it('ignores inherited owner callbacks and late receipts after cancellation', async () => {

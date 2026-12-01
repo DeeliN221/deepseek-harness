@@ -2,7 +2,7 @@
 
 ## Summary
 
-Adds required Session events `job/callback`, `job/callback-delivered`, and `job/callback-wake`, extends `MessageSourceMap['tool-jobs']` with optional `jobId`, and introduces the host-only Session projection `tool-jobs/callbacks` (`stateVersion: 5`) for durable completion-notice deduplication and wake budgeting in `@deepseek-ai/dsh-tool-jobs`.
+Adds required Session events `job/callback`, `job/callback-delivered`, and `job/callback-wake`, extends `MessageSourceMap['tool-jobs']` with optional `jobId`, and introduces the host-only Session projection `tool-jobs/callbacks` (`stateVersion: 6`) for durable completion-notice deduplication and wake budgeting in `@deepseek-ai/dsh-tool-jobs`.
 
 ## Persisted Types Changed
 
@@ -15,7 +15,8 @@ Adds required Session events `job/callback`, `job/callback-delivered`, and `job/
    - Preserves `kind: 'tool-jobs'`, `form`, and `summary`.
    - Adds optional `readonly jobId?: JobId`.
 3. `job/callback-delivered` records confirmed inbox delivery separately; `job/callback-wake` reserves one automatic wake and must flush before the driver starts. Required `job/callback-preparation-failed` records failed preparation before the terminal event; it does not guarantee that unpersisted output survived. A pending callback may persist a public job snapshot and producer output limit with held output for a bounded `job_output` after restart.
-4. Host-only Session projection `'tool-jobs/callbacks'` (`stateVersion: 5`) folds callback and inbox events. An uncanceled claim of a message marked `source.kind === 'user'` resets the count. That source marker is not a proof of human provenance; some automated paths also use it. Historical logs without wake reservations start from zero; they cannot reconstruct pre-upgrade wakes.
+4. Required `job/callback-collection` stores a retry payload and exact tool call ID before collection commits; only the corresponding successful `tool/result` confirms delivery. The payload is capped by the producer's `outputLimitBytes` when present. Uncapped producers can persist their full retained read; this is session data with the same access and retention boundary as tool results. A false flush may still have written this intent, so it remains retryable after restart.
+5. Host-only Session projection `'tool-jobs/callbacks'` (`stateVersion: 6`) folds callback and inbox events. An uncanceled claim of a message marked `source.kind === 'user'` resets the count. That source marker is not a proof of human provenance; some automated paths also use it. Historical logs without wake reservations start from zero; they cannot reconstruct pre-upgrade wakes.
 
 ## Compatibility & Rollback
 

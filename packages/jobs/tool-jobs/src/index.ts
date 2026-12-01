@@ -293,6 +293,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   // Callbacks this exact Agent instance has already been woken for, preventing duplicate wakes.
   const dispatchedInProcess = new WeakMap<Agent, Set<JobId>>()
+  const collectedInProcess = new WeakMap<Agent, Set<JobId>>()
+  const consumedCollections = new WeakMap<Agent, Set<JobId>>()
+  const pendingCollections = new WeakMap<Agent, Set<JobId>>()
   // Receipts appended whose flush was not acknowledged; retried by flushing only, never re-appended.
   const unflushedReceipts = new WeakMap<Agent, Set<JobId>>()
   const unflushedWakes = new WeakMap<Agent, Set<JobId>>()
@@ -382,8 +385,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       // Every released read committed: the result carried the settlement.
       const pending = suppressedSettlements.get(id)
       if (pending === undefined) return
-      suppressedSettlements.delete(id)
       const owner = pending.job.owner === undefined ? undefined : ctx.get('agents')?.get(pending.job.owner)
+      if (owner !== undefined && hasAgentJob(pendingCollections, owner, id)) return
+      suppressedSettlements.delete(id)
       if (owner !== undefined && callbacksProjection.stateOf(owner.session).callbacks[id] !== undefined) {
         void ctx.jobs.runAgentDeliveryTransaction(owner, async () => { await processCallbackEntry(owner, id) })
           .catch((error: unknown) => { ctx.logger.warn(`tool-jobs: released delivery failed for ${id}: ${String(error)}`) })
@@ -430,6 +434,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (isSubagentSession(owner.session) || isArchivedSession(ctx, owner.id)) return
     const state = callbacksProjection.stateOf(owner.session)
     if (state.callbacks[jobId]?.owner !== owner.id || state.callbacks[jobId].status !== 'delivered'
+      || hasAgentJob(pendingCollections, owner, jobId) || hasAgentJob(collectedInProcess, owner, jobId)
       || !isMessageInTarget(state, messageId, 'next-turn')) return
     if (!supportsResume(owner)) return
     if (!hasAgentJob(unflushedWakes, owner, jobId)) {
@@ -445,6 +450,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const latest = callbacksProjection.stateOf(owner.session)
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     if (!isCurrentOwner(owner) || owner.status !== 'idle' || latest.callbacks[jobId]?.status !== 'delivered'
+      || hasAgentJob(pendingCollections, owner, jobId) || hasAgentJob(collectedInProcess, owner, jobId)
       || !isMessageInTarget(latest, messageId, 'next-turn')) return
     markAgentJob(dispatchedInProcess, owner, jobId)
     try {
@@ -486,7 +492,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
 
   const unavailableAfterRestart = (owner: Agent, entry: JobCallbackEntry): boolean =>
-    entry.inline !== true && (entry.held === undefined || entry.job === undefined)
+    entry.collection === undefined && entry.inline !== true && (entry.held === undefined || entry.job === undefined)
     && !ctx.jobs.list(owner.id).some(job => job.id === entry.jobId)
 
   const unavailableMessage = (message: UserMessage, entry: JobCallbackEntry): UserMessage => ({
@@ -503,7 +509,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (!isCurrentOwner(owner) || releasedReads.has(jobId)) return
     const state = callbacksProjection.stateOf(owner.session)
     const entry = state.callbacks[jobId]
-    if (entry === undefined || entry.owner !== owner.id || entry.status !== 'pending') return
+    if (entry === undefined || entry.owner !== owner.id || entry.status !== 'pending'
+      || hasAgentJob(pendingCollections, owner, jobId) || hasAgentJob(collectedInProcess, owner, jobId)) return
     const kind = classifyJobCallback(state, jobId)
     switch (kind) {
       case 'absent':
@@ -559,6 +566,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       entry.owner === owner.id
       && entry.status === 'delivered'
       && entry.deliveryMode === 'followup'
+      && !hasAgentJob(pendingCollections, owner, entry.jobId)
+      && !hasAgentJob(collectedInProcess, owner, entry.jobId)
       && !entry.consumed
       && isMessageInTarget(state, entry.messageId, 'next-turn'))
   }
@@ -650,9 +659,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   })
 
-  ctx.on('session/event', (session) => {
+  ctx.on('session/event', (session, latest) => {
     const owner = ctx.get('agents')?.get(session.id)
     if (owner !== undefined && owner.session === session) {
+      if (latest.type === 'tool/result' && latest.data.message.isError) {
+        for (const entry of Object.values(callbacksProjection.stateOf(session).callbacks)) {
+          if (entry.collection?.callId === latest.data.message.toolCallId) collectedInProcess.get(owner)?.delete(entry.jobId)
+        }
+      }
       scheduleRecovery(owner)
     }
   })
@@ -824,8 +838,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const agent = exec.agent
       const entryAtStart = agent === undefined ? undefined : callbacksProjection.stateOf(agent.session).callbacks[id]
       const restored = agent !== undefined && entryAtStart?.owner === agent.id && entryAtStart.status !== 'canceled'
-        && entryAtStart.held !== undefined && entryAtStart.job !== undefined
-        && !(entryAtStart.inline === true && entryAtStart.consumed)
+        && (entryAtStart.collection !== undefined || (entryAtStart.held !== undefined && entryAtStart.job !== undefined
+          && !(entryAtStart.inline === true && entryAtStart.consumed)))
         && !jobs.list(agent.id).some(job => job.id === id)
         ? entryAtStart : undefined
       // A wait this execution ends on next-step input claims the read that
@@ -887,47 +901,63 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             unsubscribe()
           }
         }
-        const body = restored?.job === undefined
-          ? readBody(jobs.read(id, exec.agent?.id))
-          : { text: '', job: {
-            id: restored.job.id, kind: restored.job.kind, label: restored.job.label,
-            status: restored.job.status, startedAt: restored.job.startedAt,
-            ...(restored.job.detail === undefined ? {} : { detail: restored.job.detail }),
-            ...(restored.job.finishedAt === undefined ? {} : { finishedAt: restored.job.finishedAt }),
-          } }
-        // This result carries any settlement the released wait suppressed.
-        if (body.job.status !== 'running' && body.job.status !== 'stopping') suppressedSettlements.delete(id)
-        if (agent !== undefined) {
-          const entry = callbacksProjection.stateOf(agent.session).callbacks[id]
-          if (entry !== undefined && entry.owner === agent.id) {
-            const unconsumedPending = entry.status === 'pending' && !entry.consumed
-            // An inline notice's copy is spent once it is consumed; any other held output stays owed until collected.
-            const owedHeld = entry.status !== 'canceled' && entry.held !== undefined
-              && (entry.inline !== true || (entry.status === 'delivered' && !entry.consumed))
-            const unconsumedDelivered = entry.status === 'delivered' && !entry.consumed
-            if (unconsumedPending || unconsumedDelivered || owedHeld) {
-              // This result covers everything the notice reports; an unconsumed notice
-              // is withdrawn from the agent now registered for the owner session.
-              if (!entry.consumed) ctx.get('agents')?.get(entry.owner)?.inbox.remove(entry.messageId)
-              agent.session.append('job/callback', {
-                jobId: id,
-                owner: entry.owner,
-                status: 'canceled',
-                messageId: entry.messageId,
-                reason: 'collected',
-                canceledAt: Date.now(),
+        const collect = async () => {
+          const entry = agent === undefined ? undefined : callbacksProjection.stateOf(agent.session).callbacks[id]
+          const eligible = agent !== undefined && entry !== undefined && entry.owner === agent.id
+            && !hasAgentJob(collectedInProcess, agent, id)
+            && ((entry.status === 'pending' && !entry.consumed)
+              || (entry.status === 'delivered' && !entry.consumed)
+              || (entry.status !== 'canceled' && entry.held !== undefined
+                && (entry.inline !== true || (entry.status === 'delivered' && !entry.consumed)))
+              || entry.collection !== undefined)
+          if (eligible) {
+            const live = jobs.list(agent.id).some(job => job.id === id)
+            const preview = live ? jobs.previewRead(id, agent.id) : undefined
+            if (live && preview === undefined) throw new Error(`job ${id}: registry cannot preview output safely`)
+            if (preview !== undefined && (preview.job.status === 'running' || preview.job.status === 'stopping')) {
+              throw new Error(`job ${id}: callback collection requires a terminal preview`)
+            }
+            const initial = preview !== undefined && !hasAgentJob(consumedCollections, agent, id)
+              ? { text: `${entry.held ?? ''}${readBody(preview).text}`, job: readBody(preview).job }
+              : entry.collection ?? (entry.job === undefined ? undefined : { text: entry.held ?? '', job: entry.job })
+            if (initial === undefined) throw new Error(`job ${id}: output is unavailable after restart`)
+            const limit = entry.outputLimitBytes ?? jobs.list(agent.id).find(job => job.id === id)?.outputLimitBytes
+            // Keep at most what a capped producer allows in the durable retry payload.
+            const collectionText = limit === undefined ? initial.text : retainTail(initial.text, limit)
+            const snapshot = {
+              id: initial.job.id, kind: initial.job.kind, label: initial.job.label,
+              status: initial.job.status, startedAt: initial.job.startedAt,
+              ...(initial.job.detail === undefined ? {} : { detail: initial.job.detail }),
+              ...(initial.job.finishedAt === undefined ? {} : { finishedAt: initial.job.finishedAt }),
+            }
+            markAgentJob(pendingCollections, agent, id)
+            try {
+              agent.session.append('job/callback-collection', {
+                jobId: id, owner: entry.owner, messageId: entry.messageId,
+                callId: exec.callId, text: collectionText, job: snapshot,
               })
               if (!await flushOwner(agent, id)) {
                 throw new Error(`job ${id}: could not persist output collection; do not treat this read as delivered`)
               }
-              if (entry.held !== undefined) {
-                body.text = `${entry.held}${body.text}`
+              if (live && !hasAgentJob(consumedCollections, agent, id)) {
+                if (preview === undefined || !jobs.commitPreviewRead(id, preview, agent.id)) {
+                  throw new Error(`job ${id}: output changed before collection committed; retry the read`)
+                }
+                markAgentJob(consumedCollections, agent, id)
               }
+              if (!entry.consumed) ctx.get('agents')?.get(entry.owner)?.inbox.remove(entry.messageId)
+              if (snapshot.status !== 'running' && snapshot.status !== 'stopping') suppressedSettlements.delete(id)
+              markAgentJob(collectedInProcess, agent, id)
+              return { text: collectionText, job: snapshot }
+            } finally {
+              pendingCollections.get(agent)?.delete(id)
             }
           }
+          const body = readBody(jobs.read(id, agent?.id))
+          if (body.job.status !== 'running' && body.job.status !== 'stopping') suppressedSettlements.delete(id)
+          return body
         }
-        // The result, not the schema, explains an interruption: the model sees
-        // why a running job came back early beside its unchanged progress line.
+        const body = agent === undefined ? await collect() : await jobs.runAgentDeliveryTransaction(agent, collect)
         if (releasedBy !== undefined && (body.job.status === 'running' || body.job.status === 'stopping')) {
           body.job.detail = body.job.detail === undefined ? releasedBy : `${body.job.detail}; ${releasedBy}`
         }

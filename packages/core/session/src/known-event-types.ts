@@ -47,6 +47,7 @@ export const KNOWN_SESSION_EVENT_TYPES: ReadonlySet<string> = new Set([
   'hook/result',
   'image/offload',
   'job/callback',
+  'job/callback-collection',
   'job/callback-delivered',
   'job/callback-preparation-failed',
   'job/callback-wake',

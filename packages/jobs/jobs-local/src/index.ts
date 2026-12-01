@@ -346,6 +346,13 @@ export class LocalJobRegistry extends JobRegistry {
     return { chunks: read.chunks, lossy: read.lossy, ...result !== undefined ? { result } : {}, job: this.view(job) }
   }
 
+  override commitPreviewRead(id: JobId, preview: JobRead, caller?: SessionId): boolean {
+    const job = this.expect(id, caller)
+    if (!isTerminal(job.status) || JSON.stringify(this.previewRead(id, caller)) !== JSON.stringify(preview)) return false
+    this.readJob(job)
+    return true
+  }
+
   readAt(id: JobId, from: number, caller?: SessionId): JobOutputRead {
     const job = this.expect(id, caller)
     if (!Number.isSafeInteger(from) || from < 0) {

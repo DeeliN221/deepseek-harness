@@ -51,6 +51,7 @@
 | `event:hook/result` | event | `e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4` | [`{ type: "hook/result" }`](#persistence-type-sha256-e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4) |
 | `event:image/offload` | event | `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e` | [`{ type: "image/offload" }`](#persistence-type-sha256-b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e) |
 | `event:job/callback` | event | `936d5e0074ab0dc3b5c1972ab664ec9fb8b44d15a29db18f964c30642de13fde` | [`{ type: "job/callback" }`](#persistence-type-sha256-936d5e0074ab0dc3b5c1972ab664ec9fb8b44d15a29db18f964c30642de13fde) |
+| `event:job/callback-collection` | event | `19a90dce0408734113fedd8cabe7f957380642d8b40c0f77dd3ebd398bd6b136` | [`{ type: "job/callback-collection" }`](#persistence-type-sha256-19a90dce0408734113fedd8cabe7f957380642d8b40c0f77dd3ebd398bd6b136) |
 | `event:job/callback-delivered` | event | `e56cdc6ca9650309b25493bbcf6fc6e80092be265d9137596444fc322d2cb1f2` | [`{ type: "job/callback-delivered" }`](#persistence-type-sha256-e56cdc6ca9650309b25493bbcf6fc6e80092be265d9137596444fc322d2cb1f2) |
 | `event:job/callback-preparation-failed` | event | `ed8e7753b8e56faa8887461aa9102e84fc24fd8aa3bbfa9b488563cd188105ad` | [`{ type: "job/callback-preparation-failed" }`](#persistence-type-sha256-ed8e7753b8e56faa8887461aa9102e84fc24fd8aa3bbfa9b488563cd188105ad) |
 | `event:job/callback-wake` | event | `6da2e28a12b2945941a82ac805b0dd12251375f7cd61bf262146be3a9adaf466` | [`{ type: "job/callback-wake" }`](#persistence-type-sha256-6da2e28a12b2945941a82ac805b0dd12251375f7cd61bf262146be3a9adaf466) |
@@ -716,6 +717,26 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 
 来源：[`packages/jobs/tool-jobs/src/callback-projection.ts:63`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
+<a id="jobcallback-collection--log-only"></a>
+
+#### `job/callback-collection` — log-only
+
+```ts persistence-catalog
+/** Required collection intent; retained until the associated successful tool result. */
+'job/callback-collection': {
+  readonly jobId: JobId
+  readonly owner: SessionId
+  readonly messageId: MessageId
+  readonly callId: ToolCallId
+  readonly text: string
+  readonly job: PublicJobSnapshot
+}
+```
+
+类型：[ToolCallId](subsystems/core.zh.md)
+
+来源：[`packages/jobs/tool-jobs/src/callback-projection.ts:70`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+
 <a id="jobcallback-delivered--log-only"></a>
 
 #### `job/callback-delivered` — log-only
@@ -750,7 +771,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 'job/callback-wake': { readonly jobId: JobId; readonly owner: SessionId; readonly messageId: MessageId }
 ```
 
-来源：[`packages/jobs/tool-jobs/src/callback-projection.ts:70`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+来源：[`packages/jobs/tool-jobs/src/callback-projection.ts:79`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 <a id="jobregistered--log-only"></a>
 
@@ -2291,6 +2312,14 @@ SHA-256: `69d238a6e9b08d67f601b1825962963d8d3523cb69ebf6208c697dc5d058c199`
 SHA-256: `49a3012032535951a6304c396d55f5eee5469511a5e894b1eb22ecb5c7dfe471`
 
 `"job/callback"`
+
+<a id="persistence-type-sha256-d673e2f6c50840df0f0f5756b9bf26dacc363c36d338ffd5e3d2c9e75174faad"></a>
+
+### `"job/callback-collection"`
+
+SHA-256: `d673e2f6c50840df0f0f5756b9bf26dacc363c36d338ffd5e3d2c9e75174faad`
+
+`"job/callback-collection"`
 
 <a id="persistence-type-sha256-918241d2ac3db8238b605e72bce7762bfecf54790e73b439124f31bc58fc3631"></a>
 
@@ -6425,6 +6454,23 @@ SHA-256: `1528539c63db8b23506f0209a99ce77d8ad138adfbfcee3d4769b7382d93756c`
 | `files` | 必需 | [`PresentedFile[]`](#persistence-type-sha256-1d9cb3caa96100b18b1911fa3ff8c751ef6992971a03c5f4d9aefc1a0004a345) |
 | `turn` | 必需 | `number` |
 
+<a id="persistence-type-sha256-b8bb34cd3f5a95f5aaa7e6aeee6ca9a0ba7716f85f33b513e14f7548ea495218"></a>
+
+### `{ callId, job, jobId, messageId, … }`
+
+SHA-256: `b8bb34cd3f5a95f5aaa7e6aeee6ca9a0ba7716f85f33b513e14f7548ea495218`
+
+来源：[`packages/jobs/tool-jobs/src/callback-projection.ts:70`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `callId` | 必需 | `string` |
+| `job` | 必需 | [`PublicJobSnapshot`](#persistence-type-sha256-e3631eaf48f6e5eacdcb89787b989b542b4e68a6b1f2339232561bba6cbb56b6) |
+| `jobId` | 必需 | `string` |
+| `messageId` | 必需 | `string` |
+| `owner` | 必需 | `string` |
+| `text` | 必需 | `string` |
+
 <a id="persistence-type-sha256-45f2a07ea94573123b6ae14db787a40062dec3834f36d8be92c523d40ba28448"></a>
 
 ### `{ callId?, id, reason?, toolName }`
@@ -7127,7 +7173,7 @@ SHA-256: `1ccb56061942f5ccb0d30c9e4f2883b9d115ff906560029de637b61d3cde896d`
 
 SHA-256: `cc744bd85aebd36d7d83a4f1a95d22d8b23b06d88f0b4503ae1a0c4bcdd969b8`
 
-来源：[`packages/jobs/tool-jobs/src/callback-projection.ts:70`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+来源：[`packages/jobs/tool-jobs/src/callback-projection.ts:79`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -9346,6 +9392,22 @@ SHA-256: `936d5e0074ab0dc3b5c1972ab664ec9fb8b44d15a29db18f964c30642de13fde`
 | `seq` | 必需 | `number` |
 | `time` | 必需 | `number` |
 | `type` | 必需 | `"job/callback"` |
+
+<a id="persistence-type-sha256-19a90dce0408734113fedd8cabe7f957380642d8b40c0f77dd3ebd398bd6b136"></a>
+
+<a id="persistence-type-eventjobcallback-collection"></a>
+
+### `{ type: "job/callback-collection" }`
+
+SHA-256: `19a90dce0408734113fedd8cabe7f957380642d8b40c0f77dd3ebd398bd6b136`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `data` | 必需 | [`{ callId, job, jobId, messageId, … }`](#persistence-type-sha256-b8bb34cd3f5a95f5aaa7e6aeee6ca9a0ba7716f85f33b513e14f7548ea495218) |
+| `ignorable` | 可选 | `true` |
+| `seq` | 必需 | `number` |
+| `time` | 必需 | `number` |
+| `type` | 必需 | `"job/callback-collection"` |
 
 <a id="persistence-type-sha256-e56cdc6ca9650309b25493bbcf6fc6e80092be265d9137596444fc322d2cb1f2"></a>
 

@@ -7,7 +7,7 @@
 
 import { z } from 'zod'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
-import type { MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { MessageId, ToolCallId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionHeader, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import type { PublicJobSnapshot } from './render.ts'
@@ -66,6 +66,15 @@ declare module '@deepseek-ai/dsh-session/types' {
      * @param data - delivery confirmation for `jobId`.
      */
     'job/callback-delivered': JobCallbackDeliveredData
+    /** Required collection intent; retained until the associated successful tool result. */
+    'job/callback-collection': {
+      readonly jobId: JobId
+      readonly owner: SessionId
+      readonly messageId: MessageId
+      readonly callId: ToolCallId
+      readonly text: string
+      readonly job: PublicJobSnapshot
+    }
     /** Durable reservation for an automatic callback wake. */
     'job/callback-wake': { readonly jobId: JobId; readonly owner: SessionId; readonly messageId: MessageId }
   }
@@ -93,6 +102,15 @@ const jobCallbackEntrySchema = z.object({
     detail: z.string().optional(), startedAt: z.number(), finishedAt: z.number().optional(),
   }).optional(),
   outputLimitBytes: z.number().optional(),
+  collection: z.object({
+    callId: z.custom<ToolCallId>(val => typeof val === 'string' && val.length > 0),
+    text: z.string(),
+    job: z.object({
+      id: z.string(), kind: z.string(), label: z.string(),
+      status: z.enum(['running', 'stopping', 'completed', 'killed', 'failed']),
+      detail: z.string().optional(), startedAt: z.number(), finishedAt: z.number().optional(),
+    }),
+  }).optional(),
   consumed: z.boolean(),
   inboxRemovedCanceled: z.boolean(),
   reason: z.enum(['collected', 'removed', 'inbox-canceled', 'aborted']).optional(),
@@ -376,6 +394,14 @@ export const jobCallbackProjectionDefinition: ProjectionDefinition<'tool-jobs/ca
         return applyJobCallbackEvent(state, event.data)
       case 'job/callback-delivered':
         return applyJobCallbackDelivered(state, event.data)
+      case 'job/callback-collection': {
+        const entry = state.callbacks[event.data.jobId]
+        if (event.data.owner !== state.owner || entry === undefined || entry.owner !== state.owner
+          || entry.messageId !== event.data.messageId || entry.status === 'canceled') return state
+        return { ...state, callbacks: { ...state.callbacks, [entry.jobId]: {
+          ...entry, collection: { callId: event.data.callId, text: event.data.text, job: event.data.job },
+        } } }
+      }
       case 'job/callback-preparation-failed':
         if (event.data.owner !== state.owner || state.preparationFailures.includes(event.data.jobId)) return state
         return { ...state, preparationFailures: [...state.preparationFailures, event.data.jobId] }
@@ -386,9 +412,25 @@ export const jobCallbackProjectionDefinition: ProjectionDefinition<'tool-jobs/ca
         return applyInboxSpliceEvent(state, event)
       case 'user/message':
         return applyUserMessageEvent(state, event)
+      case 'tool/result': {
+        if (event.data.message.isError) return state
+        const entry = Object.values(state.callbacks).find(item => item.collection?.callId === event.data.message.toolCallId)
+        if (entry === undefined) return state
+        return {
+          ...state,
+          callbacks: {
+            ...state.callbacks,
+            [entry.jobId]: {
+              jobId: entry.jobId, owner: entry.owner, status: 'canceled', messageId: entry.messageId,
+              deliveryMode: entry.deliveryMode, consumed: entry.consumed, inboxRemovedCanceled: false,
+              reason: 'collected',
+            },
+          },
+        }
+      }
       default:
         return state
     }
   },
-  stateVersion: 5,
+  stateVersion: 6,
 }

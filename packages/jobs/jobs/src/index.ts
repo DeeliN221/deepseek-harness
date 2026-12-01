@@ -149,6 +149,15 @@ export abstract class JobRegistry extends Service {
   previewRead(_id: JobId, _caller?: SessionId): JobRead | undefined { return undefined }
 
   /**
+   * Commit a terminal preview only if the underlying read remains identical.
+   * @param _id - job that was previewed.
+   * @param _preview - exact preview to commit.
+   * @param _caller - session requesting access.
+   * @returns whether the preview was consumed without changing its contents.
+   */
+  commitPreviewRead(_id: JobId, _preview: JobRead, _caller?: SessionId): boolean { return false }
+
+  /**
    * Read retained ring output without moving the model cursor. Resume with
    * a previous read's `next`; an offset inside a retained chunk returns the
    * whole chunk (its `at` may precede `from`). Throws for a negative or
