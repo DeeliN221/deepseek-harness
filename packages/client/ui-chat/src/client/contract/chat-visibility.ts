@@ -23,25 +23,21 @@ export function isVisibleChatNode(node: ChatNode): boolean {
 }
 
 /**
+ * Test whether a Chat renderer kind is Turn footer chrome rather than
+ * user-facing Turn content.
+ * @param kind - projected Chat node kind.
+ * @returns whether the kind only decorates its Turn.
+ */
+export function isTurnFooterKind(kind: string): boolean {
+  return TURN_FOOTER_KINDS.has(kind)
+}
+
+/**
  * Test whether a visible Chat Node is Turn footer chrome (closing actions or
  * the completed-Turn process control) instead of user-facing Turn content.
  * @param node - projected Chat node.
  * @returns whether the node only decorates its Turn.
  */
 export function isTurnFooterNode(node: ChatNode): boolean {
-  return TURN_FOOTER_KINDS.has(node.kind)
-}
-
-/**
- * Test whether a Turn has any visible Chat content besides its footer chrome.
- * A silent self-check Turn keeps only hidden rows and footer Nodes, so its
- * footer must not claim the Turn finished any visible work.
- * @param nodes - the Turn's materialized Chat Nodes, hidden ones included.
- * @returns whether any visible non-footer Node belongs to the Turn.
- */
-export function turnHasVisibleContent(nodes: Iterable<ChatNode>): boolean {
-  for (const node of nodes) {
-    if (isVisibleChatNode(node) && !isTurnFooterNode(node)) return true
-  }
-  return false
+  return isTurnFooterKind(node.kind)
 }

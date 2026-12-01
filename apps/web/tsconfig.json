@@ -270,7 +270,8 @@
     "tests/complex-history.perf.ts",
     "tests/pwsh-terminal.e2e.ts",
     "tests/workflow-run.e2e.ts",
-    "tests/silent-turn-guard.e2e.ts"
+    "tests/silent-turn-guard.e2e.ts",
+    "tests/turn-guard-driver.e2e.ts"
   ],
   "references": [
     { "path": "../../packages/experimental/auto-review" },

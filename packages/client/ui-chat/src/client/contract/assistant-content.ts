@@ -2,9 +2,11 @@ import type { AssistantBlock } from '@deepseek-ai/dsh-client-ui-conversation/cli
 
 /**
  * Model output that declines any user-facing reply for this Turn. The
- * goal-round driver's self-check prompt asks the model to answer exactly this
- * sentinel when the turn needs no correction; Chat hides the whole row so a
- * silent self-check leaves no bubble behind.
+ * goal-round driver's self-check prompt asks the model to declare
+ * `turn_status` instead (a silent self-check is normally a `turn_status(done)`
+ * step with no text), so the product does not send this sentinel today; Chat
+ * still treats it as no reply so a model that answers it directly leaves no
+ * bubble behind.
  */
 export const SILENT_REPLY_SENTINEL = 'NO_REPLY'
 

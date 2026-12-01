@@ -6,7 +6,7 @@ import type {
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ChatConversationViewNode, ChatNode, ChatNodeDataMap, ChatNodeKind } from '../contract/chat-nodes.ts'
 import { isRunningTool } from '../contract/chat-nodes.ts'
-import { isTurnFooterNode, isVisibleChatNode, turnHasVisibleContent } from '../contract/chat-visibility.ts'
+import { isTurnFooterKind, isTurnFooterNode, isVisibleChatNode } from '../contract/chat-visibility.ts'
 import type {
   ChatLocationNodeIndex, ChatNodeProcessSource, ChatNodeSource, ChatNodeStore, ChatSnapshot,
   ChatTurnNavigationIndex, ChatTurnProcessPresentation, LegacyConversationSlice, TurnNavigationItem,
@@ -23,6 +23,7 @@ const EMPTY_TURNS: readonly number[] = []
 const EMPTY_ITEMS: readonly TurnNavigationItem[] = []
 const EMPTY_LIST: readonly never[] = []
 const EMPTY_NODES: readonly ChatConversationViewNode[] = []
+const TURN_FOOTER_KIND_NAMES: readonly string[] = ['turn-tail', 'turn-process']
 
 function sameReferences<T>(left: readonly T[], right: readonly T[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index])
@@ -163,14 +164,35 @@ class MutableChatNodeStore implements ChatNodeStore {
 
   /**
    * @param turn - resolved Turn number.
-   * @returns the Turn's materialized Nodes, hidden ones included.
+   * @returns the Turn's materialized footer Nodes, hidden ones included.
    */
-  turnNodes(turn: number): readonly ChatConversationViewNode[] {
+  turnFooterNodes(turn: number): readonly ChatConversationViewNode[] {
     const kinds = this.turnKinds.get(turn)
     if (kinds === undefined) return EMPTY_NODES
     const nodes: ChatConversationViewNode[] = []
-    for (const collection of kinds.values()) nodes.push(...collection.values())
+    for (const kind of TURN_FOOTER_KIND_NAMES) {
+      const collection = kinds.get(kind)
+      if (collection !== undefined) nodes.push(...collection.values())
+    }
     return nodes
+  }
+
+  /**
+   * Read the Turn's visible content without materializing every member Node:
+   * content kinds stop at their first visible member.
+   * @param turn - resolved Turn number.
+   * @returns whether any visible non-footer Node belongs to the Turn.
+   */
+  turnHasVisibleContent(turn: number): boolean {
+    const kinds = this.turnKinds.get(turn)
+    if (kinds === undefined) return false
+    for (const [kind, collection] of kinds) {
+      if (isTurnFooterKind(kind)) continue
+      for (const node of collection.values()) {
+        if (isVisibleChatNode(node as ChatNode)) return true
+      }
+    }
+    return false
   }
 
   private turnKind(turn: number, kind: string): TurnKindNodes {
@@ -1290,11 +1312,10 @@ export class ChatSnapshotBuilder implements ConversationViewBuilder<ChatConversa
   private normalizeTurnFooters(turns: ReadonlySet<number>): ChatConversationViewNode[] {
     const updates: ChatConversationViewNode[] = []
     for (const turn of turns) {
-      const members = this.store.turnNodes(turn) as readonly ChatNode[]
-      if (members.length === 0 || !members.some(node => settledTurnOf(node) !== undefined)) continue
-      const content = turnHasVisibleContent(members)
-      for (const node of members) {
-        if (!isTurnFooterNode(node)) continue
+      const footers = this.store.turnFooterNodes(turn) as readonly ChatNode[]
+      if (footers.length === 0 || !footers.some(node => settledTurnOf(node) !== undefined)) continue
+      const content = this.store.turnHasVisibleContent(turn)
+      for (const node of footers) {
         const visibility = content ? 'visible' : 'hidden'
         if (node.visibility !== visibility) updates.push({ ...node, visibility })
       }
