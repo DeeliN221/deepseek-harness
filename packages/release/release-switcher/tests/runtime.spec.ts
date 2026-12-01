@@ -108,6 +108,14 @@ describe('systemdRuntime.activate', () => {
     await expect(runtime.activate(TARGET)).rejects.toThrow(/daemon-reload failed/)
   })
 
+  it('puts the previous unit back when the manager refuses the reload', async () => {
+    const { runtime } = runtimeOf(['systemctl --user daemon-reload'])
+    await expect(runtime.activate(TARGET)).rejects.toThrow(/daemon-reload failed/)
+    // A unit left pinned at the target while the switch is recorded as failed
+    // would move the device on the next unrelated restart, outside any ledger.
+    expect(await readFile(unitPath, 'utf8')).toBe(UNIT)
+  })
+
   it('honours a custom launcher layout', async () => {
     const runtime = systemdRuntime({
       unitPath,
@@ -122,6 +130,20 @@ describe('systemdRuntime.activate', () => {
 })
 
 describe('systemdRuntime.restart', () => {
+  it('addresses a machine unit when the runtime is configured for one', async () => {
+    const { run, calls } = runnerOf()
+    const runtime = systemdRuntime({
+      unitPath,
+      unitName: 'dsh',
+      scope: 'system',
+      run,
+      probe: async () => { throw new Error('unused') },
+    })
+    await runtime.activate(TARGET)
+    await runtime.restart()
+    expect(calls).toEqual(['systemctl daemon-reload', 'systemctl restart dsh'])
+  })
+
   it('asks systemctl to restart the unit', async () => {
     const { runtime, calls } = runtimeOf()
     await runtime.restart()

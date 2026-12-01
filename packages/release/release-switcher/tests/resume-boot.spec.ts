@@ -127,6 +127,7 @@ function portsOf(observation: HealthGateObservation): {
       append: async (entry) => { entries.push(entry) },
       writeIntent: async (intent) => { written.push(intent) },
       clearIntent: async () => { clears += 1 },
+      pinnedTo: async () => true,
       log: (message) => { logged.push(message) },
     },
   }
@@ -157,12 +158,24 @@ describe('resumeOnStartup', () => {
     expect(entries[0]?.rollbackTo).toBe(previous.id)
   })
 
-  it('writes the rollback intent and restarts again when the target fails with somewhere to go', async () => {
+  it('records the target failure before it writes the rollback intent and restarts', async () => {
     const { ports, written, entries, cleared, calls } = portsOf(broken(target.setRoot))
     const outcome = await resumeOnStartup(intentOf(), ports)
     expect(outcome.kind).toBe('rolling-back')
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.result).toBe('failed')
+    expect(entries[0]?.releaseSetId).toBe(target.id)
+    expect(entries[0]?.healthGate.imageUploadOk).toBe(false)
     expect(written[0]?.phase).toBe('rollback')
     expect(calls).toEqual([`activate ${previous.id}`, 'restart'])
+    expect(cleared()).toBe(0)
+  })
+
+  it('pins the unit at the intent before judging a host that came up from somewhere else', async () => {
+    const { ports, entries, calls, cleared } = portsOf(healthy('0.2.18', target.setRoot))
+    const outcome = await resumeOnStartup(intentOf(), { ...ports, pinnedTo: async () => false })
+    expect(outcome.kind).toBe('reapplying')
+    expect(calls).toEqual([`activate ${target.id}`, 'restart'])
     expect(entries).toEqual([])
     expect(cleared()).toBe(0)
   })

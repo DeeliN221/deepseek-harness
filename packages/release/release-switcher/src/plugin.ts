@@ -11,12 +11,16 @@
  * @module @deepseek-ai/dsh-release-switcher/plugin
  */
 
+import { access, readdir, readFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { join } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import {
   appendEntry,
   currentSet,
   discoverSets,
+  loadSet,
   readLedger,
   releaseStatus,
   type HealthGateObservation,
@@ -26,6 +30,7 @@ import {
   RELEASE_STATUS_PATH,
   RELEASE_SWITCH_PATH,
   handleStatusHttp,
+  SwitchRefusal,
   handleSwitchHttp,
   type ReleaseStatusView,
   type StatusSource,
@@ -34,6 +39,7 @@ import {
 import { applySwitch, type DriverPorts } from './driver.ts'
 import {
   activateUnit,
+  launcherOf,
   launchedFrom,
   ownVersion,
   probeFetch,
@@ -41,6 +47,8 @@ import {
   restartUnit,
   runCommand,
 } from './host.ts'
+import { readPin } from './unit.ts'
+import { restoreUnit } from './runtime.ts'
 import { clearIntent, readIntent, writeIntent, type SwitchIntent } from './intent.ts'
 import { resumeOnStartup, type ResumeBootPorts } from './resume-boot.ts'
 import { createSelfProbe } from './self-probe.ts'
@@ -88,6 +96,10 @@ export interface ReleaseSwitcherConfig {
   readonly applyDelayMs?: number
   /** How long a resumed start waits for the listener before it gives up and logs. */
   readonly startupWaitMs?: number
+  /** How many times an unhealthy observation is retried before it decides the switch. */
+  readonly probeAttempts?: number
+  /** Milliseconds between those observations. */
+  readonly probeRetryDelayMs?: number
 }
 
 /** Validate the three locations every device needs, and the optional switching seam. */
@@ -102,6 +114,8 @@ export const Config: z<ReleaseSwitcherConfig> = z.object({
   probeSessionId: z.string(),
   applyDelayMs: z.natural().default(300),
   startupWaitMs: z.natural().default(45_000),
+  probeAttempts: z.natural().min(1).default(3),
+  probeRetryDelayMs: z.natural().default(1_000),
 })
 
 /** Sleep helper, so a start can wait for its own listener without blocking the loop. */
@@ -118,6 +132,8 @@ export class ReleaseSwitcher extends Service implements StatusSource, SwitchSour
 
   private readonly config: ReleaseSwitcherConfig
   private pending: SwitchIntent | null = null
+  /** Serializes queueing, so two requests cannot both decide no switch is pending. */
+  private queueGate: Promise<void> = Promise.resolve()
 
   /**
    * Mount the service on its context.
@@ -175,25 +191,55 @@ export class ReleaseSwitcher extends Service implements StatusSource, SwitchSour
    * @returns the intent that was written.
    * @throws Error when switching is not configured, or that set is not materialized here.
    */
-  async queueSwitch(targetSetId: string): Promise<{ readonly id: string; readonly phase: string }> {
+  queueSwitch(targetSetId: string): Promise<{ readonly id: string; readonly phase: string }> {
+    const run = this.queueGate.then(() => this.queueSwitchOnce(targetSetId))
+    this.queueGate = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  /**
+   * Record one switch once the queue gate lets it run.
+   * @param targetSetId - identity of the set to switch to.
+   * @returns the intent that was written.
+   */
+  private async queueSwitchOnce(targetSetId: string): Promise<{ readonly id: string; readonly phase: string }> {
     if (!this.switching) {
-      throw new Error('switching needs a unit, a launch token file, and a probe session on this device')
+      throw new SwitchRefusal('switching needs a unit, a launch token file, and a probe session on this device')
     }
-    const [inventory, ledger] = await Promise.all([
-      discoverSets(this.config.setsRoot),
+    const pending = await this.pendingIntent()
+    if (pending.intent !== null) {
+      throw new SwitchRefusal(`a switch to ${pending.intent.target.id} is already pending (${pending.intent.phase})`)
+    }
+    if (pending.error !== null) {
+      throw new SwitchRefusal(`the pending switch cannot be read: ${pending.error}`)
+    }
+    const [roots, ledger] = await Promise.all([
+      this.setRoots(),
       readLedger(this.config.ledgerPath),
     ])
-    const target = inventory.sets.find(set => set.id === targetSetId)
-    if (target === undefined) throw new Error(`target set ${targetSetId} is not materialized on this device`)
+    const targetRoot = roots.get(targetSetId)
+    if (targetRoot === undefined) throw new SwitchRefusal(`target set ${targetSetId} is not materialized on this device`)
     const runningId = currentSet(ledger.entries)
-    const previous = runningId === null ? undefined : inventory.sets.find(set => set.id === runningId)
+    const previousRoot = runningId === null ? undefined : roots.get(runningId)
+    if (runningId !== null && previousRoot === undefined) {
+      // A ledger names the set this device runs, so a switch would be recorded
+      // against a rollback target nobody can point back at. Refusing is the only
+      // honest answer: the device would have no way home if the target failed.
+      throw new SwitchRefusal(`the set this device runs (${runningId}) is not materialized here, so a rollback target cannot be named`)
+    }
+    await this.assertLaunchable(targetRoot)
+    if (previousRoot !== undefined) await this.assertLaunchable(previousRoot)
+    const target = await loadSet(targetRoot)
+    const previousSet = previousRoot === undefined ? null : await loadSet(previousRoot).catch(() => null)
     const intent: SwitchIntent = {
       schemaVersion: 1,
       phase: 'judge',
       device: this.deviceName(),
       actor: 'ui',
-      target: { id: target.id, setRoot: `${this.config.setsRoot}/${target.id}` },
-      previous: previous === undefined ? null : { id: previous.id, setRoot: `${this.config.setsRoot}/${previous.id}` },
+      target: { id: target.id, setRoot: targetRoot },
+      previous: previousRoot === undefined || previousSet === null
+        ? null
+        : { id: previousSet.id, setRoot: previousRoot },
       requestedAt: new Date().toISOString(),
       targetVersion: target.version,
       logPath: null,
@@ -225,16 +271,76 @@ export class ReleaseSwitcher extends Service implements StatusSource, SwitchSour
    * @returns the position, the listings, and the intent a restart will act on.
    */
   async status(): Promise<ReleaseStatusView> {
-    const [inventory, ledger, pending] = await Promise.all([
+    const [inventory, ledger, read] = await Promise.all([
       discoverSets(this.config.setsRoot),
       readLedger(this.config.ledgerPath),
-      readIntent(this.config.intentPath).catch(() => null),
+      this.pendingIntent(),
     ])
     const status: ReleaseStatus = releaseStatus(inventory, ledger)
     return {
       ...status,
       switching: this.switching,
-      pending: pending === null ? null : { phase: pending.phase, targetSetId: pending.target.id, requestedAt: pending.requestedAt },
+      pending: read.intent === null
+        ? null
+        : { phase: read.intent.phase, targetSetId: read.intent.target.id, requestedAt: read.intent.requestedAt },
+      pendingError: read.error,
+    }
+  }
+
+  /**
+   * Fail unless a set carries the launcher its unit would run.
+   *
+   * Pinning a unit at a set without one makes the unit's own start condition
+   * refuse to start it, which leaves the device unable to boot either set.
+   * @param setRoot - absolute directory of a verified set.
+   * @throws SwitchRefusal when the launcher is missing or not executable.
+   */
+  private async assertLaunchable(setRoot: string): Promise<void> {
+    try {
+      await access(launcherOf(setRoot), constants.X_OK)
+    } catch {
+      throw new SwitchRefusal(`${setRoot} has no executable ${launcherOf(setRoot)}; refusing to pin the unit at it`)
+    }
+  }
+
+  /**
+   * Where each verified set is installed.
+   *
+   * The directory name is not the set identity: a descriptor's own facts decide
+   * the id, so a set can be installed under any name. Building a path from the
+   * id would pin the unit at a launcher that does not exist, which the unit's own
+   * start condition then refuses — a device that cannot boot either build.
+   * @returns set identity to its absolute directory, for every set that verifies.
+   */
+  private async setRoots(): Promise<Map<string, string>> {
+    const roots = new Map<string, string>()
+    let entries: readonly string[]
+    try {
+      entries = [...await readdir(this.config.setsRoot)]
+    } catch {
+      return roots
+    }
+    for (const name of [...entries].sort()) {
+      const directory = join(this.config.setsRoot, name)
+      const set = await loadSet(directory).catch(() => null)
+      if (set !== null && !roots.has(set.id)) roots.set(set.id, directory)
+    }
+    return roots
+  }
+
+  /**
+   * Read the pending intent, keeping an unreadable one visible.
+   *
+   * A corrupt intent is exactly the state a panel must not render as "nothing is
+   * pending": the device is mid-switch in a way no start can finish, and hiding
+   * that would leave the reader with a switch that silently never happened.
+   * @returns the intent, plus the reason it could not be read.
+   */
+  private async pendingIntent(): Promise<{ intent: SwitchIntent | null; error: string | null }> {
+    try {
+      return { intent: await readIntent(this.config.intentPath), error: null }
+    } catch (error) {
+      return { intent: null, error: error instanceof Error ? error.message : String(error) }
     }
   }
 
@@ -243,8 +349,20 @@ export class ReleaseSwitcher extends Service implements StatusSource, SwitchSour
    * @param intent - the switch the request queued.
    */
   private async apply(intent: SwitchIntent): Promise<void> {
-    const result = await applySwitch(intent, this.driverPorts())
-    if (result.kind === 'refused') this.ctx.logger.warn(result.reason)
+    try {
+      const unit = this.unitOptions()
+      const before = await readFile(unit.unitPath, 'utf8')
+      const result = await applySwitch(intent, {
+        ...this.driverPorts(),
+        undo: async () => { await restoreUnit(unit, before) },
+      })
+      if (result.kind === 'refused') this.ctx.logger.warn(result.reason)
+    } catch (error) {
+      // A scheduled pass has no caller to reject to, and an unhandled rejection
+      // is the one failure mode nobody reads. The intent stays until a start
+      // resolves it, so the switch is not silently dropped either.
+      this.ctx.logger.warn(`release switch to ${intent.target.id} could not be applied: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   /**
@@ -258,6 +376,7 @@ export class ReleaseSwitcher extends Service implements StatusSource, SwitchSour
       restart: async () => { await restartUnit(unit) },
       append: async (entry) => { await appendEntry(this.config.ledgerPath, entry) },
       clear: async () => { await clearIntent(this.config.intentPath) },
+      writeIntent: async (intent) => { await writeIntent(this.config.intentPath, intent) },
       log: (message) => { this.ctx.logger.info(message) },
     }
   }
@@ -339,6 +458,13 @@ export class ReleaseSwitcher extends Service implements StatusSource, SwitchSour
     const unit = this.unitOptions()
     return {
       probe: () => this.probeThenSettle(probe),
+      pinnedTo: async (target) => {
+        try {
+          return readPin(await readFile(unit.unitPath, 'utf8')).binPath === launcherOf(target.setRoot)
+        } catch {
+          return false
+        }
+      },
       activate: async (target) => { await activateUnit(unit, target) },
       restart: async () => { await restartUnit(unit) },
       append: async (entry) => { await appendEntry(this.config.ledgerPath, entry) },
@@ -359,11 +485,11 @@ export class ReleaseSwitcher extends Service implements StatusSource, SwitchSour
    * @returns the first healthy observation, otherwise the last one.
    */
   private async probeThenSettle(probe: () => Promise<HealthGateObservation>): Promise<HealthGateObservation> {
-    const attempts = 3
+    const attempts = this.config.probeAttempts ?? 3
     let last = await probe()
     for (let attempt = 1; attempt < attempts; attempt += 1) {
       if (this.healthy(last)) return last
-      await sleep(1_000)
+      await sleep(this.config.probeRetryDelayMs ?? 1_000)
       last = await probe()
     }
     return last

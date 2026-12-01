@@ -12,7 +12,7 @@
  */
 
 import type { LedgerEntry } from '@deepseek-ai/dsh-release-ledger'
-import type { IntentTarget, SwitchIntent } from './intent.ts'
+import { failedEntryOf, runningTarget, type IntentTarget, type SwitchIntent } from './intent.ts'
 import { resumeIntent, type ResumePorts } from './resume.ts'
 
 /** Host effects finishing a pending switch needs, on top of the judgement ports. */
@@ -21,6 +21,8 @@ export interface ResumeBootPorts extends ResumePorts {
   writeIntent(intent: SwitchIntent): Promise<void>
   /** Remove the intent once the outcome is on disk. */
   clearIntent(): Promise<void>
+  /** Whether the unit already starts the set this intent names. */
+  pinnedTo(target: IntentTarget): Promise<boolean>
   /** One-line human log of what happened. */
   log(message: string): void
 }
@@ -28,6 +30,7 @@ export interface ResumeBootPorts extends ResumePorts {
 /** What this start did about a pending switch. */
 export type ResumeBootOutcome =
   | { readonly kind: 'idle' }
+  | { readonly kind: 'reapplying' }
   | { readonly kind: 'committed'; readonly entry: LedgerEntry }
   | { readonly kind: 'failed'; readonly entry: LedgerEntry }
   | { readonly kind: 'rolling-back' }
@@ -49,8 +52,23 @@ export async function resumeOnStartup(
   ports: ResumeBootPorts,
 ): Promise<ResumeBootOutcome> {
   if (intent === null) return { kind: 'idle' }
-  const { decision, entry } = await resumeIntent(intent, ports)
+  const running = runningTarget(intent)
+  // The unit is the only thing that decides which build starts, so a start that
+  // finds the unit pointing elsewhere must pin it before judging: otherwise the
+  // observation describes a set the intent never asked about, and a rolled-back
+  // device could be judged, and recorded, as the target it did not run.
+  if (!await ports.pinnedTo(running)) {
+    ports.log(`release switch: unit does not start ${running.id}; pinning it before judging`)
+    await ports.activate(running)
+    await ports.restart()
+    return { kind: 'reapplying' }
+  }
+  const { decision, entry, observation } = await resumeIntent(intent, ports)
   if (decision.kind === 'rollback') {
+    // The target's own failed criteria are recorded before the rollback restart:
+    // the entry the next start writes says where the device ended up, and one
+    // entry cannot answer both questions.
+    await ports.append(failedEntryOf(intent, observation))
     const rollback = decision.intent
     await ports.writeIntent(rollback)
     const target: IntentTarget = rollback.previous ?? rollback.target

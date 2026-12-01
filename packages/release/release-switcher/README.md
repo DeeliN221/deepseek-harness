@@ -87,6 +87,9 @@ None; nothing here modifies a model request.
 - **The unit must carry both pinning directives** — a unit without `Environment=DSH_BIN=` and `ConditionPathExists=` is refused rather than guessed at. Both `user` and `system` scopes are dispatched, but the process must be allowed to restart its own unit.
 - **The self probe needs a launch token and a probe session** — `launchUrlFile` and `probeSessionId` are configuration, because a host that cannot prove its own web surface must not commit a switch.
 - **A build that cannot start at all is not rolled back by this package** — the startup pass only runs once a process is up, so a crash loop needs a watchdog outside the process.
+- **A crash between the ledger write and the intent clear can repeat one entry** — the two writes are adjacent awaits, and the intent carries no transaction id to deduplicate them.
+- **A set is switched only when its launcher exists** — the activation verifies `<setRoot>/dsh-launch` before pinning, because a unit pinned at a set without one cannot start either build.
+- **An undocumented install directory is accepted, an unlocatable running set is not** — the switch resolves each set's real directory from its descriptor, and refuses to start when the set named by the ledger is gone, because it would then have no rollback target.
 
 ### Dev Note
 

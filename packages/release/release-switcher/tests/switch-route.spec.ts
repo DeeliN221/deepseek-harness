@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { RELEASE_SWITCH_PATH, handleSwitchHttp, type SwitchSource } from '../src/http-route.ts'
+import { RELEASE_SWITCH_PATH, SwitchRefusal, handleSwitchHttp, type SwitchSource } from '../src/http-route.ts'
 
 /**
  * Build a source that records what it was asked to queue.
@@ -15,7 +15,7 @@ function sourceOf(refuse = false): { source: SwitchSource; asked: string[]; appl
     source: {
       queueSwitch: async (targetSetId) => {
         asked.push(targetSetId)
-        if (refuse) throw new Error('target set is not on this device')
+        if (refuse) throw new SwitchRefusal('target set is not on this device')
         return { id: targetSetId, phase: 'judge' }
       },
       applyQueued: () => { applied += 1 },
@@ -47,6 +47,18 @@ describe('handleSwitchHttp', () => {
     const response = await handleSwitchHttp(source, post(JSON.stringify({ targetSetId: 'S9' })))
     expect(response.status).toBe(409)
     expect(applied()).toBe(0)
+  })
+
+  it('reports an internal failure as a server error, not as a refusal', async () => {
+    const source: SwitchSource = {
+      queueSwitch: async () => { throw new Error('ledger is unreadable') },
+      applyQueued: () => {},
+    }
+    const response = await handleSwitchHttp(source, post(JSON.stringify({ targetSetId: 'S2' })))
+    expect(response.status).toBe(500)
+    const body = await response.json() as { error: { code: string; message: string } }
+    expect(body.error.code).toBe('release/switch-failed')
+    expect(body.error.message).toBe('ledger is unreadable')
   })
 
   it('refuses a GET, because reading is a different route', async () => {

@@ -13,6 +13,7 @@ const STATUS: ReleaseStatusView = {
   corruptLedgerLines: [],
   switching: true,
   pending: { phase: 'judge', targetSetId: '0.2.18-28c0ecb3-19f606a8', requestedAt: '2026-12-01T10:00:00.000Z' },
+  pendingError: null,
 }
 
 /**

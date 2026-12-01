@@ -23,6 +23,11 @@ export const en = {
   refused: 'Switch refused',
   readOnly: 'Switching is not configured on this device',
   network: 'DSH did not come back in time; check the service',
+  timedOut: 'DSH did not come back in time; refresh to see where it is',
+  stalled: 'A switch is still unfinished; refresh, or let DSH restart once',
+  pendingUnreadable: 'Pending switch could not be read',
+  phaseJudge: 'verifying the target',
+  phaseRollback: 'rolling back',
 }
 
 /** Chinese copy, checked against the English keys. */
@@ -50,6 +55,11 @@ export const zh: Record<keyof typeof en, string> = {
   refused: '切换被拒绝',
   readOnly: '本机未配置切换能力',
   network: 'DSH 未在预期时间内回来，请检查服务',
+  timedOut: 'DSH 未在预期时间内回来；刷新可查看当前版本',
+  stalled: '切换仍未完成；刷新，或等 DSH 下次重启后再看',
+  pendingUnreadable: '无法读取待处理的切换',
+  phaseJudge: '正在验证目标版本',
+  phaseRollback: '正在回滚',
 }
 
 /** Japanese copy, checked against the English keys. */
@@ -77,6 +87,11 @@ export const ja = {
   'refused': '切り替えが拒否されました',
   'readOnly': 'このデバイスでは切り替えが設定されていません',
   'network': 'DSH が時間内に戻りませんでした。サービスを確認してください',
+  'timedOut': 'DSH が時間内に戻りませんでした。更新して現在の状態を確認してください',
+  'stalled': '切り替えが未完了です。更新するか、次回の DSH 再起動後にもう一度ご確認ください',
+  'pendingUnreadable': '保留中の切り替えを読み取れませんでした',
+  'phaseJudge': '対象を検証中',
+  'phaseRollback': 'ロールバック中',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish dictionary, checked against the English keys. */
@@ -104,6 +119,11 @@ export const es = {
   refused: 'Cambio rechazado',
   readOnly: 'El cambio no está configurado en este dispositivo',
   network: 'DSH no volvió a tiempo; revise el servicio',
+  timedOut: 'DSH no volvió a tiempo; actualice para ver dónde está',
+  stalled: 'El cambio sigue sin terminar; actualice o deje que DSH se reinicie una vez',
+  pendingUnreadable: 'No se pudo leer el cambio pendiente',
+  phaseJudge: 'verificando el objetivo',
+  phaseRollback: 'revirtiendo',
 } satisfies Record<keyof typeof en, string>
 
 /** French dictionary, checked against the English keys. */
@@ -131,6 +151,11 @@ export const fr = {
   refused: 'Changement refusé',
   readOnly: "Le changement n'est pas configuré sur ce dispositif",
   network: "DSH n'est pas revenu à temps ; vérifiez le service",
+  timedOut: "DSH n'est pas revenu à temps ; actualisez pour voir où il en est",
+  stalled: "Le changement n'est pas terminé ; actualisez, ou laissez DSH redémarrer une fois",
+  pendingUnreadable: 'Le changement en attente est illisible',
+  phaseJudge: 'vérification de la cible',
+  phaseRollback: 'retour arrière en cours',
 } satisfies Record<keyof typeof en, string>
 
 /** German dictionary, checked against the English keys. */
@@ -158,6 +183,11 @@ export const de = {
   refused: 'Wechsel abgelehnt',
   readOnly: 'Der Wechsel ist auf diesem Gerät nicht konfiguriert',
   network: 'DSH kam nicht rechtzeitig zurück; prüfen Sie den Dienst',
+  timedOut: 'DSH kam nicht rechtzeitig zurück; aktualisieren Sie die Ansicht',
+  stalled: 'Ein Wechsel ist noch offen; aktualisieren Sie, oder lassen Sie DSH einmal neu starten',
+  pendingUnreadable: 'Der ausstehende Wechsel ist unlesbar',
+  phaseJudge: 'Ziel wird geprüft',
+  phaseRollback: 'wird zurückgesetzt',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian dictionary, checked against the English keys. */
@@ -185,6 +215,11 @@ export const ru = {
   refused: 'Переключение отклонено',
   readOnly: 'Переключение не настроено на этом устройстве',
   network: 'DSH не вернулся вовремя; проверьте службу',
+  timedOut: 'DSH не вернулся вовремя; обновите страницу, чтобы увидеть состояние',
+  stalled: 'Переключение не завершено; обновите страницу или дождитесь перезапуска DSH',
+  pendingUnreadable: 'Не удалось прочитать ожидающее переключение',
+  phaseJudge: 'проверка цели',
+  phaseRollback: 'откат',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese dictionary, checked against the English keys. */
@@ -212,4 +247,9 @@ export const pt = {
   refused: 'Alternância recusada',
   readOnly: 'A alternância não está configurada neste dispositivo',
   network: 'O DSH não voltou a tempo; verifique o serviço',
+  timedOut: 'O DSH não voltou a tempo; atualize para ver onde está',
+  stalled: 'A alternância ainda não terminou; atualize ou deixe o DSH reiniciar uma vez',
+  pendingUnreadable: 'Não foi possível ler a alternância pendente',
+  phaseJudge: 'verificando o alvo',
+  phaseRollback: 'revertendo',
 } satisfies Record<keyof typeof en, string>

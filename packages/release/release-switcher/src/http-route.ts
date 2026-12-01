@@ -12,6 +12,16 @@ export const RELEASE_STATUS_ROUTE = RELEASE_STATUS_PATH.slice(1)
 /** Authenticated path a queued switch is submitted to. */
 export const RELEASE_SWITCH_PATH = '/api/release/switch'
 
+/**
+ * A switch a person can correct by choosing differently.
+ *
+ * The route answers 409 for these and 500 for everything else: "this set is not
+ * installed here" and "the ledger could not be read" are different problems, and
+ * a panel that showed the second as the first would send the reader looking in
+ * the wrong place.
+ */
+export class SwitchRefusal extends Error {}
+
 /** The status a panel renders: the position, plus the switch a restart will act on. */
 export interface ReleaseStatusView extends ReleaseStatus {
   /** Whether this device can restart itself into another set. */
@@ -25,6 +35,8 @@ export interface ReleaseStatusView extends ReleaseStatus {
     /** When the switch was requested. */
     readonly requestedAt: string
   } | null
+  /** Why a pending intent exists but could not be read, or `null` when it was read or there is none. */
+  readonly pendingError: string | null
 }
 
 /** What the route needs from the service behind it. */
@@ -111,9 +123,13 @@ export async function handleSwitchHttp(source: SwitchSource, request: Request): 
     source.applyQueued()
     return response
   } catch (error) {
+    const refused = error instanceof SwitchRefusal
     return new Response(JSON.stringify({
       ok: false,
-      error: { code: 'release/switch-refused', message: (error as Error).message },
-    }), { status: 409, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
+      error: {
+        code: refused ? 'release/switch-refused' : 'release/switch-failed',
+        message: error instanceof Error ? error.message : String(error),
+      },
+    }), { status: refused ? 409 : 500, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
   }
 }

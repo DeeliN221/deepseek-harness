@@ -8,10 +8,8 @@
 import { execFile } from 'node:child_process'
 import { readFile, realpath } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import type { SwitchTarget } from '@deepseek-ai/dsh-release-ledger'
-import { assertPinned, rewriteUnit, type UnitPin } from './unit.ts'
 import type { ProbeFetch } from './probe.ts'
-import { replaceFile, type CommandResult, type CommandRunner } from './runtime.ts'
+import type { CommandResult, CommandRunner } from './runtime.ts'
 
 /** The launcher path a set root implies. */
 export function launcherOf(setRoot: string): string {
@@ -124,43 +122,7 @@ export async function launchedFrom(): Promise<string> {
   }
 }
 
-/** Everything activating one set needs from the device. */
-export interface UnitActivationOptions {
-  /** Absolute path of the unit file that decides which build starts. */
-  readonly unitPath: string
-  /** `user` for a `systemctl --user` unit, `system` for a machine unit. */
-  readonly scope: 'user' | 'system'
-  /** Command runner, injected so a test never touches a service manager. */
-  readonly run: CommandRunner
-  /** Launcher path inside a set root; defaults to `<setRoot>/dsh-launch`. */
-  readonly launcher?: (setRoot: string) => string
-}
-
-/**
- * Point one unit at a release set and reload the service manager.
- *
- * The file is rewritten atomically and read back before the reload: a unit that
- * carries one directive from each build is what makes a device unable to start
- * either one. The reload is part of activation so a following restart observes
- * the change; the restart itself stays the caller's decision.
- * @param options - unit path, scope, and the injected command runner.
- * @param target - set to pin the unit at.
- * @throws Error when the unit carries no pin, when the write does not verify, or when the reload fails.
- */
-export async function activateUnit(options: UnitActivationOptions, target: SwitchTarget): Promise<void> {
-  const launcher = options.launcher ?? launcherOf
-  const pin: UnitPin = { binPath: launcher(target.setRoot), conditionPath: launcher(target.setRoot) }
-  const current = await readFile(options.unitPath, 'utf8')
-  const next = rewriteUnit(current, pin)
-  await replaceFile(options.unitPath, next)
-  assertPinned(await readFile(options.unitPath, 'utf8'), pin)
-  const scope = options.scope === 'user' ? ['--user'] : []
-  const reload = await options.run('systemctl', [...scope, 'daemon-reload'])
-  if (reload.code !== 0) {
-    const detail = reload.stderr.trim() || reload.stdout.trim() || `exit ${reload.code}`
-    throw new Error(`daemon-reload failed: ${detail}`)
-  }
-}
+export { activateUnit, type UnitActivationOptions } from './runtime.ts'
 
 /**
  * Ask the service manager to restart one unit.

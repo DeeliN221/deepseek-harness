@@ -89,6 +89,9 @@ const runtime = systemdRuntime({ unitPath, unitName: 'dsh', run, probe })
 - **unit 必须带齐两条指令**：缺 `Environment=DSH_BIN=` 或 `ConditionPathExists=` 的 unit 会被拒绝而不是被猜。`user` 与 `system` 两种 scope 都能派发，但进程必须有权重启自己所在的 unit。
 - **自观测需要 launch token 与探针会话**：`launchUrlFile` 与 `probeSessionId` 是配置项，因为证明不了自身 Web 面的宿主不该提交切换。
 - **完全起不来的构建不由本包回滚**：启动续跑只在进程起来后才运行，崩溃循环需要进程之外的看门狗。
+- **台账写入与清意图之间崩溃可能重复一条记录**：两次写是相邻的 await，意图里没有事务 ID 可供去重。
+- **只有启动器存在时才允许切换**：激活前校验 `<setRoot>/dsh-launch`，缺它的集合被 pin 后两个构建都起不来。
+- **目录名与集合身份不一致可以接受，台账指向的集合找不到则拒绝**：切换按 descriptor 解析每个集合的真实目录；台账点名的集合已不存在时拒绝切换，因为此时给不出回滚目标。
 
 ### 开发备注
 

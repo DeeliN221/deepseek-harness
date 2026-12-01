@@ -24,6 +24,10 @@ export interface DriverPorts {
   append(entry: LedgerEntry): Promise<void>
   /** Remove the intent once it has a terminal outcome. */
   clear(): Promise<void>
+  /** Put the unit back the way it was before activation, best effort. */
+  undo?: () => Promise<void>
+  /** Persist an intent, used to queue the recovery a failed undo leaves necessary. */
+  writeIntent?: (intent: SwitchIntent) => Promise<void>
   /** Clock, injected so a test can pin timestamps. */
   now?: () => Date
   /** One-line human log of what happened. */
@@ -117,10 +121,31 @@ export async function applySwitch(intent: SwitchIntent, ports: DriverPorts): Pro
     await ports.restart()
     return { kind: 'applied' }
   } catch (error) {
+    // The unit is already pinned at the target by now. A restart that failed
+    // must not leave it there: the next unrelated restart would move the device
+    // to a set no ledger entry ever judged.
+    let reason = `restart refused: ${reasonOf(error)}`
+    let recovered = true
+    if (ports.undo !== undefined) {
+      try {
+        await ports.undo()
+      } catch (undoError) {
+        recovered = false
+        reason += `; the unit could not be put back: ${reasonOf(undoError)}`
+      }
+    }
     const entry = refusedEntry(intent, startedAt, now())
     await ports.append(entry)
-    await ports.clear()
-    const reason = `restart refused: ${reasonOf(error)}`
+    if (recovered || intent.previous === null || ports.writeIntent === undefined) {
+      // Nothing left that a later start could repair, or nothing to repair to.
+      await ports.clear()
+    } else {
+      // The unit still runs the target while the ledger says it failed. Queue the
+      // rollback here so the next start points the unit back and judges that,
+      // instead of moving the device on an unrelated restart.
+      await ports.writeIntent({ ...intent, phase: 'rollback' })
+      reason += '; a rollback is queued for the next start'
+    }
     ports.log?.(`release switch to ${intent.target.id} not applied: ${reason}`)
     return { kind: 'refused', entry, reason }
   }

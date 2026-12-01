@@ -128,7 +128,7 @@ export type IntentDecision =
  * @param observation - what the running host observed.
  * @returns the entry to append.
  */
-function entryOf(
+export function entryOf(
   intent: SwitchIntent,
   outcome: LedgerEntry['result'],
   observation: LedgerEntry['healthGate'],
@@ -149,6 +149,21 @@ function entryOf(
     durationMs: 0,
     logPath: intent.logPath,
   }
+}
+
+/**
+ * Build the ledger entry for a target whose observation failed the gate.
+ *
+ * A rollback is recorded twice: this entry keeps the target's own failed
+ * criteria, and the entry the rollback start appends says where the device
+ * ended up. One entry alone cannot answer both "why did it go back" and "where
+ * is it now".
+ * @param intent - the intent whose target failed.
+ * @param observation - the failed observation of the target.
+ * @returns the `failed` entry for the target.
+ */
+export function failedEntryOf(intent: SwitchIntent, observation: LedgerEntry['healthGate']): LedgerEntry {
+  return entryOf(intent, 'failed', observation, null)
 }
 
 /**

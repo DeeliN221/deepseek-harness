@@ -37,6 +37,7 @@ async function writeSet(directory: string, version: string): Promise<void> {
     profileSha256: 'c'.repeat(64),
     plugins: [],
   }), 'utf8')
+  await writeFile(join(directory, 'dsh-launch'), '#!/bin/sh\n', { encoding: 'utf8', mode: 0o755 })
 }
 
 beforeEach(async () => {
@@ -129,6 +130,87 @@ describe('ReleaseSwitcher over a real device directory', () => {
       expect(pending?.targetSetId).toBe(setId)
       expect(typeof pending?.requestedAt).toBe('string')
       expect(await readFile(unitPath, 'utf8')).toBe('[Service]\nExecStart=/bin/true\n')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('refuses a second switch while one is still pending', async () => {
+    const { ctx, service } = mount()
+    try {
+      await service.queueSwitch(setId)
+      await expect(service.queueSwitch(setId)).rejects.toThrow(/already pending/)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('reports an unreadable pending switch instead of hiding it', async () => {
+    const { ctx, service } = mount()
+    try {
+      await writeFile(config.intentPath, '{not json', 'utf8')
+      const status = await service.status()
+      expect(status.pending).toBeNull()
+      expect(status.pendingError).toContain('not JSON')
+      expect(await service.queueSwitch(setId).then(() => null, (error: unknown) => (error as Error).message)).toContain('cannot be read')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('switches a set whose directory is not named after its identity', async () => {
+    const alias = join(root, 'sets', 'latest')
+    await writeSet(alias, '0.2.18')
+    const { ctx, service } = mount()
+    try {
+      expect(await service.queueSwitch(setId)).toEqual({ id: setId, phase: 'judge' })
+      const intent = JSON.parse(await readFile(config.intentPath, 'utf8')) as { target: { setRoot: string } }
+      expect(['latest', setId].map(name => join(root, 'sets', name))).toContain(intent.target.setRoot)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('refuses a set that carries no launcher, because the unit would not start it', async () => {
+    const bare = join(root, 'sets', 'bare-set')
+    await mkdir(bare, { recursive: true })
+    const manifest = JSON.stringify({ product: 'dsh', version: '0.2.18' })
+    await writeFile(join(bare, 'release-manifest.json'), manifest, 'utf8')
+    await writeFile(join(bare, 'release-set.json'), JSON.stringify({
+      version: '0.2.18',
+      sourceCommit: 'a'.repeat(40),
+      manifestSha256: sha256Hex(manifest),
+      profileSha256: 'e'.repeat(64),
+      plugins: [],
+    }), 'utf8')
+    const bareId = releaseSetId('0.2.18', 'a'.repeat(40), 'e'.repeat(64))
+    const { ctx, service } = mount()
+    try {
+      await expect(service.queueSwitch(bareId)).rejects.toThrow(/has no executable/)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('refuses a switch it could not roll back from', async () => {
+    const { ctx, service } = mount()
+    try {
+      await writeFile(config.ledgerPath, `${JSON.stringify({
+        ts: '2026-12-01T10:00:00.000Z',
+        device: 'home',
+        releaseSetId: '0.2.16-gone-11111111',
+        fromReleaseSetId: null,
+        actor: 'cli',
+        manifestSha256: 'd'.repeat(64),
+        profileSha256: 'b'.repeat(64),
+        filteredPlugins: [],
+        healthGate: { version: '0.2.16', localPort401: true, processPath: '/old/dsh-launch', requiredPluginsActive: true, imageUploadOk: true, clientBundlesOk: true },
+        result: 'committed',
+        rollbackTo: null,
+        durationMs: 0,
+        logPath: null,
+      })}\n`, 'utf8')
+      await expect(service.queueSwitch(setId)).rejects.toThrow(/rollback target cannot be named/)
     } finally {
       await ctx.fiber.dispose()
     }
