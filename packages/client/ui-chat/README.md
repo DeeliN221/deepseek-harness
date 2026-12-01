@@ -65,6 +65,8 @@ When an Assistant attempt retires without a visible message, Chat hides its alre
 
 Text and reasoning contribute to Assistant visibility only when they contain a non-whitespace character. Streaming appends reuse each block's visibility; block replacement and finalized messages recalculate it while preserving the original text.
 
+The goal-round driver's self-check prompt is recorded as a `turn-guard` trigger; Chat hides that trigger card in every mode, so the round contributes no notice, spacing, navigation entry, or process summary. A finalized Assistant message whose only reply text is the `NO_REPLY` sentinel also stays hidden, whether or not reasoning or Tool protocol blocks surround it; Tool cards, images, and other non-text artifacts keep their visible rows and their Turn footer.
+
 <a id="command-and-failure-rows"></a>
 ## Command and failure rows
 
@@ -106,6 +108,8 @@ Preference menus restore focus to their trigger without scrolling before publish
 Artifact extensions can subscribe to one Turn and Node kind through `ChatNodeStore.turnDataSource`. The source includes hidden Nodes and exposes their business data in anchor order. Membership updates incrementally; only observed collections materialize ordered arrays, and unrelated Turns or kinds do not notify them.
 
 The completed-turn action footer follows the recorded Turn end. Its action row starts 20px below preceding prose or extension content. Actions remain visible only on the latest Turn when its final visible content is a reply; other endings and historical Turns reveal actions on hover or keyboard focus. Devices without hover keep actions visible. An unavailable branch action opens its explanation on click or tap without creating a branch.
+
+A completed Turn whose loaded Nodes contain no visible content besides its footer hides both the completed-Turn control and the action footer, so a silent self-check round leaves no "Completed in …" row. A window missing `turn/start` and a Turn that has not ended keep their footer, and visible content arriving later restores it.
 
 -----
 
