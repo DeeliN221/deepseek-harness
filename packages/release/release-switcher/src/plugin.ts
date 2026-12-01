@@ -8,6 +8,16 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { discoverSets, readLedger, releaseStatus, type ReleaseStatus } from '@deepseek-ai/dsh-release-ledger'
+import { RELEASE_STATUS_PATH, handleStatusHttp, type StatusSource } from './http-route.ts'
+
+/** The route seam Connection provides; typed structurally so this package needs no client dependency. */
+interface FetchRouteRegistry {
+  register(route: {
+    readonly path: string
+    readonly methods: readonly string[]
+    readonly fetch: (request: Request) => Promise<Response>
+  }): () => void
+}
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -37,7 +47,9 @@ export const Config: z<ReleaseSwitcherConfig> = z.object({
  * could restart the process it is rendered by from an ordinary request would be
  * one bug away from locking the device out.
  */
-export class ReleaseSwitcher extends Service {
+export class ReleaseSwitcher extends Service implements StatusSource {
+  static inject = ['connection']
+
   private readonly config: ReleaseSwitcherConfig
 
   /**
@@ -48,6 +60,14 @@ export class ReleaseSwitcher extends Service {
   constructor(ctx: Context, config: ReleaseSwitcherConfig) {
     super(ctx, 'releaseSwitcher')
     this.config = config
+    ctx.effect(
+      () => (ctx as unknown as { connection: { fetch: FetchRouteRegistry } }).connection.fetch.register({
+        path: RELEASE_STATUS_PATH,
+        methods: ['GET'],
+        fetch: (request: Request) => handleStatusHttp(this, request),
+      }),
+      'release-switcher: status route',
+    )
   }
 
   /**

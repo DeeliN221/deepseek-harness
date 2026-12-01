@@ -15329,6 +15329,9 @@ importers:
       '@deepseek-ai/dsh-release-ledger':
         specifier: workspace:*
         version: link:../release-ledger
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
