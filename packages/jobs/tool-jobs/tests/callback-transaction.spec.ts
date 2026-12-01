@@ -41,7 +41,7 @@ function makeProducer(owner: SessionId, label = 'bg task') {
       }),
     }),
   }
-  return { spec, settle: (outcome: JobOutcome) => settle(outcome) }
+  return { spec, settle: (outcome: JobOutcome) => { settle(outcome) } }
 }
 
 interface DurableTestAgentOptions {
@@ -263,6 +263,58 @@ describe('job callback transaction and durability', () => {
     p3.settle({ status: 'completed' })
     await tick()
     expect(followupSpy).toHaveBeenCalledTimes(2)
+    await ctx.fiber.dispose()
+  })
+
+  it('withdraws the intent if consuming a preview throws', async () => {
+    const { ctx, proj } = await setupContext()
+    const { agent, session } = await createDurableAgent(ctx, 'preview-consume-fails')
+    const originalRead = ctx.jobs.read.bind(ctx.jobs)
+    vi.spyOn(ctx.jobs, 'read').mockImplementationOnce(() => { throw new Error('injected read failure') })
+    const p = makeProducer(agent.id)
+    const id = ctx.jobs.start(p.spec)
+    p.settle({ status: 'completed', result: 'only once' })
+    await tick()
+    expect(proj.stateOf(session).callbacks[id]).toMatchObject({ status: 'canceled', reason: 'aborted' })
+    expect(originalRead(id, agent.id).result).toBe('only once')
+    await ctx.fiber.dispose()
+  })
+
+  it('preserves output when callback intent append fails during preparation', async () => {
+    const { ctx } = await setupContext()
+    const { agent, session } = await createDurableAgent(ctx, 'prepare-append-fails')
+    const append = session.append.bind(session)
+    vi.spyOn(session, 'append').mockImplementation(((type: Parameters<Session['append']>[0], data: Parameters<Session['append']>[1]) => {
+      if (type === 'job/callback') throw new Error('injected append failure')
+      return append(type, data)
+    }) as Session['append'])
+    const p = makeProducer(agent.id)
+    const id = ctx.jobs.start(p.spec)
+    p.settle({ status: 'completed', result: 'retained value' })
+    await tick()
+    expect(ctx.jobs.read(id, agent.id).result).toBe('retained value')
+    const events = session.snapshotEvents()
+    const marker = events.findIndex(event => event.type === 'job/callback-preparation-failed' && event.data.jobId === id)
+    const settled = events.findIndex(event => event.type === 'job/settled' && event.data.jobId === id)
+    expect(marker).toBeGreaterThanOrEqual(0)
+    expect(settled).toBeGreaterThan(marker)
+    await ctx.fiber.dispose()
+  })
+
+  it('does not journal settlement when a preparation listener throws', async () => {
+    const { ctx } = await setupContext({ autoDelivery: false })
+    const { agent, session } = await createDurableAgent(ctx, 'prepare-throws')
+    ctx.jobs.events.beforeSettled!({ owners: 'scope' }, () => { throw new Error('prepare failed') })
+    const p = makeProducer(agent.id)
+    const id = ctx.jobs.start(p.spec)
+    p.settle({ status: 'completed' })
+    await tick()
+    expect(ctx.jobs.get(id, agent.id).status).toBe('completed')
+    const events = session.snapshotEvents()
+    const marker = events.findIndex(event => event.type === 'job/callback-preparation-failed' && event.data.jobId === id)
+    const settled = events.findIndex(event => event.type === 'job/settled' && event.data.jobId === id)
+    expect(marker).toBeGreaterThanOrEqual(0)
+    expect(settled).toBeGreaterThan(marker)
     await ctx.fiber.dispose()
   })
 

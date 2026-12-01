@@ -48,8 +48,9 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:hook/invoked` | event | `8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0` | [`{ type: "hook/invoked" }`](#persistence-type-sha256-8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0) |
 | `event:hook/result` | event | `e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4` | [`{ type: "hook/result" }`](#persistence-type-sha256-e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4) |
 | `event:image/offload` | event | `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e` | [`{ type: "image/offload" }`](#persistence-type-sha256-b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e) |
-| `event:job/callback` | event | `5063e0686ebefe53adf50085947a86558e3abc44c767983d02f1f374f72a508e` | [`{ type: "job/callback" }`](#persistence-type-sha256-5063e0686ebefe53adf50085947a86558e3abc44c767983d02f1f374f72a508e) |
+| `event:job/callback` | event | `936d5e0074ab0dc3b5c1972ab664ec9fb8b44d15a29db18f964c30642de13fde` | [`{ type: "job/callback" }`](#persistence-type-sha256-936d5e0074ab0dc3b5c1972ab664ec9fb8b44d15a29db18f964c30642de13fde) |
 | `event:job/callback-delivered` | event | `e56cdc6ca9650309b25493bbcf6fc6e80092be265d9137596444fc322d2cb1f2` | [`{ type: "job/callback-delivered" }`](#persistence-type-sha256-e56cdc6ca9650309b25493bbcf6fc6e80092be265d9137596444fc322d2cb1f2) |
+| `event:job/callback-preparation-failed` | event | `ed8e7753b8e56faa8887461aa9102e84fc24fd8aa3bbfa9b488563cd188105ad` | [`{ type: "job/callback-preparation-failed" }`](#persistence-type-sha256-ed8e7753b8e56faa8887461aa9102e84fc24fd8aa3bbfa9b488563cd188105ad) |
 | `event:job/callback-wake` | event | `6da2e28a12b2945941a82ac805b0dd12251375f7cd61bf262146be3a9adaf466` | [`{ type: "job/callback-wake" }`](#persistence-type-sha256-6da2e28a12b2945941a82ac805b0dd12251375f7cd61bf262146be3a9adaf466) |
 | `event:job/registered` | event | `f5520c1d261ca86ea03735799c311a0a9ede8babb588cf0a65422576d2ee0ad1` | [`{ type: "job/registered" }`](#persistence-type-sha256-f5520c1d261ca86ea03735799c311a0a9ede8babb588cf0a65422576d2ee0ad1) |
 | `event:job/settled` | event | `edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf` | [`{ type: "job/settled" }`](#persistence-type-sha256-edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf) |
@@ -711,7 +712,7 @@ Source: [`packages/compaction/compaction-image-offload/src/projection.ts:25`](..
 'job/callback': JobCallbackEventData
 ```
 
-Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:60`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:63`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 <a id="jobcallback-delivered--log-only"></a>
 
@@ -725,7 +726,18 @@ Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:60`](../packages/jo
 'job/callback-delivered': JobCallbackDeliveredData
 ```
 
-Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:65`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:68`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+
+<a id="jobcallback-preparation-failed--log-only"></a>
+
+#### `job/callback-preparation-failed` — log-only
+
+```ts persistence-catalog
+/** Required marker: settlement preparation failed; delivery may be incomplete. */
+'job/callback-preparation-failed': { readonly jobId: JobId; readonly owner: SessionId }
+```
+
+Source: [`packages/jobs/jobs/src/types.ts:66`](../packages/jobs/jobs/src/types.ts)
 
 <a id="jobcallback-wake--log-only"></a>
 
@@ -733,10 +745,10 @@ Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:65`](../packages/jo
 
 ```ts persistence-catalog
 /** Durable reservation for an automatic callback wake. */
-'job/callback-wake': { readonly jobId: JobId, readonly owner: SessionId, readonly messageId: MessageId }
+'job/callback-wake': { readonly jobId: JobId; readonly owner: SessionId; readonly messageId: MessageId }
 ```
 
-Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:67`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:70`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 <a id="jobregistered--log-only"></a>
 
@@ -2286,6 +2298,14 @@ SHA-256: `918241d2ac3db8238b605e72bce7762bfecf54790e73b439124f31bc58fc3631`
 
 `"job/callback-delivered"`
 
+<a id="persistence-type-sha256-5b21c18250cbaf5a532734c5c4ad282beb0e9cc05a1a05a6cbcf6f5ec1406a22"></a>
+
+### `"job/callback-preparation-failed"`
+
+SHA-256: `5b21c18250cbaf5a532734c5c4ad282beb0e9cc05a1a05a6cbcf6f5ec1406a22`
+
+`"job/callback-preparation-failed"`
+
 <a id="persistence-type-sha256-176ce5997a00dc7dd4a4b473326679ed95aff24f229a77919033cdc6dc649dd0"></a>
 
 ### `"job/callback-wake"`
@@ -2718,6 +2738,14 @@ SHA-256: `63ba8895cc09e4693cf0819fdcd18c084bef195febda5b6a23af279b3852be36`
 
 `"retry"`
 
+<a id="persistence-type-sha256-c6e4fa548c431804f6adebfaed3e343205c813699d2a191f990a7b1133e8c5ba"></a>
+
+### `"running"`
+
+SHA-256: `c6e4fa548c431804f6adebfaed3e343205c813699d2a191f990a7b1133e8c5ba`
+
+`"running"`
+
 <a id="persistence-type-sha256-24b10f7cdae64928f89c49afc2eca0af9eb4a2f135e16f3416e6b8461fef1748"></a>
 
 ### `"runtime-context"`
@@ -2893,6 +2921,14 @@ SHA-256: `2c64d4bc7264fd3f8bed47e96ab8a593bce05a1e4e1c436dcd244a3b7e0c2a9d`
 SHA-256: `57f3f606ff8b6c84d9c443faace9d1dd10cca0354f37a4f515ef075f7c351b90`
 
 `"stop"`
+
+<a id="persistence-type-sha256-2bbd3d3671781d440105a2a306de21a8c9aab9ea4c9dfdd5f6439b503f2a910d"></a>
+
+### `"stopping"`
+
+SHA-256: `2bbd3d3671781d440105a2a306de21a8c9aab9ea4c9dfdd5f6439b503f2a910d`
+
+`"stopping"`
 
 <a id="persistence-type-sha256-aacda84a69739238aa782eea902d3073017d9d74b9808de2bf5a83c9738cbdc6"></a>
 
@@ -4188,7 +4224,7 @@ One of:
 
 SHA-256: `21dd45159f494878ab7155766c2a65143a456fb7d2dcc6ac559e644e7d327d89`
 
-Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:18`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:19`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 One of:
 
@@ -4207,7 +4243,7 @@ One of:
 
 SHA-256: `dc3fe6722d012a93a1352d106952c05ef8411edf10604fb0d384bc294c801fe3`
 
-Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:42`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:45`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4228,14 +4264,14 @@ Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:42`](../packages/j
 
 SHA-256: `d3405d36d79d210edf4a23a2a7acb0c1a995dfc1da5071ca3643bc4b2fc49fc6`
 
-Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:15`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:16`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 One of:
 
 - `"followup"`
 - `"inject"`
 
-<a id="persistence-type-sha256-c0d8b942342b3fcdac59ce18d7006eedd0efc6fe152832af2adef24b4dbed7e3"></a>
+<a id="persistence-type-sha256-2aebb972473ed4645ba2c1e2a2c11ca13628a7ee1fc53884e386b67853f4bf88"></a>
 
 <a id="persistence-type-jobcallbackeventdata"></a>
 
@@ -4243,14 +4279,14 @@ One of:
 
 ### `JobCallbackEventData`
 
-SHA-256: `c0d8b942342b3fcdac59ce18d7006eedd0efc6fe152832af2adef24b4dbed7e3`
+SHA-256: `2aebb972473ed4645ba2c1e2a2c11ca13628a7ee1fc53884e386b67853f4bf88`
 
-Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:21`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:22`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 One of:
 
 - [`{ canceledAt, jobId, messageId, owner, … }`](#persistence-type-sha256-ed687be56e288b4e3caa7f3b64ffe0a6bd1401530860e223905ba6c95084abd3)
-- [`{ createdAt, deliveryMode, held?, inline, … }`](#persistence-type-sha256-62dd64145cbe38597f33a4e8fc665c09621951b0b91a58a3a486296e00cfbca5)
+- [`{ createdAt, deliveryMode, held?, inline, … }`](#persistence-type-sha256-a84e616162abcd2efebd8e7937e1f506d9ca1b2d5573ecffbfa4fd02c015f330)
 
 <a id="persistence-type-sha256-e3056e0dda3a379e895386e368c3ce42131460ea65e410e1d091cca98a347305"></a>
 
@@ -4283,7 +4319,7 @@ Sources: [`packages/jobs/jobs/src/types.ts:24`](../packages/jobs/jobs/src/types.
 
 SHA-256: `750a2b129d67704df675c06823c20c80b65cbae89d5aaa914fd5a72e3df395b5`
 
-Sources: [`packages/jobs/jobs/src/types.ts:247`](../packages/jobs/jobs/src/types.ts)
+Sources: [`packages/jobs/jobs/src/types.ts:249`](../packages/jobs/jobs/src/types.ts)
 
 One of:
 
@@ -4316,6 +4352,26 @@ Sources: [`packages/jobs/jobs/src/types.ts:40`](../packages/jobs/jobs/src/types.
 | `startedAt` | required | `number` |
 | `status` | required | [`union (3 variants)`](#persistence-type-sha256-c2f49004d9ae38a964e80850c87bc6849d6a872091a1d43e99eedf00c641e2a3) |
 | `toolCall` | optional | [`JobToolCall`](#persistence-type-sha256-39cf2d3ff8bac81c62d49ac2ba38a095b18e80f3ad700819fa1f650a4e60197f) |
+
+<a id="persistence-type-sha256-750a0e9010d85962e22c6999b9b4cdf0453b6586d255f38d23cb8ea3ddfe867f"></a>
+
+<a id="persistence-type-jobstatus"></a>
+
+<a id="persistence-type-packagesjobsjobssrcviewtsjobstatus"></a>
+
+### `JobStatus`
+
+SHA-256: `750a0e9010d85962e22c6999b9b4cdf0453b6586d255f38d23cb8ea3ddfe867f`
+
+Sources: [`packages/jobs/jobs/src/view.ts:19`](../packages/jobs/jobs/src/view.ts)
+
+One of:
+
+- `"completed"`
+- `"failed"`
+- `"killed"`
+- `"running"`
+- `"stopping"`
 
 <a id="persistence-type-sha256-39cf2d3ff8bac81c62d49ac2ba38a095b18e80f3ad700819fa1f650a4e60197f"></a>
 
@@ -4937,6 +4993,28 @@ Sources: [`packages/core/tool-executor-ptc/src/types.ts:12`](../packages/core/to
 | `parentCallId` | required | `string` |
 | `rootCallId` | required | `string` |
 | `subCallId` | required | `string` |
+
+<a id="persistence-type-sha256-e3631eaf48f6e5eacdcb89787b989b542b4e68a6b1f2339232561bba6cbb56b6"></a>
+
+<a id="persistence-type-packagesjobstool-jobssrcrendertspublicjobsnapshot"></a>
+
+<a id="persistence-type-publicjobsnapshot"></a>
+
+### `PublicJobSnapshot`
+
+SHA-256: `e3631eaf48f6e5eacdcb89787b989b542b4e68a6b1f2339232561bba6cbb56b6`
+
+Sources: [`packages/jobs/tool-jobs/src/render.ts:12`](../packages/jobs/tool-jobs/src/render.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `detail` | optional | `string` |
+| `finishedAt` | optional | `number` |
+| `id` | required | `string` |
+| `kind` | required | `string` |
+| `label` | required | `string` |
+| `startedAt` | required | `number` |
+| `status` | required | [`JobStatus`](#persistence-type-sha256-750a0e9010d85962e22c6999b9b4cdf0453b6586d255f38d23cb8ea3ddfe867f) |
 
 <a id="persistence-type-sha256-814d9434e1ddf9078612b3b34322f26e9363b469213335007f7e9ba7fee9464e"></a>
 
@@ -6366,7 +6444,7 @@ Sources: [`packages/interaction/user-approval/src/types.ts:44`](../packages/inte
 
 SHA-256: `ed687be56e288b4e3caa7f3b64ffe0a6bd1401530860e223905ba6c95084abd3`
 
-Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:32`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:35`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -6620,13 +6698,13 @@ Sources: [`packages/compaction/compaction/src/types.ts:24`](../packages/compacti
 | `sourceCommandId` | optional | `string` |
 | `turn` | required | [`OptionalSessionSeq`](#persistence-type-sha256-3bd652ebfa8726b3ce3937a4f1bd2759e02f86b3a08a20f9e41a8513656fbc5f) |
 
-<a id="persistence-type-sha256-62dd64145cbe38597f33a4e8fc665c09621951b0b91a58a3a486296e00cfbca5"></a>
+<a id="persistence-type-sha256-a84e616162abcd2efebd8e7937e1f506d9ca1b2d5573ecffbfa4fd02c015f330"></a>
 
 ### `{ createdAt, deliveryMode, held?, inline, … }`
 
-SHA-256: `62dd64145cbe38597f33a4e8fc665c09621951b0b91a58a3a486296e00cfbca5`
+SHA-256: `a84e616162abcd2efebd8e7937e1f506d9ca1b2d5573ecffbfa4fd02c015f330`
 
-Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:22`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:23`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -6634,8 +6712,10 @@ Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:22`](../packages/j
 | `deliveryMode` | required | [`JobCallbackDeliveryMode`](#persistence-type-sha256-d3405d36d79d210edf4a23a2a7acb0c1a995dfc1da5071ca3643bc4b2fc49fc6) |
 | `held` | optional | `string` |
 | `inline` | required | `boolean` |
+| `job` | optional | [`PublicJobSnapshot`](#persistence-type-sha256-e3631eaf48f6e5eacdcb89787b989b542b4e68a6b1f2339232561bba6cbb56b6) |
 | `jobId` | required | `string` |
 | `message` | required | [`UserMessage`](#persistence-type-sha256-65d85383ebc1d06af33925851e9d2e2e298cfbcff25b355d1c947105dbd9b364) |
+| `outputLimitBytes` | optional | `number` |
 | `owner` | required | `string` |
 | `status` | required | `"pending"` |
 
@@ -7045,12 +7125,25 @@ Sources: [`packages/core/session/src/types.ts:349`](../packages/core/session/src
 
 SHA-256: `cc744bd85aebd36d7d83a4f1a95d22d8b23b06d88f0b4503ae1a0c4bcdd969b8`
 
-Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:67`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:70`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 | Property | Presence | Type |
 |---|---|---|
 | `jobId` | required | `string` |
 | `messageId` | required | `string` |
+| `owner` | required | `string` |
+
+<a id="persistence-type-sha256-8c89b959ba74a20be823b591d7da45fa3d5620383bdf385e3732e023911569a2"></a>
+
+### `{ jobId, owner }`
+
+SHA-256: `8c89b959ba74a20be823b591d7da45fa3d5620383bdf385e3732e023911569a2`
+
+Sources: [`packages/jobs/jobs/src/types.ts:66`](../packages/jobs/jobs/src/types.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `jobId` | required | `string` |
 | `owner` | required | `string` |
 
 <a id="persistence-type-sha256-0a30c3be336cdd4f8f34e66543a3d46d611c43986edd9b3ce6cbb9b721d3b5d3"></a>
@@ -9236,17 +9329,17 @@ SHA-256: `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e`
 | `time` | required | `number` |
 | `type` | required | `"image/offload"` |
 
-<a id="persistence-type-sha256-5063e0686ebefe53adf50085947a86558e3abc44c767983d02f1f374f72a508e"></a>
+<a id="persistence-type-sha256-936d5e0074ab0dc3b5c1972ab664ec9fb8b44d15a29db18f964c30642de13fde"></a>
 
 <a id="persistence-type-eventjobcallback"></a>
 
 ### `{ type: "job/callback" }`
 
-SHA-256: `5063e0686ebefe53adf50085947a86558e3abc44c767983d02f1f374f72a508e`
+SHA-256: `936d5e0074ab0dc3b5c1972ab664ec9fb8b44d15a29db18f964c30642de13fde`
 
 | Property | Presence | Type |
 |---|---|---|
-| `data` | required | [`JobCallbackEventData`](#persistence-type-sha256-c0d8b942342b3fcdac59ce18d7006eedd0efc6fe152832af2adef24b4dbed7e3) |
+| `data` | required | [`JobCallbackEventData`](#persistence-type-sha256-2aebb972473ed4645ba2c1e2a2c11ca13628a7ee1fc53884e386b67853f4bf88) |
 | `ignorable` | optional | `true` |
 | `seq` | required | `number` |
 | `time` | required | `number` |
@@ -9267,6 +9360,22 @@ SHA-256: `e56cdc6ca9650309b25493bbcf6fc6e80092be265d9137596444fc322d2cb1f2`
 | `seq` | required | `number` |
 | `time` | required | `number` |
 | `type` | required | `"job/callback-delivered"` |
+
+<a id="persistence-type-sha256-ed8e7753b8e56faa8887461aa9102e84fc24fd8aa3bbfa9b488563cd188105ad"></a>
+
+<a id="persistence-type-eventjobcallback-preparation-failed"></a>
+
+### `{ type: "job/callback-preparation-failed" }`
+
+SHA-256: `ed8e7753b8e56faa8887461aa9102e84fc24fd8aa3bbfa9b488563cd188105ad`
+
+| Property | Presence | Type |
+|---|---|---|
+| `data` | required | [`{ jobId, owner }`](#persistence-type-sha256-8c89b959ba74a20be823b591d7da45fa3d5620383bdf385e3732e023911569a2) |
+| `ignorable` | optional | `true` |
+| `seq` | required | `number` |
+| `time` | required | `number` |
+| `type` | required | `"job/callback-preparation-failed"` |
 
 <a id="persistence-type-sha256-6da2e28a12b2945941a82ac805b0dd12251375f7cd61bf262146be3a9adaf466"></a>
 

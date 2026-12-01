@@ -13,7 +13,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { installJobArchiveAdmission } from './archive-admission.ts'
-import type { JobEvents, JobId, JobOutputRead, JobRead, JobSpec, JobView } from './types.ts'
+import type { JobEvent, JobEvents, JobId, JobOutputRead, JobRead, JobSpec, JobView } from './types.ts'
 
 export { JobId } from './brand.ts'
 export { JOB_ERROR_CODES, JobError, type JobErrorCode } from './error.ts'
@@ -141,6 +141,14 @@ export abstract class JobRegistry extends Service {
   abstract read(id: JobId, caller?: SessionId): JobRead
 
   /**
+   * Preview the next consuming read without moving its cursor, when supported.
+   * @param _id - job identifier.
+   * @param _caller - owner session.
+   * @returns the next read, or undefined when this implementation cannot preview.
+   */
+  previewRead(_id: JobId, _caller?: SessionId): JobRead | undefined { return undefined }
+
+  /**
    * Read retained ring output without moving the model cursor. Resume with
    * a previous read's `next`; an offset inside a retained chunk returns the
    * whole chunk (its `at` may precede `from`). Throws for a negative or
@@ -186,6 +194,13 @@ export abstract class JobRegistry extends Service {
    * @param caller - removing session checked against the owner.
    */
   abstract remove(id: JobId, caller?: SessionId): void
+
+  /** Shared delivery claims across tool-jobs mounts on this registry. */
+  readonly completionClaims = {
+    killedByModel: new Set<JobId>(),
+    releasedReads: new Map<JobId, { pending: number }>(),
+    suppressedSettlements: new Map<JobId, Extract<JobEvent, { type: 'settled' }>>(),
+  }
 
   private readonly deliveryQueues = new WeakMap<Agent, Promise<void>>()
 

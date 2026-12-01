@@ -10,6 +10,7 @@ import type { JobId } from '@deepseek-ai/dsh-jobs'
 import type { MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionHeader, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
+import type { PublicJobSnapshot } from './render.ts'
 
 /** Delivery lane requested or executed for a completion notice. */
 export type JobCallbackDeliveryMode = 'followup' | 'inject'
@@ -27,6 +28,8 @@ export type JobCallbackEventData =
     readonly deliveryMode: JobCallbackDeliveryMode
     readonly inline: boolean
     readonly held?: string
+    readonly job?: PublicJobSnapshot
+    readonly outputLimitBytes?: number
     readonly createdAt: number
   }
   | {
@@ -84,6 +87,12 @@ const jobCallbackEntrySchema = z.object({
   message: userMessageSchema.optional(),
   inline: z.boolean().optional(),
   held: z.string().optional(),
+  job: z.object({
+    id: z.string(), kind: z.string(), label: z.string(),
+    status: z.enum(['running', 'stopping', 'completed', 'killed', 'failed']),
+    detail: z.string().optional(), startedAt: z.number(), finishedAt: z.number().optional(),
+  }).optional(),
+  outputLimitBytes: z.number().optional(),
   consumed: z.boolean(),
   inboxRemovedCanceled: z.boolean(),
   reason: z.enum(['collected', 'removed', 'inbox-canceled', 'aborted']).optional(),
@@ -102,6 +111,7 @@ const jobCallbackProjectionSchema = z.object({
   wakeCount: z.number().int().nonnegative(),
   humanInboxIds: z.array(messageIdSchema).readonly(),
   foreignCallbackIds: z.array(messageIdSchema).readonly(),
+  preparationFailures: z.array(jobIdSchema).readonly(),
 }).readonly()
 
 /** Projected state for one background job's completion callback. */
@@ -179,6 +189,7 @@ function emptyState(owner: SessionId): JobCallbackProjectionState {
     wakeCount: 0,
     humanInboxIds: [],
     foreignCallbackIds: [],
+    preparationFailures: [],
   }
 }
 
@@ -204,6 +215,8 @@ function applyJobCallbackEvent(
         message: data.message,
         inline: data.inline,
         ...(data.held === undefined ? {} : { held: data.held }),
+        ...(data.job === undefined ? {} : { job: data.job }),
+        ...(data.outputLimitBytes === undefined ? {} : { outputLimitBytes: data.outputLimitBytes }),
         consumed: sameId ? prev.consumed : false,
         inboxRemovedCanceled: isMessageInInbox(state, data.message.id)
           ? false
@@ -254,6 +267,8 @@ function applyJobCallbackDelivered(
     deliveryMode: data.deliveryMode,
     ...(prev?.inline === undefined ? {} : { inline: prev.inline }),
     ...(data.held === undefined ? {} : { held: data.held }),
+    ...(prev?.job === undefined ? {} : { job: prev.job }),
+    ...(prev?.outputLimitBytes === undefined ? {} : { outputLimitBytes: prev.outputLimitBytes }),
     consumed: sameId ? prev.consumed : false,
     inboxRemovedCanceled: false,
     deliveredAt: data.deliveredAt,
@@ -361,6 +376,9 @@ export const jobCallbackProjectionDefinition: ProjectionDefinition<'tool-jobs/ca
         return applyJobCallbackEvent(state, event.data)
       case 'job/callback-delivered':
         return applyJobCallbackDelivered(state, event.data)
+      case 'job/callback-preparation-failed':
+        if (event.data.owner !== state.owner || state.preparationFailures.includes(event.data.jobId)) return state
+        return { ...state, preparationFailures: [...state.preparationFailures, event.data.jobId] }
       case 'job/callback-wake':
         if (event.data.owner !== state.owner) return state
         return { ...state, wakeCount: state.wakeCount + 1 }
@@ -372,5 +390,5 @@ export const jobCallbackProjectionDefinition: ProjectionDefinition<'tool-jobs/ca
         return state
     }
   },
-  stateVersion: 3,
+  stateVersion: 5,
 }

@@ -16,7 +16,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { boundContextSummary, createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
-import type { ContextFormed, MessageId } from '@deepseek-ai/dsh-llm'
+import type { ContextFormed, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import { TextRetainer } from '@deepseek-ai/dsh-output-retention'
 import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
@@ -281,6 +281,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   })
 
   const callbacksProjection = await ctx.sessionProjections.register(jobCallbackProjectionDefinition)
+  // The context can be disposed while registration is awaiting.
+  // oxlint-disable-next-line typescript/no-unnecessary-condition
   if (disposed) {
     await callbacksProjection.dispose()
     return
@@ -292,6 +294,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const unflushedReceipts = new WeakMap<Agent, Set<JobId>>()
   const unflushedWakes = new WeakMap<Agent, Set<JobId>>()
   const recoveringAgents = new WeakSet<Agent>()
+  const recoveryRequested = new WeakSet<Agent>()
   // Agents inside their `agent/created` dispatch: not registered yet, but already ours to drive.
   const creatingAgents = new WeakSet<Agent>()
   const warnedMissingResume = new WeakSet<Agent>()
@@ -309,7 +312,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   const outputLimits = new WeakMap<ToolExecution, number>()
   ctx.on('tools/pre-execute', (exec, next) => {
-    const maxBytes = visibleOutputLimit(ctx, exec)
+    let maxBytes = visibleOutputLimit(ctx, exec)
+    if (maxBytes === undefined && exec.name === 'job_output' && exec.agent !== undefined) {
+      const id = (exec.arguments as { job_id?: unknown } | null | undefined)?.job_id
+      if (typeof id === 'string') {
+        const entry = callbacksProjection.stateOf(exec.agent.session).callbacks[id]
+        if (entry?.owner === exec.agent.id) maxBytes = entry.outputLimitBytes
+      }
+    }
     if (maxBytes !== undefined) outputLimits.set(exec, maxBytes)
     return next()
   }, { prepend: true })
@@ -348,7 +358,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   // tool result is the model's delivery, so the settlement notice would only
   // repeat it. A wait needs no entry here — the registry reports a settlement
   // that released a live wait as `awaited`, whichever plugin was waiting.
-  const killedByModel = new Set<JobId>()
+  const { killedByModel, releasedReads, suppressedSettlements } = ctx.jobs.completionClaims
 
   // Waits this plugin ended on next-step input whose consuming read has not
   // committed yet. A settlement inside that window is carried by that read's
@@ -356,9 +366,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   // cannot report it `awaited`, because releasing the wait already left the
   // waiter set. One pending claim per released read keeps parallel waits on the
   // same job covered until the last of their reads commits.
-  const releasedReads = new Map<JobId, { pending: number }>()
-  /** A settlement a released read is expected to carry; delivered at once if that read never commits. */
-  const suppressedSettlements = new Map<JobId, SettledEvent>()
   /** A settlement event, the one kind this plugin delivers. */
   type SettledEvent = Extract<JobEvent, { type: 'settled' }>
   const beginReleasedRead = (id: JobId): (() => void) => {
@@ -373,7 +380,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const pending = suppressedSettlements.get(id)
       if (pending === undefined) return
       suppressedSettlements.delete(id)
-      deliverSettlement(pending)
+      const owner = pending.job.owner === undefined ? undefined : ctx.get('agents')?.get(pending.job.owner)
+      if (owner !== undefined && callbacksProjection.stateOf(owner.session).callbacks[id] !== undefined) {
+        void ctx.jobs.runAgentDeliveryTransaction(owner, async () => { await processCallbackEntry(owner, id) })
+          .catch((error: unknown) => { ctx.logger.warn(`tool-jobs: released delivery failed for ${id}: ${String(error)}`) })
+      } else {
+        deliverSettlement(pending)
+      }
     }
   }
 
@@ -424,6 +437,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     // A fresh Agent reserves again, bounding repeated restart wake attempts.
     if (!await flushOwner(owner, jobId)) return
     unflushedWakes.get(owner)?.delete(jobId)
+    // Status may change while the persistence flush is pending.
+    // oxlint-disable-next-line typescript/no-unnecessary-condition
     if (!isCurrentOwner(owner) || owner.status !== 'idle'
       || !isMessageInTarget(callbacksProjection.stateOf(owner.session), messageId, 'next-turn')) return
     markAgentJob(dispatchedInProcess, owner, jobId)
@@ -465,8 +480,22 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (wake && deliveryMode === 'followup') await wakeOwner(owner, entry.jobId, entry.messageId)
   }
 
+  const unavailableAfterRestart = (owner: Agent, entry: JobCallbackEntry): boolean =>
+    entry.inline !== true && (entry.held === undefined || entry.job === undefined)
+    && !ctx.jobs.list(owner.id).some(job => job.id === entry.jobId)
+
+  const unavailableMessage = (message: UserMessage, entry: JobCallbackEntry): UserMessage => ({
+    ...message,
+    content: [{
+      type: 'text',
+      text: entry.held === undefined
+        ? `Background job ${entry.jobId} finished; its output is unavailable after restart.`
+        : `Background job ${entry.jobId} finished; output was retained but cannot be retrieved after restart.`,
+    }],
+  })
+
   const processCallbackEntry = async (owner: Agent, jobId: JobId): Promise<void> => {
-    if (!isCurrentOwner(owner)) return
+    if (!isCurrentOwner(owner) || releasedReads.has(jobId)) return
     const state = callbacksProjection.stateOf(owner.session)
     const entry = state.callbacks[jobId]
     if (entry === undefined || entry.owner !== owner.id || entry.status !== 'pending') return
@@ -502,7 +531,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       case 'intent-only': {
         if (!autoDelivery || isSubagentSession(owner.session) || isArchivedSession(ctx, owner.id)) return
         if (entry.message === undefined) return
-        const message = entry.message
+        const message = unavailableAfterRestart(owner, entry) ? unavailableMessage(entry.message, entry) : entry.message
         const mode = chooseDeliveryMode(owner)
         if (mode === 'followup' && !supportsResume(owner)) return
         try {
@@ -530,24 +559,38 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
 
   const recoverOwnerCallbacks = async (owner: Agent): Promise<void> => {
-    if (recoveringAgents.has(owner) || !isCurrentOwner(owner)) return
+    if (!isCurrentOwner(owner)) return
+    if (recoveringAgents.has(owner)) {
+      recoveryRequested.add(owner)
+      return
+    }
     recoveringAgents.add(owner)
     try {
-      const state = callbacksProjection.stateOf(owner.session)
-      // A fork inherits the parent's inbox, but its jobs remain parent-owned.
-      // Withdraw inherited completion notices before the child can consume them.
-      let removedForeign = false
-      for (const id of state.foreignCallbackIds) {
-        if (isMessageInInbox(state, id)) removedForeign = owner.inbox.remove(id) || removedForeign
-      }
-      if (removedForeign) await ctx.sessions.flush(owner.session)
-      const retryReceipts = [...unflushedReceipts.get(owner) ?? []]
-      const recoverableIds: JobId[] = []
-      for (const entry of Object.values(state.callbacks)) {
-        if (entry.owner === owner.id && entry.status === 'pending') recoverableIds.push(entry.jobId)
-      }
-      if (recoverableIds.length === 0 && retryReceipts.length === 0 && wakeableReceipts(owner).length === 0) return
       await ctx.jobs.runAgentDeliveryTransaction(owner, async () => {
+        const state = callbacksProjection.stateOf(owner.session)
+        // A fork inherits the parent's inbox, but its jobs remain parent-owned.
+        // Withdraw inherited completion notices before the child can consume them.
+        let removedForeign = false
+        for (const id of state.foreignCallbackIds) {
+          if (isMessageInInbox(state, id)) removedForeign = owner.inbox.remove(id) || removedForeign
+        }
+        for (const entry of Object.values(state.callbacks)) {
+          if (entry.owner !== owner.id || entry.status === 'canceled' || entry.consumed || !unavailableAfterRestart(owner, entry)) continue
+          const queued = [...owner.inbox.nextTurn, ...owner.inbox.nextStep].find(message => message.id === entry.messageId)
+          if (queued !== undefined) {
+            const replacement = unavailableMessage(queued, entry)
+            if (JSON.stringify(queued.content) !== JSON.stringify(replacement.content)) {
+              removedForeign = owner.inbox.replace(entry.messageId, replacement) || removedForeign
+            }
+          }
+        }
+        if (removedForeign) await ctx.sessions.flush(owner.session)
+        const retryReceipts = [...unflushedReceipts.get(owner) ?? []]
+        const recoverableIds: JobId[] = []
+        for (const entry of Object.values(state.callbacks)) {
+          if (entry.owner === owner.id && entry.status === 'pending') recoverableIds.push(entry.jobId)
+        }
+        if (recoverableIds.length === 0 && retryReceipts.length === 0 && wakeableReceipts(owner).length === 0) return
         for (const id of retryReceipts) {
           let ok = false
           try {
@@ -567,6 +610,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       })
     } finally {
       recoveringAgents.delete(owner)
+      if (recoveryRequested.delete(owner)) scheduleRecovery(owner)
     }
   }
 
@@ -632,9 +676,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     // A stream longer than the bound cannot fit, so the read stays in the
     // registry. A read whose result makes the notice too long is held for
     // `job_output`, whose result the tool pipeline bounds and spills.
-    const held = inlineBytes > 0 && event.job.output.total <= inlineBytes
-      ? readBody(ctx.jobs.read(event.job.id, event.job.owner)).text
+    const preview = inlineBytes > 0 && event.job.output.total <= inlineBytes
+      ? ctx.jobs.previewRead(event.job.id, event.job.owner)
       : undefined
+    const held = preview === undefined ? undefined : readBody(preview).text
     const inline = held === undefined ? undefined : inlineCompletionNotice(event.job, held, inlineBytes)
     const message = createUserMessage({
       content: [{
@@ -659,9 +704,23 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       message,
       deliveryMode: intendedMode,
       inline: inline !== undefined,
-      ...(held === undefined ? {} : { held }),
+      ...(held === undefined ? {} : { held, job: publicJob(event.job) }),
+      ...(event.job.outputLimitBytes === undefined ? {} : { outputLimitBytes: event.job.outputLimitBytes }),
       createdAt: Date.now(),
     })
+    // Only advance the cursor after the output is in the durable intent. If
+    // advancing fails, withdraw that intent so a later read cannot double it.
+    if (preview !== undefined) {
+      try {
+        ctx.jobs.read(event.job.id, event.job.owner)
+      } catch (error: unknown) {
+        owner.session.append('job/callback', {
+          jobId: event.job.id, owner: event.job.owner, status: 'canceled', messageId: message.id,
+          reason: 'aborted', canceledAt: Date.now(),
+        })
+        throw error
+      }
+    }
     void ctx.jobs.runAgentDeliveryTransaction(owner, async () => {
       await processCallbackEntry(owner, event.job.id)
     }).catch((error: unknown) => {
@@ -669,7 +728,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     })
   }
 
-  ctx.jobs.events.subscribe({ owners: 'scope' }, (event) => {
+  const prepareSettlement = (event: SettledEvent): void => {
+    if (killedByModel.has(event.job.id) || event.awaited) return
+    if (releasedReads.has(event.job.id)) suppressedSettlements.set(event.job.id, event)
+    // This synchronous append precedes job/settled on registries that expose
+    // beforeSettled. Processing waits while a released read still owns output.
+    deliverSettlement(event)
+  }
+  const events = ctx.jobs.events
+  const preparesBeforeJournal = events.beforeSettled !== undefined
+  events.beforeSettled?.({ owners: 'scope' }, prepareSettlement)
+  events.subscribe({ owners: 'scope' }, (event) => {
     if (event.type === 'removed') {
       killedByModel.delete(event.job.id)
       if (event.job.owner !== undefined) {
@@ -693,16 +762,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       return
     }
     if (event.type !== 'settled') return
-    // The model's own kill result and a live waiter's collection both deliver
-    // this settlement; only a settlement no caller collected is held for a
-    // released read that has not committed yet. Holding an already-delivered
-    // settlement would repeat it when that read never commits.
-    if (killedByModel.delete(event.job.id) || event.awaited) return
-    if (releasedReads.has(event.job.id)) {
-      suppressedSettlements.set(event.job.id, event)
-      return
-    }
-    deliverSettlement(event)
+    if (!preparesBeforeJournal) prepareSettlement(event)
+    queueMicrotask(() => { killedByModel.delete(event.job.id) })
   })
 
   ctx.tools.register(defineTool({
@@ -738,6 +799,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }
       const jobs = ctx.jobs
       const agent = exec.agent
+      const entryAtStart = agent === undefined ? undefined : callbacksProjection.stateOf(agent.session).callbacks[id]
+      const restored = agent !== undefined && entryAtStart?.owner === agent.id && entryAtStart.status !== 'canceled'
+        && entryAtStart.held !== undefined && entryAtStart.job !== undefined
+        && !(entryAtStart.inline === true && entryAtStart.consumed)
+        && !jobs.list(agent.id).some(job => job.id === id)
+        ? entryAtStart : undefined
       // A wait this execution ends on next-step input claims the read that
       // follows it: the claim stays open until that read commits, so a
       // settlement landing first is delivered by the result, not a notice.
@@ -747,7 +814,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       let endReleasedRead: (() => void) | undefined
       let releasedBy: string | undefined
       try {
-        if (args.wait === true) {
+        if (args.wait === true && restored === undefined) {
           const input = new AbortController()
           // FIXME: this treats an inbox insertion whose source is `user` as a
           // user steer, but the source only says who authored the message: hooks,
@@ -797,9 +864,16 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             unsubscribe()
           }
         }
-        const body = readBody(jobs.read(id, exec.agent?.id))
+        const body = restored?.job === undefined
+          ? readBody(jobs.read(id, exec.agent?.id))
+          : { text: '', job: {
+            id: restored.job.id, kind: restored.job.kind, label: restored.job.label,
+            status: restored.job.status, startedAt: restored.job.startedAt,
+            ...(restored.job.detail === undefined ? {} : { detail: restored.job.detail }),
+            ...(restored.job.finishedAt === undefined ? {} : { finishedAt: restored.job.finishedAt }),
+          } }
         // This result carries any settlement the released wait suppressed.
-        if (releasedBy !== undefined) suppressedSettlements.delete(id)
+        if (body.job.status !== 'running' && body.job.status !== 'stopping') suppressedSettlements.delete(id)
         if (agent !== undefined) {
           const entry = callbacksProjection.stateOf(agent.session).callbacks[id]
           if (entry !== undefined && entry.owner === agent.id) {
@@ -820,7 +894,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                 reason: 'collected',
                 canceledAt: Date.now(),
               })
-              await flushOwner(agent, id)
+              if (!await flushOwner(agent, id)) {
+                throw new Error(`job ${id}: could not persist output collection; do not treat this read as delivered`)
+              }
               if (entry.held !== undefined) {
                 body.text = `${entry.held}${body.text}`
               }
@@ -893,10 +969,16 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     execute(args, exec) {
       const id = validateJobId(args.job_id)
       const jobs = ctx.jobs
-      const result = jobs.kill(id, exec.agent?.id, args.reason)
-      // The model's own kill is its delivery: the settlement notice would only
-      // repeat what this tool result already said.
-      if (result === 'requested') killedByModel.add(id)
+      // Reserve suppression before invoking a producer that may settle synchronously.
+      killedByModel.add(id)
+      let result: 'requested' | 'already-finished'
+      try {
+        result = jobs.kill(id, exec.agent?.id, args.reason)
+      } catch (error: unknown) {
+        killedByModel.delete(id)
+        throw error
+      }
+      if (result !== 'requested') killedByModel.delete(id)
       // A projection describes current state without consuming pending output.
       const job = publicJob(jobs.get(id, exec.agent?.id))
       return Promise.resolve({

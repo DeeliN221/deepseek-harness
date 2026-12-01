@@ -62,6 +62,8 @@ declare module '@deepseek-ai/dsh-session/types' {
      * @param data - Registration facts plus settlement time, outcome, and producer acknowledgement.
      */
     'job/settled': JobSettledData
+    /** Required marker: settlement preparation failed; delivery may be incomplete. */
+    'job/callback-preparation-failed': { readonly jobId: JobId; readonly owner: SessionId }
   }
 }
 
@@ -296,6 +298,14 @@ export type JobEventListener = (event: JobEvent) => void
 
 /** The registry's event stream. */
 export interface JobEvents {
+  /**
+   * Register a synchronous scoped preparation step before a settlement is journaled.
+   * Implementations lacking this seam may omit it; callbacks then retain legacy ordering.
+   * @param filter - which owners to prepare.
+   * @param listener - receives the latched terminal projection.
+   * @returns disposer that unregisters the listener.
+   */
+  beforeSettled?(filter: JobEventFilter, listener: (event: Extract<JobEvent, { type: 'settled' }>) => void): () => void
   /**
    * Register an effect-scoped listener. Events are dispatched synchronously
    * after the commit they announce; a job's first event is `registered`, and

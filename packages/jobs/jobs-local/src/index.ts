@@ -183,6 +183,8 @@ export class LocalJobRegistry extends JobRegistry {
    */
   private readonly layers = new ScopedLayers<JobLayer>(() => new JobLayer(), () => {})
   private readonly hub: JobEventHub
+  private readonly prepareLayers = new ScopedLayers<JobLayer>(() => new JobLayer(), () => {})
+  private readonly prepareHub: JobEventHub
   /** Owner agents with attached scope cleanup, mapped to the exact disposer. */
   private ownerCleanups = new Map<Agent, () => Promise<void> | void>()
   /** Service context used by detached settlement continuations and teardown. */
@@ -198,6 +200,7 @@ export class LocalJobRegistry extends JobRegistry {
     this.pumpPollMs = resolved.pumpPollMs
     this.selfCtx = ctx
     this.hub = new JobEventHub(this.layers, (message) => { ctx.logger.warn(message) })
+    this.prepareHub = new JobEventHub(this.prepareLayers, (message) => { ctx.logger.warn(message) })
     ctx.effect(() => () => this.disposeAll(), 'jobs teardown')
   }
 
@@ -209,6 +212,9 @@ export class LocalJobRegistry extends JobRegistry {
     const registrar = this.ctx
     return {
       subscribe: (filter, listener) => this.hub.subscribe(registrar, filter, listener),
+      beforeSettled: (filter, listener) => this.prepareHub.subscribe(registrar, filter, (event) => {
+        if (event.type === 'settled') listener(event)
+      }),
     }
   }
 
@@ -331,6 +337,13 @@ export class LocalJobRegistry extends JobRegistry {
 
   read(id: JobId, caller?: SessionId): JobRead {
     return this.readJob(this.expect(id, caller))
+  }
+
+  override previewRead(id: JobId, caller?: SessionId): JobRead {
+    const job = this.expect(id, caller)
+    const read = job.ring.readFrom(job.modelCursor)
+    const result = isTerminal(job.status) && !job.resultDelivered ? job.result : undefined
+    return { chunks: read.chunks, lossy: read.lossy, ...result !== undefined ? { result } : {}, job: this.view(job) }
   }
 
   readAt(id: JobId, from: number, caller?: SessionId): JobOutputRead {
@@ -629,16 +642,32 @@ export class LocalJobRegistry extends JobRegistry {
     job.state.progress = undefined
     job.result = outcome.result
     job.finishedAt = Date.now()
-    this.recordSessionEvent(job, {
-      finishedAt: job.finishedAt, status: outcome.status, cause, producerReported,
-      ...job.detail !== undefined ? { detail: job.detail } : {},
-    })
+    const waitResolvers = [...job.waitResolvers]
+    const prepared = this.prepareHub.emit({ type: 'settled', job: this.view(job), cause, awaited: waitResolvers.length > 0 }, job.owner)
+    let mayJournal = prepared
+    if (!prepared && job.owner !== undefined) {
+      try {
+        // The marker makes missing callback preparation explicit before the
+        // terminal record; older readers fail closed on this required event.
+        job.owner.session.append('job/callback-preparation-failed', { jobId: job.id, owner: job.owner.id })
+        mayJournal = true
+      } catch (error: unknown) {
+        this.selfCtx.logger.warn(`jobs: preparation failure marker could not be recorded for ${job.id}: ${String(error)}`)
+      }
+    }
+    if (mayJournal) {
+      this.recordSessionEvent(job, {
+        finishedAt: job.finishedAt, status: outcome.status, cause, producerReported,
+        ...job.detail !== undefined ? { detail: job.detail } : {},
+      })
+    } else {
+      this.selfCtx.logger.warn(`jobs: settlement journal omitted after preparation failure for ${job.id}`)
+    }
     // Settlement ends the stream: trim to the settled cap before any observer
     // reads the terminal projection, but never below the bytes the model
     // cursor has not consumed. A job that finishes before its first model
     // read keeps everything the live cap retained until that read.
     job.ring.trim(Math.max(this.settledRetainBytes, job.ring.total - job.modelCursor))
-    const waitResolvers = [...job.waitResolvers]
     job.waitResolvers.clear()
     for (const resolveWait of waitResolvers) resolveWait()
     job.markSettled()

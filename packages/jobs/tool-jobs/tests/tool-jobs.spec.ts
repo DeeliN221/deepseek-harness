@@ -882,6 +882,31 @@ describe('tool-owned UI presentation (presentCall)', () => {
 })
 
 describe('completion notices across scoped mounts', () => {
+  it('shares model-kill suppression with an overlapping scoped mount', async () => {
+    const { ctx } = await setup()
+    const standing = createScope(ctx, {})
+    await standing.ctx.plugin(ToolJobs)
+    const agentKey = {}
+    const agentScope = createScope(ctx, agentKey)
+    bindScopeParent(agentKey, scopeOf(standing.ctx) as object)
+    const inject = vi.fn()
+    const owner = await fakeAgent(ctx, 'overlapping-kill', { inject })
+    await detachAgent(owner)
+    Object.assign(owner, { ctx: agentScope.ctx })
+    const dispose = await ctx.agents.register(owner)
+    try {
+      const p = producer({ owner: owner.id })
+      const id = ctx.jobs.start(p.spec)
+      await call(ctx, 'job_kill', { job_id: id }, owner)
+      p.settle({ status: 'killed' })
+      await tick()
+      expect(inject).not.toHaveBeenCalled()
+      expect(owner.session.snapshotEvents().some(event => event.type === 'job/callback')).toBe(false)
+    } finally {
+      await dispose()
+    }
+  })
+
   /**
    * Two agent presets mounting `tool-jobs` over ONE host registry: each mount
    * subscribes with `{ owners: 'scope' }`, which the registry files into the
@@ -1669,6 +1694,56 @@ describe('released waits crossed by a settlement', () => {
     return { p, id, pending }
   }
 
+  it('does not deliver a held notice after another read collects the terminal result', async () => {
+    const { ctx, owner, inject } = await releaseSetup()
+    const p = producer({ owner: owner.id })
+    const id = ctx.jobs.start(p.spec)
+    const gate = Promise.withResolvers<undefined>()
+    const registered = Promise.withResolvers<undefined>()
+    const originalWait = ctx.jobs.wait.bind(ctx.jobs)
+    vi.spyOn(ctx.jobs, 'wait').mockImplementation(async (...args) => {
+      registered.resolve(undefined)
+      try { return await originalWait(...args) } catch (error) { await gate.promise; throw error }
+    })
+    const waiting = call(ctx, 'job_output', { job_id: id, wait: true }, owner)
+    await registered.promise
+    insertNextStep(ctx, owner, 'RELEASE_INPUT')
+    p.settle({ status: 'completed', result: 'collected once' })
+    await tick()
+    const other = text(await call(ctx, 'job_output', { job_id: id }, owner))
+    expect(other).toContain('collected once')
+    gate.resolve(undefined)
+    await waiting
+    await tick()
+    expect(inject).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
+  })
+
+  it('shares a released-read claim across overlapping tool-jobs mounts', async () => {
+    const { ctx } = await setup({ completionDelivery: 'quiet' })
+    const standing = createScope(ctx, {})
+    await standing.ctx.plugin(ToolJobs, { completionDelivery: 'quiet' })
+    const agentKey = {}
+    const agentScope = createScope(ctx, agentKey)
+    bindScopeParent(agentKey, scopeOf(standing.ctx) as object)
+    const inject = vi.fn()
+    const owner = await fakeAgent(ctx, 'overlapping-read', { inject })
+    await detachAgent(owner)
+    Object.assign(owner, { ctx: agentScope.ctx })
+    const dispose = await ctx.agents.register(owner)
+    try {
+      const { p, pending } = await awaitingRead(ctx, owner)
+      p.settle({ status: 'completed', result: 'final output' })
+      insertNextStep(ctx, owner, 'RELEASE_INPUT')
+      expect(text(await pending)).toContain('final output')
+      await tick()
+      expect(inject).not.toHaveBeenCalled()
+    } finally {
+      await dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('delivers a settlement through the released read that is about to carry it, with no notice', async () => {
     const { ctx, owner, inject } = await releaseSetup()
     try {
@@ -1861,6 +1936,20 @@ it('withdraws a delivered notice on manual collection when output was never held
   expect(text(await call(ctx, 'job_output', { job_id: id }, owner))).toContain('x'.repeat(100))
   expect(remove).toHaveBeenCalledWith(queued.id)
   expect(owner.inbox.nextStep).toHaveLength(0)
+})
+
+it('does not report output delivered when collection flush fails', async () => {
+  const { ctx } = await setup()
+  const owner = await fakeAgent(ctx, 'collection-flush-failure', { inject: vi.fn() })
+  const p = producer({ owner: owner.id, label: 'bounded', outputLimitBytes: 140 })
+  const id = ctx.jobs.start(p.spec)
+  p.append('x'.repeat(1000))
+  p.settle({ status: 'completed' })
+  await tick()
+  vi.spyOn(ctx.sessions, 'flush').mockResolvedValue(false)
+  const result = await call(ctx, 'job_output', { job_id: id }, owner)
+  expect(result.isError).toBe(true)
+  expect(text(result)).not.toContain('x'.repeat(10))
 })
 
 it('collects non-inline held output once without duplicating its receipt or withdrawing consumed input', async () => {

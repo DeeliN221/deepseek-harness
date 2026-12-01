@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import LlmRuntime, { createUserMessage, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createUserMessage, type StreamChunk, type ToolCallId } from '@deepseek-ai/dsh-llm'
+import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import SessionStore, { type Session, type SessionId } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -16,7 +17,7 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { JobId, JobOutcome, JobSpec } from '@deepseek-ai/dsh-jobs'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
-import type {} from '../src/callback-projection.ts'
+import { jobCallbackProjectionDefinition } from '../src/callback-projection.ts'
 import { ScriptedAdapter } from './scripted-adapter.ts'
 
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 10))
@@ -54,7 +55,7 @@ function makeProducer(owner: SessionId, label = 'bg task') {
       }),
     }),
   }
-  return { spec, settle: (outcome: JobOutcome) => settle(outcome) }
+  return { spec, settle: (outcome: JobOutcome) => { settle(outcome) } }
 }
 
 async function mount(root: string, script: StreamChunk[][], withJobs: boolean): Promise<Context> {
@@ -101,6 +102,112 @@ afterEach(() => {
 })
 
 describe('real Native AgentLoop with JSONL persistence', () => {
+  it.each(['small', 'large', 'held', 'held-confirmed'] as const)('recovers a real flushed %s output prefix', async (size) => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-tool-jobs-precommit-'))
+    const coldRoot = await mkdtemp(join(tmpdir(), 'dsh-tool-jobs-precommit-cold-'))
+    const id = brandString<SessionId>('callback-before-settle')
+    const first = await mount(root, [textChunks('original delivery')], true)
+    let second: Context | undefined
+    try {
+      const handle = await first.agents.create({ sessionId: id, agentOptions })
+      const p = makeProducer(id, 'prefix crash')
+      const start = p.spec.run.bind(p.spec)
+      if (size !== 'small') p.spec.run = (job) => { job.append('x'.repeat(size === 'large' ? 3000 : 1000)); return start(job) }
+      if (size === 'held' || size === 'held-confirmed') p.spec.outputLimitBytes = 140
+      const jobId = first.jobs.start(p.spec)
+      p.settle({ status: 'completed', result: 'preserved result' })
+      await waitFor(() => view(handle.agent).turnEnds() === 1)
+      expect(await first.sessions.flush(handle.agent.session)).toBe(true)
+      const names = await readdir(root, { recursive: true })
+      const relative = names.find(name => name.endsWith('.jsonl') && name.includes(`/${id}/`))
+      expect(relative).toBeDefined()
+      const lines = (await readFile(join(root, relative!), 'utf8')).trimEnd().split('\n')
+      const index = lines.findIndex(line => (JSON.parse(line) as { type: string }).type === 'job/callback')
+      const settled = lines.findIndex(line => (JSON.parse(line) as { type: string }).type === 'job/settled')
+      expect(index).toBeGreaterThan(0)
+      expect(settled).toBeGreaterThan(index)
+      const receipt = lines.findIndex(line => (JSON.parse(line) as { type: string }).type === 'job/callback-delivered')
+      if (size === 'held-confirmed') expect(receipt).toBeGreaterThan(settled)
+      const end = size === 'held-confirmed' ? receipt : index
+      const prefix = `${lines.slice(0, end + 1).join('\n')}\n`
+      await handle.dispose()
+      await first.fiber.dispose()
+      await cp(root, coldRoot, { recursive: true })
+      await writeFile(join(coldRoot, relative!), prefix)
+      second = await mount(coldRoot, [textChunks('recovered delivery')], true)
+      const restored = await second.agents.resume({ resumeSessionId: id, agentOptions })
+      await waitFor(() => view(restored.agent).turnEnds() === 1)
+      const notices = restored.agent.session.snapshotEvents().filter(event => event.type === 'user/message'
+        && event.data.source.kind === 'tool-jobs' && event.data.source.jobId === jobId)
+      expect(notices).toHaveLength(1)
+      if (size === 'small') expect(JSON.stringify(notices[0])).toContain('preserved result')
+      else if (size === 'large') {
+        expect(JSON.stringify(notices[0])).toContain('output is unavailable after restart')
+        expect(JSON.stringify(notices[0])).not.toContain('Read its output with job_output')
+      } else {
+        expect(JSON.stringify(notices[0])).toContain('job_output')
+        const result = await executeToolFixture(second, {
+          signal: new AbortController().signal, callId: brandString<ToolCallId>('held-cold-read'),
+          name: 'job_output', arguments: { job_id: jobId, wait: true }, agent: restored.agent,
+        })
+        const output = result.content.filter(block => block.type === 'text').map(block => block.text).join('')
+        expect(output).toContain('x'.repeat(10))
+        expect(Buffer.byteLength(output)).toBeLessThanOrEqual(140)
+        const again = await executeToolFixture(second, {
+          signal: new AbortController().signal, callId: brandString<ToolCallId>('held-cold-repeat'),
+          name: 'job_output', arguments: { job_id: jobId }, agent: restored.agent,
+        })
+        expect(again.isError).toBe(true)
+      }
+    } finally {
+      await second?.fiber.dispose()
+      await first.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+      await rm(coldRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('reopens a durable preparation failure marker before its settlement', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-tool-jobs-prepare-failure-'))
+    const id = brandString<SessionId>('prepare-failure-cold')
+    const first = await mount(root, [], true)
+    let second: Context | undefined
+    try {
+      const handle = await first.agents.create({ sessionId: id, agentOptions })
+      const session = handle.agent.session
+      const original = session.append.bind(session)
+      const spy = vi.spyOn(session, 'append').mockImplementation(((type: Parameters<Session['append']>[0], data: Parameters<Session['append']>[1]) => {
+        if (type === 'job/callback') throw new Error('injected prepare failure')
+        return original(type, data)
+      }) as Session['append'])
+      const p = makeProducer(id)
+      const jobId = first.jobs.start(p.spec)
+      p.settle({ status: 'completed', result: 'not consumed' })
+      await waitFor(() => session.snapshotEvents().some(event => event.type === 'job/settled' && event.data.jobId === jobId))
+      expect(first.jobs.read(jobId, id).result).toBe('not consumed')
+      expect(await first.sessions.flush(session)).toBe(true)
+      spy.mockRestore()
+      await handle.dispose()
+      await first.fiber.dispose()
+      second = await mount(root, [], false)
+      const reader = await second.sessionPersistence.open(id, 'read')
+      try {
+        const stored = await reader.read()
+        const marker = stored.events.findIndex(event => event.type === 'job/callback-preparation-failed' && event.data.jobId === jobId)
+        const settled = stored.events.findIndex(event => event.type === 'job/settled' && event.data.jobId === jobId)
+        expect(marker).toBeGreaterThanOrEqual(0)
+        expect(settled).toBeGreaterThan(marker)
+      } finally { await reader.close() }
+      const projection = await second.sessionProjections.register(jobCallbackProjectionDefinition)
+      const resumed = await second.agents.resume({ resumeSessionId: id, agentOptions })
+      expect(projection.stateOf(resumed.agent.session).preparationFailures).toContain(jobId)
+    } finally {
+      await second?.fiber.dispose()
+      await first.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('removes an inherited parent-owned callback from a real fork inbox', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-tool-jobs-fork-'))
     const ctx = await mount(root, [textChunks('parent completed')], true)
@@ -167,6 +274,7 @@ describe('real Native AgentLoop with JSONL persistence', () => {
     const ctx = await mount(root, [textChunks('woken')], true)
     let mode: 'false' | 'throw' | 'real' = 'false'
     let attempts = 0
+    // oxlint-disable-next-line typescript/unbound-method -- invoked explicitly with the original receiver
     const realFlush = SessionStore.prototype.flush
     vi.spyOn(SessionStore.prototype, 'flush').mockImplementation(async function (this: SessionStore, session: Session) {
       attempts += 1
@@ -188,7 +296,7 @@ describe('real Native AgentLoop with JSONL persistence', () => {
       expect(v.turnStarts()).toBe(0)
       expect(v.receipts()).toBe(0)
 
-      const retry = () => emitAgentEvent(ctx, agent, 'agent/inbox/inserted', { message: notice })
+      const retry = () => { emitAgentEvent(ctx, agent, 'agent/inbox/inserted', { message: notice }) }
       mode = 'throw'
       const beforeThrow = attempts
       retry()
@@ -267,6 +375,7 @@ describe('real Native AgentLoop with JSONL persistence', () => {
       writerClosed = true
       ctxB = await mount(root, [textChunks('recovered lane')], true)
       let failFirst = true
+      // oxlint-disable-next-line typescript/unbound-method -- invoked explicitly with the original receiver
       const realFlush = SessionStore.prototype.flush
       vi.spyOn(SessionStore.prototype, 'flush').mockImplementation(async function (this: SessionStore, session: Session) {
         if (session.id === id && failFirst) {
@@ -296,7 +405,7 @@ describe('real Native AgentLoop with JSONL persistence', () => {
     }
   })
 
-  it.each(['intent', 'inbox', 'consumed', 'confirmed'] as const)(
+  it.each(['intent', 'inbox', 'consumed', 'confirmed', 'unavailable', 'unavailable-inbox', 'unavailable-confirmed'] as const)(
     'recovers the %s durable prefix on real resume without another message',
     async (kind) => {
       const root = await mkdtemp(join(tmpdir(), 'dsh-tool-jobs-native-'))
@@ -309,7 +418,7 @@ describe('real Native AgentLoop with JSONL persistence', () => {
         const handle = await ctxA.agents.create({ sessionId: id, agentOptions })
         const jobId = brandString<JobId>(`job-${kind}`)
         const message = createUserMessage({
-          content: [{ type: 'text', text: `notice ${kind}` }],
+          content: [{ type: 'text', text: kind.startsWith('unavailable') ? 'Read its output with job_output' : `notice ${kind}` }],
           source: { kind: 'tool-jobs', form: 'notice', summary: 'done', jobId },
         })
         handle.agent.session.append('job/callback', {
@@ -318,12 +427,14 @@ describe('real Native AgentLoop with JSONL persistence', () => {
           status: 'pending',
           message,
           deliveryMode: 'followup',
-          inline: true,
+          inline: !kind.startsWith('unavailable'),
           createdAt: Date.now(),
         })
-        if (kind === 'inbox' || kind === 'confirmed') handle.agent.send(message, 'next-turn', false)
+        if (kind === 'inbox' || kind === 'confirmed' || kind === 'unavailable-inbox' || kind === 'unavailable-confirmed') {
+          handle.agent.send(message, 'next-turn', false)
+        }
         if (kind === 'consumed') handle.agent.session.append('user/message', message, { surfaceOp: 'append' })
-        if (kind === 'confirmed') {
+        if (kind === 'confirmed' || kind === 'unavailable-confirmed') {
           handle.agent.session.append('job/callback-delivered', {
             jobId,
             owner: id,
@@ -356,9 +467,14 @@ describe('real Native AgentLoop with JSONL persistence', () => {
           await waitFor(() => v.turnEnds() === 1)
           expect(v.turnStarts()).toBe(1)
           expect(v.receipts()).toBe(1)
-          expect(v.inserts(message.id)).toBe(1)
+          expect(v.inserts(message.id)).toBe(kind === 'unavailable-inbox' || kind === 'unavailable-confirmed' ? 2 : 1)
         }
         expect(v.notices(message.id)).toBe(1)
+        if (kind.startsWith('unavailable')) {
+          const restoredNotice = restored.agent.session.snapshotEvents().find(event => event.type === 'user/message' && event.data.id === message.id)
+          expect(JSON.stringify(restoredNotice)).toContain('output is unavailable after restart')
+          expect(JSON.stringify(restoredNotice)).not.toContain('Read its output with job_output')
+        }
         expect(v.humans()).toBe(0)
       } finally {
         await ctxB?.fiber.dispose()
