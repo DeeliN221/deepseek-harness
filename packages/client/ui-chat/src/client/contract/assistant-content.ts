@@ -28,22 +28,27 @@ export function isReplyText(text: string): boolean {
 export function hasAssistantReplyContent(blocks: readonly AssistantBlock[]): boolean {
   return blocks.some((block) => {
     if (block.kind === 'reasoning' || block.kind === 'tool-call') return false
-    if (block.kind === 'text') return block.text.trim() !== ''
+    if (block.kind === 'text') return isReplyText(block.text)
     return true
   })
 }
 
 /**
- * Test whether Assistant blocks contain a user-facing reply that Chat should
- * render. Unlike `hasAssistantReplyContent`, a `NO_REPLY` sentinel or blank
- * text does not count, so a silent self-check row stays out of the transcript.
+ * Test whether one Assistant message is only the silent-turn sentinel. Such a
+ * self-check reply carries no user-facing content: blank text, reasoning, and
+ * Tool protocol material around the sentinel do not make the row visible, but
+ * any non-text artifact or prose does.
  * @param blocks - Assistant content blocks.
- * @returns whether the blocks contain a rendered reply.
+ * @returns whether the message is a sentinel-only reply.
  */
-export function hasVisibleAssistantReply(blocks: readonly AssistantBlock[]): boolean {
-  return blocks.some((block) => {
-    if (block.kind === 'reasoning' || block.kind === 'tool-call') return false
-    if (block.kind === 'text') return isReplyText(block.text)
-    return true
-  })
+export function isSilentReply(blocks: readonly AssistantBlock[]): boolean {
+  let sentinel = false
+  for (const block of blocks) {
+    if (block.kind === 'reasoning' || block.kind === 'tool-call') continue
+    if (block.kind !== 'text') return false
+    const trimmed = block.text.trim()
+    if (trimmed === SILENT_REPLY_SENTINEL) sentinel = true
+    else if (trimmed !== '') return false
+  }
+  return sentinel
 }

@@ -14,7 +14,7 @@ import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import { launchWebScaffold, seedSession, watchConsole, type WebScaffold } from './scaffold.ts'
-import { newEnglishPage, WEB_FIXTURE_TIME } from './support.ts'
+import { expandOwningTurnProcess, newEnglishPage, WEB_FIXTURE_TIME } from './support.ts'
 
 const SEED_ID = 'w4-silent-turn-guard'
 const FIRST_ANSWER = 'W4_FIRST_ANSWER'
@@ -32,6 +32,7 @@ const SENTINEL_ID = '00000000-0000-4000-9000-000000000005'
 const TOOL_ANSWER_ID = '00000000-0000-4000-9000-000000000006'
 const GOAL_ANSWER_ID = '00000000-0000-4000-9000-000000000007'
 const TOOL_CALL_ID = 'call_w4_silent_echo'
+const TOOL_RESULT_ID = '00000000-0000-4000-9000-000000000008'
 
 function message(source: unknown, text: string, id: string): Record<string, unknown> {
   return { id, role: 'user', content: [{ type: 'text', text }], source }
@@ -100,18 +101,21 @@ function seedLog(): string {
       data: {
         turn: 3, step: 1,
         message: {
-          id: GOAL_ANSWER_ID, role: 'user',
-          content: [{ type: 'tool-result', toolCallId: TOOL_CALL_ID, content: [{ type: 'text', text: 'w4\n' }], isError: false }],
+          id: TOOL_RESULT_ID, role: 'tool', toolCallId: TOOL_CALL_ID,
+          content: [{ type: 'text', text: 'w4\n' }],
           source: { kind: 'tool', callId: TOOL_CALL_ID },
         },
       },
     }),
-    at(23, {
+    at(23, { type: 'step/end', data: { turn: 3, step: 1 } }),
+    // The reply after a Tool result opens its own step in real AgentLoop order.
+    at(24, { type: 'step/start', data: { turn: 3, step: 2 } }),
+    at(25, {
       type: 'assistant/message', surfaceOp: 'append',
-      data: { turn: 3, step: 1, stream: [], message: assistant([{ type: 'text', text: GOAL_ANSWER }], GOAL_ANSWER_ID) },
+      data: { turn: 3, step: 2, stream: [], message: assistant([{ type: 'text', text: GOAL_ANSWER }], GOAL_ANSWER_ID) },
     }),
-    at(24, { type: 'step/end', data: { turn: 3, step: 1 } }),
-    at(25, { type: 'turn/end', data: { turn: 3, reason: { kind: 'completed' } } }),
+    at(26, { type: 'step/end', data: { turn: 3, step: 2 } }),
+    at(27, { type: 'turn/end', data: { turn: 3, reason: { kind: 'completed' } } }),
   ].join('\n')
 }
 
@@ -169,12 +173,20 @@ describe('web e2e: silent turn-guard round leaves no Chat footprint', () => {
     await mkdir(join(EVIDENCE, 'screenshots'), { recursive: true })
     scaffold = await launchWebScaffold({})
     await seedSession(scaffold, seedLog(), SEED_ID)
-    browser = await chromium.launch()
+    // A machine whose downloaded Chromium differs from this Playwright build
+    // may point the launch at its installed binary without changing the case.
+    browser = await chromium.launch(process.env.DSH_W4_CHROMIUM === undefined
+      ? {}
+      : { executablePath: process.env.DSH_W4_CHROMIUM })
     page = await newEnglishPage(browser)
     console = watchConsole(page)
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
+    // The first row is the seeded workspace group; its session row follows.
     await page.locator('[role="treeitem"]').first().click()
+    const sessionRow = page.locator('[role="treeitem"]').nth(1)
+    await sessionRow.waitFor({ timeout: 15_000 })
+    await sessionRow.click()
     await page.getByText(FIRST_ANSWER, { exact: true }).waitFor({ timeout: 30_000 })
   }, 180_000)
 
@@ -196,7 +208,6 @@ describe('web e2e: silent turn-guard round leaves no Chat footprint', () => {
         expect(group.sentinelText, `${String(width)} ${theme} sentinel row`).toBe(false)
         expect(group.firstAnswer).toBe(true)
         expect(group.goalAnswer).toBe(true)
-        expect(group.toolEcho).toBe(true)
         expect(group.toolCards, `${String(width)} ${theme} Tool card`).toBe(1)
         expect(group.triggers, `${String(width)} ${theme} goal trigger`).toBe(1)
         expect(group.overflowX, `${String(width)} ${theme} horizontal overflow`).toBe(false)
@@ -204,6 +215,12 @@ describe('web e2e: silent turn-guard round leaves no Chat footprint', () => {
       }
     }
     await writeFile(join(EVIDENCE, 'page-facts.json'), `${JSON.stringify(facts, null, 2)}\n`)
+    // The tool-call step's reply sits inside the folded work details, not
+    // hidden by this change: the product's own disclosure must reveal it.
+    const toolCard = page.locator('[data-chat-turn="3"] [data-chat-flow-kind="tool-call"]').first()
+    await expandOwningTurnProcess(page, toolCard)
+    await page.getByText(TOOL_ECHO, { exact: false }).first().waitFor({ timeout: 10_000 })
+    await writeFile(join(EVIDENCE, 'expanded-tool-echo.txt'), await page.evaluate(() => document.body.innerText))
     expect(console.pageErrors).toEqual([])
     expect(console.warnings).toEqual([])
   }, 120_000)

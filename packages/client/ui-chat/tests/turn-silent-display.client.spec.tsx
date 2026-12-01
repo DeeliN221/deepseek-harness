@@ -434,6 +434,58 @@ describe('silent Turn display', () => {
     expect(view.getByRole('button', { name: completedFooter })).toBeDefined()
   })
 
+  it('keeps a reasoning-only settled step visible and hides reasoning around the sentinel', () => {
+    const reasoningOnly = renderSeats([
+      at(1, 'turn/start', { turn: 1 }),
+      userEvent(2, 'think about it'),
+      at(3, 'step/start', { turn: 1, step: 1 }),
+      assistantEvent(4, 1, 1, [{ type: 'reasoning', text: 'THINKING_ONLY' }]),
+      at(5, 'step/end', { turn: 1, step: 1 }),
+      at(6, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ])
+    expect(reasoningOnly.visibilityOf('assistant-step')).toBe('visible')
+
+    const silent = renderSeats([
+      ...silentGuardTurn(1, 1).slice(0, 5),
+      assistantEvent(6, 1, 1, [
+        { type: 'reasoning', text: 'SELF_CHECK_THINKING' },
+        { type: 'text', text: 'NO_REPLY' },
+      ]),
+      at(7, 'step/end', { turn: 1, step: 1 }),
+      at(8, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ])
+    expect(silent.order()).toEqual([])
+    expect(silent.visibilityOf('assistant-step')).toBe('hidden')
+    expect(silent.queryByText('SELF_CHECK_THINKING')).toBeNull()
+    expect(silent.queryByText('NO_REPLY')).toBeNull()
+  })
+
+  it('keeps an interrupted sentinel assistant visible', () => {
+    const view = renderSeats([
+      at(1, 'turn/start', { turn: 1 }),
+      userEvent(2, 'interrupt me'),
+      at(3, 'step/start', { turn: 1, step: 1 }),
+      at(4, 'assistant/message', {
+        turn: 1, step: 1, interrupted: true,
+        message: {
+          id: MessageId('a-interrupted'), role: 'assistant',
+          content: [{ type: 'text', text: 'NO_REPLY' }],
+          source: { kind: 'model', provider: 'deepseek', model: 'deepseek-chat' },
+        },
+        stream: [],
+      }, { surfaceOp: 'append' }),
+      at(5, 'step/end', { turn: 1, step: 1 }),
+      at(6, 'turn/end', { turn: 1, reason: { kind: 'interrupted' } }),
+    ])
+    expect(view.visibilityOf('assistant-step')).toBe('visible')
+  })
+
+  it('keeps an open guard Turn footer while its reply settles', () => {
+    const view = renderSeats(silentGuardTurn().slice(0, 7))
+    expect(view.visibilityOf('turn-process')).toBe('visible')
+    expect(view.visibilityOf('turn-tail')).toBeUndefined()
+  })
+
   it('reveals the footer again when a later Tool result settles the silent Turn', () => {
     const view = renderSeats(silentGuardTurn())
     expect(view.order()).toEqual([])
