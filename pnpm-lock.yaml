@@ -15318,6 +15318,22 @@ importers:
         specifier: workspace:*
         version: link:../../util/timeout
 
+  packages/release/release-ledger:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+
+  packages/release/release-switcher:
+    dependencies:
+      '@deepseek-ai/dsh-release-ledger':
+        specifier: workspace:*
+        version: link:../release-ledger
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+
   packages/sandbox/sandbox:
     dependencies:
       '@deepseek-ai/dsh-util-values':
