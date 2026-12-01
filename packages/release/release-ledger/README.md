@@ -1,6 +1,6 @@
 ---
 description: "Identity, profile digests, device allowlist subsets, and the switch ledger that let two DSH installs prove they run the same release set."
-kind: "package-library"
+kind: "package-reference"
 ---
 
 # @deepseek-ai/dsh-release-ledger

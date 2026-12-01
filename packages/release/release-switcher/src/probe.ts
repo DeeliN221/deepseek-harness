@@ -39,7 +39,7 @@ export interface ProbeOptions {
 }
 
 /** A 2x2 PNG, small enough that a slow ring buffer cannot be blamed for a failure. */
-const TINY_PNG = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAACCAYAAACZgbYnAAAAEklEQVR42mP8z8BQz0AEYBxVSFUFAG0lA/9b3l0WAAAAAElFTkSuQmCC', 'base64'))
+export const TINY_PNG = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAACCAYAAACZgbYnAAAAEklEQVR42mP8z8BQz0AEYBxVSFUFAG0lA/9b3l0WAAAAAElFTkSuQmCC', 'base64'))
 
 /** Matches one preload combo URL the page asks the browser to fetch. */
 const COMBO_URL = /"((?:plugins\/\?\?)[^"]+)"/gu
@@ -49,7 +49,7 @@ const COMBO_URL = /"((?:plugins\/\?\?)[^"]+)"/gu
  * @param header - the response's `set-cookie` value.
  * @returns `name=value`, or `null` when the response set no cookie.
  */
-function cookieOf(header: string | null): string | null {
+export function cookieOf(header: string | null): string | null {
   if (header === null || header === '') return null
   const first = header.split(';')[0]?.trim() ?? ''
   return first === '' ? null : first

@@ -24,6 +24,8 @@ export interface SystemdRuntimeOptions {
   readonly unitPath: string
   /** Unit name systemctl addresses, such as `dsh`. */
   readonly unitName: string
+  /** `user` for a `systemctl --user` unit, `system` for a machine unit; defaults to `user`. */
+  readonly scope?: 'user' | 'system'
   /** Launcher path inside a set root; defaults to `<setRoot>/dsh-launch`. */
   readonly launcher?: (setRoot: string) => string
   /** Command runner, injected so a test never touches a real service manager. */
@@ -53,7 +55,7 @@ function defaultLauncher(setRoot: string): string {
  * @param path - absolute file to replace.
  * @param content - complete new content.
  */
-async function replaceFile(path: string, content: string): Promise<void> {
+export async function replaceFile(path: string, content: string): Promise<void> {
   const temporary = join(dirname(path), `.${process.pid}-${Date.now()}.unit.tmp`)
   let mode = 0o644
   try {
@@ -68,6 +70,72 @@ async function replaceFile(path: string, content: string): Promise<void> {
   } catch (error) {
     await unlink(temporary).catch(() => undefined)
     throw error
+  }
+}
+
+/** Everything activating one set needs from the device. */
+export interface UnitActivationOptions {
+  /** Absolute path of the unit file that decides which build starts. */
+  readonly unitPath: string
+  /** `user` for a `systemctl --user` unit, `system` for a machine unit. */
+  readonly scope: 'user' | 'system'
+  /** Command runner, injected so a test never touches a service manager. */
+  readonly run: CommandRunner
+  /** Launcher path inside a set root; defaults to `<setRoot>/dsh-launch`. */
+  readonly launcher?: (setRoot: string) => string
+}
+
+/**
+ * Point one unit at a release set and reload the service manager.
+ *
+ * The file is rewritten atomically and read back before the reload. A reload the
+ * manager refuses is undone by writing the previous content back: a unit left
+ * pinned at the target while the switch is recorded as failed would move the
+ * device on the next unrelated restart, outside any ledger entry.
+ * @param options - unit path, scope, and the injected command runner.
+ * @param target - set to pin the unit at.
+ * @throws Error when the unit carries no pin, when the write does not verify, or when the reload fails.
+ */
+export async function activateUnit(options: UnitActivationOptions, target: SwitchTarget): Promise<void> {
+  const launcher = options.launcher ?? defaultLauncher
+  const pin: UnitPin = { binPath: launcher(target.setRoot), conditionPath: launcher(target.setRoot) }
+  const current = await readFile(options.unitPath, 'utf8')
+  const next = rewriteUnit(current, pin)
+  await replaceFile(options.unitPath, next)
+  assertPinned(await readFile(options.unitPath, 'utf8'), pin)
+  const scope = options.scope === 'user' ? ['--user'] : []
+  const reload = await options.run('systemctl', [...scope, 'daemon-reload'])
+  if (reload.code === 0) return
+  const detail = reload.stderr.trim() || reload.stdout.trim() || `exit ${reload.code}`
+  let undo = 'the unit was put back'
+  try {
+    await restoreUnit(options, current)
+  } catch (error) {
+    undo = `the unit could not be put back: ${error instanceof Error ? error.message : String(error)}`
+  }
+  throw new Error(`daemon-reload failed: ${detail}; ${undo}`)
+}
+
+/**
+ * Put a unit back the way it was and reload the manager.
+ *
+ * This is what makes a refused restart tell the truth: a unit left pinned at the
+ * target while the switch is recorded as failed would move the device on the
+ * next unrelated restart, outside any ledger entry.
+ * @param options - unit path, scope, and the injected command runner.
+ * @param text - the unit content to restore.
+ * @throws Error when the manager refuses the reload.
+ */
+export async function restoreUnit(
+  options: { readonly unitPath: string; readonly scope: 'user' | 'system'; readonly run: CommandRunner },
+  text: string,
+): Promise<void> {
+  await replaceFile(options.unitPath, text)
+  const scope = options.scope === 'user' ? ['--user'] : []
+  const reload = await options.run('systemctl', [...scope, 'daemon-reload'])
+  if (reload.code !== 0) {
+    const detail = reload.stderr.trim() || reload.stdout.trim() || `exit ${reload.code}`
+    throw new Error(`daemon-reload failed: ${detail}`)
   }
 }
 
@@ -92,6 +160,7 @@ export function systemdRuntime(options: SystemdRuntimeOptions): SwitchRuntime {
    * @param args - its arguments.
    * @param what - human name of the step, for the failure message.
    */
+  const scope = options.scope ?? 'user'
   async function mustRun(file: string, args: readonly string[], what: string): Promise<void> {
     const result = await options.run(file, args)
     if (result.code !== 0) {
@@ -102,15 +171,11 @@ export function systemdRuntime(options: SystemdRuntimeOptions): SwitchRuntime {
 
   return {
     async activate(target: SwitchTarget): Promise<void> {
-      const pin: UnitPin = { binPath: launcher(target.setRoot), conditionPath: launcher(target.setRoot) }
-      const current = await readFile(options.unitPath, 'utf8')
-      const next = rewriteUnit(current, pin)
-      await replaceFile(options.unitPath, next)
-      assertPinned(await readFile(options.unitPath, 'utf8'), pin)
-      await mustRun('systemctl', ['--user', 'daemon-reload'], 'daemon-reload')
+      await activateUnit({ unitPath: options.unitPath, scope, run: options.run, launcher }, target)
     },
     async restart(): Promise<void> {
-      await mustRun('systemctl', ['--user', 'restart', options.unitName], `restart ${options.unitName}`)
+      const args = scope === 'user' ? ['--user', 'restart', options.unitName] : ['restart', options.unitName]
+      await mustRun('systemctl', args, `restart ${options.unitName}`)
     },
     probe: options.probe,
     now,
