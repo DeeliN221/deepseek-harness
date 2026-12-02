@@ -308,8 +308,11 @@ describe('stop feedback', () => {
   it.each([undefined, CONTINUABLE_CHILD])('disables duplicate stop and restores it after failure for %j', (subagent) => {
     const h = bench({ running: true, ...(subagent === undefined ? {} : { subagent }) })
     fireEvent.click(h.view.getByRole('button', { name: '停止生成' }))
-    expect(h.stop).not.toHaveBeenCalled()
-    fireEvent.click(h.view.getByRole('button', { name: zh['input.stopConfirm'] }))
+    // 普通会话空输入时主按钮承担停止（两步确认）；可继续的子会话用独立停止按钮，单击即停。
+    if (subagent === undefined) {
+      expect(h.stop).not.toHaveBeenCalled()
+      fireEvent.click(h.view.getByRole('button', { name: zh['input.stopConfirm'] }))
+    }
     expect(h.stop).toHaveBeenCalledTimes(1)
     act(() => { h.session.set({ ...h.session.getSnapshot(), stopping: { requestedAt: 5_000 } }) })
     const stopping = h.view.getByRole('button', { name: '正在停止' }) as HTMLButtonElement
@@ -1233,8 +1236,6 @@ describe('running and lock semantics', () => {
     const sending = view.getByRole('button', { name: '正在发送消息' }) as HTMLButtonElement
     expect(sending.disabled).toBe(true)
     fireEvent.click(view.getByRole('button', { name: '停止生成' }))
-    expect(stop).not.toHaveBeenCalled()
-    fireEvent.click(view.getByRole('button', { name: zh['input.stopConfirm'] }))
     expect(stop).toHaveBeenCalledTimes(1)
 
     await act(async () => { settle({ kind: 'success' }) })
@@ -1473,9 +1474,18 @@ describe('running and lock semantics', () => {
     fireEvent.click(button)
     expect(sink).toHaveBeenCalledWith('后续消息', [], 'queue', expect.any(AbortSignal), expect.any(Function))
     fireEvent.click(interruptButton!)
-    expect(stop).not.toHaveBeenCalled()
+    expect(stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('running session keeps an independent Stop while the composer holds a draft', () => {
+    const { button, interruptButton, textarea, stop, sink } = bench({ running: true, draft: '下一轮再发' })
+    expect(button.getAttribute('aria-label')).toBe('排队发送')
+    expect(interruptButton).not.toBeNull()
+    expect(interruptButton?.disabled).toBe(false)
     fireEvent.click(interruptButton!)
     expect(stop).toHaveBeenCalledTimes(1)
+    expect(sink).not.toHaveBeenCalled()
+    expect(textarea.getAttribute('aria-disabled')).not.toBe('true')
   })
 
   it('running continuable subagent Send follows the Steer preference like an ordinary session', () => {
@@ -1549,8 +1559,6 @@ describe('running and lock semantics', () => {
     expect(textarea.getAttribute('aria-disabled')).not.toBe('true')
     expect(button.disabled).toBe(false)
     expect(interruptButton?.disabled).toBe(false)
-    fireEvent.click(interruptButton!)
-    expect(stop).not.toHaveBeenCalled()
     fireEvent.click(interruptButton!)
     expect(stop).toHaveBeenCalledTimes(1)
   })

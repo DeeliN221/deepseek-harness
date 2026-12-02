@@ -419,7 +419,12 @@ export const InputBar = memo(function InputBar({
   // Disabled native buttons may omit mouseleave; their tooltip must close from state.
   const primaryDisabled = primaryStops ? stopAction === undefined
     : (!primaryRetries && empty) || disabled || machineBusy || uploadsPending
-  const interruptible = running && (continuable || (sending && subagent === null))
+  // A running turn always keeps a Stop control next to Send, including while the
+  // composer holds a draft (an ordinary session used to expose one only while its
+  // input was idle-empty, which left a typing user with no way to interrupt). The
+  // primary slot already becomes Stop for an empty composer, so this independent
+  // control appears exactly when the primary slot is Send/Steer/Queue.
+  const interruptible = running && !primaryStops && (subagent === null || continuable)
   const primarySubmitMode = resolveSubmitMode(busyEnter, running, 'enter', steeringAvailable)
   const plainMessageDraft = !empty && input?.phase === 'plain' && !draft.trimStart().startsWith('/')
   const primaryLabel = primaryStops
@@ -587,13 +592,12 @@ export const InputBar = memo(function InputBar({
               <Tooltip label={stopLabel} shortcutKeys={stopKeys} side="top" delayMs={500} disabled={stopAction === undefined} portal>
                 <button
                   type="button"
-                  className={clsx(css.primary, stopArmed && stopCss.armed)}
-                  data-stop-armed={stopArmed ? '' : undefined}
+                  className={css.primary}
                   aria-label={stopLabel}
                   aria-busy={stopping}
                   disabled={stopAction === undefined}
                   onMouseDown={keepFocus}
-                  onClick={requestStop}
+                  onClick={() => { stopAction?.() }}
                 >
                   <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden>
                     <rect x="3" y="3" width="10" height="10" rx="3" fill="currentColor" />
