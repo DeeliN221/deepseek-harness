@@ -21,8 +21,8 @@ import { mergeTurnRailItems } from './turn-rail-items.ts'
 import { useTextInteraction } from './text-interaction.ts'
 import { useChatScroll } from './use-chat-scroll.ts'
 import {
-  CHAT_RENDER_WINDOW_NODES, anchoredRenderWindow, earlierRenderWindow, laterRenderWindow,
-  renderWindowAnchor, resolveRenderWindow, savedAnchorIndex,
+  CHAT_RENDER_WINDOW_NODES, anchoredRenderWindow, earlierRenderWindow, historyRenderWindow,
+  historyWindowTriggered, laterRenderWindow, renderWindowAnchor, resolveRenderWindow, savedAnchorIndex,
 } from './render-window.ts'
 import type { ChatRenderWindowAnchor } from './render-window.ts'
 import { fileAddressFor, fileMediaUrl, resolveWorkspacePath, sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
@@ -173,10 +173,10 @@ export function ChatView({
     && pendingPage.pageId !== undefined && committedHistoryPages?.includes(pendingPage.pageId) === true
   const historyPageApplying = pendingPage !== null && pendingPage.sessionId === sessionId
     && pendingPage.pageId !== undefined && historyPageConsumed?.(pendingPage.pageId) === true
-  const committedAnchorIndex = historyPageCommitted || historyPageApplying ? savedAnchorIndex(order, pendingPage!.key) : -1
+  const committedAnchorIndex = (historyPageCommitted || historyPageApplying) && pendingPage !== null
+    ? savedAnchorIndex(order, pendingPage.key) : -1
   const committedWindow = committedAnchorIndex < 0 || order.length <= CHAT_RENDER_WINDOW_NODES ? null : renderWindowAnchor(order, sessionId,
-    anchoredRenderWindow(order.length, committedAnchorIndex, CHAT_RENDER_WINDOW_NODES,
-      Math.floor(CHAT_RENDER_WINDOW_NODES * 0.75)))
+    historyRenderWindow(order.length, committedAnchorIndex))
   const activeRenderWindow = committedWindow
     ?? (renderWindow?.sessionId === sessionId ? renderWindow : savedWindow ?? renderWindow)
   const renderBounds = useMemo(
@@ -459,7 +459,7 @@ export function ChatView({
     setRenderWindow(null)
     scroll.returnToBottom()
   }, [scroll.returnToBottom, sessionId])
-  const previousHistory = useRef({ sessionId })
+  const previousHistory = useRef({ sessionId, firstSeq, orderLength: order.length })
   useLayoutEffect(() => {
     const previous = previousHistory.current
     let rangeUpdated = false
@@ -467,6 +467,21 @@ export function ChatView({
       if (pendingRemoteAnchor.current?.sessionId !== sessionId) pendingRemoteAnchor.current = null
       setRenderWindow(null)
       rangeUpdated = true
+    } else if (pendingRemoteAnchor.current !== null && historyWindowTriggered(
+      { firstSeq: previous.firstSeq, orderLength: previous.orderLength },
+      { firstSeq, orderLength: order.length },
+    )) {
+      // 历史页落地时改为零偏移重锚：窗口从保留锚点行开始，读者锚点上方不再挂载 180 行，
+      // 从而不需要补偿一段与真实布局无关的 scrollTop（旧 0.75 偏移在真实浏览器里会偏移/抖动）。
+      const index = order.indexOf(pendingRemoteAnchor.current.key)
+      if (index >= 0) {
+        const next = historyRenderWindow(order.length, index)
+        if (next.start > 0 || next.end < order.length) {
+          setRenderWindow(renderWindowAnchor(order, sessionId, next))
+          rangeUpdated = true
+        }
+      }
+      pendingRemoteAnchor.current = null
     } else if (historyPageCommitted) {
       if (committedWindow !== null) {
         setRenderWindow(committedWindow)
@@ -480,7 +495,7 @@ export function ChatView({
       if (sharedPage !== undefined && sharedPage.id !== pendingPage?.pageId
         && sharedPage.id !== observedSharedPage.current.pageId) retrySharedPage(value => value + 1)
     }
-    previousHistory.current = { sessionId }
+    previousHistory.current = { sessionId, firstSeq, orderLength: order.length }
 
     if (rangeUpdated || openState !== 'open') return
     if (scroll.followingTail) {

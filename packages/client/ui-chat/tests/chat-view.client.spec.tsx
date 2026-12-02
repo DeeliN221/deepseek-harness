@@ -2954,7 +2954,10 @@ describe('ChatView', () => {
     const anchor = view.container.querySelector<HTMLElement>('[data-chat-node-key="fixture:user:1101"]')
     expect(anchor).not.toBeNull()
     expect(anchor!.getBoundingClientRect().top).toBe(0)
-    expect(scroller.scrollTop).toBe(720)
+    // 提交的历史页按零偏移重锚：保留锚点是窗口第一行，锚点上方不挂载旧窗口的 180 行，
+    // 因而不需要补偿一段 scrollTop（旧 0.75 偏移需要补偿 720px，真实浏览器里会漂移）。
+    expect(view.container.querySelector('[data-chat-node-key]')).toBe(anchor)
+    expect(scroller.scrollTop).toBe(0)
     expect(h.chatScroll.read()?.anchorKey).toBe('fixture:user:1101')
     expect(view.getByText('prompt 100')).toBeDefined()
     geometry.rectangle.mockRestore()
