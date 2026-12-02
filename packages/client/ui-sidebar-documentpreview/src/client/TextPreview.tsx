@@ -6,8 +6,10 @@
  * own store holds the content it read through its face. Metadata changes reload
  * the current preview while automatic refresh is enabled. A failed metadata frame — the file gone, its
  * workspace unknown — takes the same bar's place over the pages already loaded,
- * with the same reload. The type's controls, viewer choice, wrap and reload, sit at the end of
- * the path row; the Sidebar's strip carries none of them.
+ * with the same reload. The type's controls — edit, copy path, wrap and reload —
+ * sit at the end of the path row; the Sidebar's strip carries none of them. A
+ * Markdown document renders as Markdown and owns no implementation switch: the
+ * edit control shows its source instead. Every other file keeps the switch.
  *
  * Every state renders inside `PreviewFrame`, which places the workspace
  * navigator and its header toggle from the files Factories, in docked and
@@ -21,7 +23,8 @@ import clsx from 'clsx'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import {
-  FileTypeIcon, IconNowrapFillRegular, IconPauseOutlineRegular, IconPlayOutlineRegular,
+  FileTypeIcon, IconCheckOutlineRegular, IconCopyOutlineRegular, IconEditOutlineRegular,
+  IconNowrapFillRegular, IconPauseOutlineRegular, IconPlayOutlineRegular,
   IconRefreshOutlineRegular, IconWrapFillRegular, Menu, Tooltip, classifyFileType,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { pathPartsOf } from '@deepseek-ai/dsh-util-workspace-path'
@@ -37,6 +40,7 @@ import type { DocumentContent } from './document/contract.ts'
 import { binaryDocumentPath, matchingDocumentPreviews } from './document/registry.ts'
 import type { DocumentPreviewDefinition } from './document/registry.ts'
 import { unviewableBinaryPath } from './document/unviewable.ts'
+import { MARKDOWN_BODY_ID } from './markdown/index.ts'
 import { PLAIN_BODY_ID } from './text/index.ts'
 import { clearLineMark, loadedPages, lastLineLoaded, markLine, scrollToLine } from './text/lines.ts'
 import css from './TextPreview.module.css'
@@ -117,8 +121,22 @@ export function TextPreview({
   const scrollportRef = useRef<HTMLElement | null>(null)
   const storedScrollTopRef = useRef(0)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [copied, setCopied] = useState(false)
   const absolutePath = meta.value?.absolutePath ?? current?.complete?.absolutePath
   const displayPath = absolutePath ?? file.path
+  // A copy is acknowledged on the control itself; the acknowledgement is not the
+  // reader's state, so it clears itself instead of outliving the click. The
+  // control only renders with a Host path, so the handler takes it as given.
+  const copyPath = useCallback((path: string): void => {
+    const written = navigator.clipboard?.writeText(path)
+    if (written === undefined) return
+    void written.then(() => { setCopied(true) }, () => undefined)
+  }, [])
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => { setCopied(false) }, 1200)
+    return () => { clearTimeout(timer) }
+  }, [copied])
   // Contributions that hand the file to the Host wait for its Host path.
   const fileOwner = absolutePath === undefined ? undefined : { absolutePath }
   // Every tab of this type is a `file` resource address, so its params are the
@@ -256,7 +274,7 @@ export function TextPreview({
         </>
       )}>
         <form id={editorId} className={css.editor} aria-busy={busy} aria-label={t('edit.label')}
-          onSubmit={event => { event.preventDefault(); void editor.save() }}>
+          onSubmit={(event) => { event.preventDefault(); void editor.save() }}>
           <div className={css.changed}>
             <label htmlFor={`${editorId}-source`}>{t('edit.label')}</label>
             <span role="status">{t(edit.busy === 'reading' ? 'edit.loading'
@@ -271,7 +289,7 @@ export function TextPreview({
           <textarea id={`${editorId}-source`} name="source" ref={sourceRef} className={css.sourceEditor} value={edit.text}
             aria-describedby={failure === undefined ? undefined : `${editorId}-error`}
             readOnly={busy || edit.version === ''} spellCheck={false} autoCapitalize="off" autoComplete="off" autoCorrect="off"
-            onChange={event => { editor.change(event.currentTarget.value) }} />
+            onChange={(event) => { editor.change(event.currentTarget.value) }} />
         </form>
       </PreviewFrame>
     )
@@ -352,9 +370,33 @@ export function TextPreview({
         <>
           {absolutePath !== undefined && !unviewable && !binaryDocumentPath(definitions, file.path)
             && current?.failure?.code !== 'workspace-file/not-text' && (
-            <button type="button" ref={editButtonRef} className={css.action} onClick={() => { void editor.start(absolutePath) }}>{t('edit.start')}</button>
+            <Tooltip label={t('edit.start')} side="bottom" delayMs={500}>
+              <button
+                type="button"
+                ref={editButtonRef}
+                className={css.tool}
+                aria-label={t('edit.start')}
+                data-textpreview-tool="edit"
+                onClick={() => { void editor.start(absolutePath) }}
+              >
+                <IconEditOutlineRegular />
+              </button>
+            </Tooltip>
           )}
-          {candidates.length > 1
+          {absolutePath !== undefined && (
+            <Tooltip label={copied ? t('copyPath.done') : t('copyPath')} side="bottom" delayMs={500}>
+              <button
+                type="button"
+                className={css.tool}
+                aria-label={copied ? t('copyPath.done') : t('copyPath')}
+                data-textpreview-tool="copy-path"
+                onClick={() => { copyPath(absolutePath) }}
+              >
+                {copied ? <IconCheckOutlineRegular /> : <IconCopyOutlineRegular />}
+              </button>
+            </Tooltip>
+          )}
+          {candidates.length > 1 && selected.id !== MARKDOWN_BODY_ID
             && (
               <Menu
                 open={menuOpen}
