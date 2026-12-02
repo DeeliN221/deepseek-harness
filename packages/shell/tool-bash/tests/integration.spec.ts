@@ -236,7 +236,7 @@ describe('bash tool through the agent loop', () => {
       },
       textResponse('Background job finished.'),
     ])
-    const ctx = await harness(adapter)
+    const ctx = await harness(adapter, dir)
     const agent = await ctx.agentLoop.create(brandString<SessionId>('it-bg'), { provider: 'mock', model: 'mock' })
 
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'run echo bg-ok in the background' }], source: { kind: 'user' } }))

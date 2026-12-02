@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-02-callback-bounded-output.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-02-callback-bounded-output.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-02-callback-bounded-output:
+  en: f90daa34f2b3de28
+  zh: 8616a1be33348421
+/2026-12-02-callback-bounded-output/summary:
+  en: 34de204c791130b6
+  zh: cba8021c4a0ae0e8
+/2026-12-02-callback-bounded-output/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-02-callback-bounded-output/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-02-callback-bounded-output/compatibility:
+  en: 9483ec51b0dc4b6b
+  zh: 688926ae86c3f276
+/2026-12-02-callback-bounded-output/verification:
+  en: 3056aeec093eb1cc
+  zh: a41e0b641c15f424
+/2026-12-02-callback-bounded-output/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

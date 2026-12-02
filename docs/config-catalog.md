@@ -111,7 +111,7 @@ export interface Config {
 
 - `inject`: `agents` · `sessions` · `llm` · `tools` · `systemPrompt` · `sessionProjections`
 - `refs`: [`AgentOptions`](subsystems/core.md) · [`SessionId`](subsystems/core.md) · `Volatile` (`@deepseek-ai/cosmokit`)
-- `source`: [`packages/core/agent-loop/src/index.ts:254`](../packages/core/agent-loop/src/index.ts)
+- `source`: [`packages/core/agent-loop/src/index.ts:255`](../packages/core/agent-loop/src/index.ts)
 
 ```ts config-catalog
 /** Agent-loop plugin configuration. */
@@ -1903,10 +1903,16 @@ export interface Config {
 - `source`: [`packages/host/authentication-token/src/index.ts:16`](../packages/host/authentication-token/src/index.ts)
 
 ```ts config-catalog
-/** Default browser and API cookie lifetime. */
+/** Default browser and API cookie lifetime, and this instance's cookie-name label. */
 export interface Config {
   /** Absolute cookie lifetime in days; default 30. */
   cookieMaxAgeDays: number
+  /**
+   * Instance label appended to every cookie name this instance mints and reads,
+   * so two instances behind one authority stop overwriting each other's session.
+   * Empty or omitted keeps the authority-only name of earlier releases.
+   */
+  instanceLabel?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-host-authentication-token -->
@@ -4518,8 +4524,8 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-tool-jobs`
 
-- `inject`: `tools` · `jobs` · `systemPrompt`
-- `source`: [`packages/jobs/tool-jobs/src/index.ts:44`](../packages/jobs/tool-jobs/src/index.ts)
+- `inject`: `tools` · `jobs` · `systemPrompt` · `sessions` · `sessionProjections`
+- `source`: [`packages/jobs/tool-jobs/src/index.ts:68`](../packages/jobs/tool-jobs/src/index.ts)
 
 ```ts config-catalog
 /** Configures bounded `job_output` waits and completion-notice delivery. */
@@ -4528,24 +4534,35 @@ export interface Config {
   waitTimeoutMs?: number
   /** Hard cap on any single wait; a larger model-supplied `timeout_ms` is clamped down to it (default 10min). */
   maxWaitTimeoutMs?: number
+  /** Whether automatic completion-notice delivery on settlement is enabled (default true). */
+  autoDelivery?: boolean
   /** Whether a completion opens a turn on an idle owner (default `wakeup`). */
   completionDelivery?: CompletionDelivery
   /**
    * Turns one owner may have opened by completion wakes before the next
-   * notice degrades to injection, reset by any user-authored input. Absent by
-   * default: every idle completion wakes its owner. Set it to bound the
-   * self-exciting chain where a woken turn starts the job whose completion
-   * wakes it again, at the cost of notices past the cap waiting silently for
-   * the next user input.
+   * notice degrades to injection, reset by an input marked `source.kind: user`
+   * (default 3). This marker does not prove human origin. Set it to adjust the bound where
+   * a woken turn starts the job whose completion wakes it again, at the cost
+   * of notices past the cap waiting silently for the next user input.
    */
   maxConsecutiveWakes?: number
   /**
    * Largest complete completion notice, in UTF-8 bytes, that carries the
    * job's output and final result inline (default 2048); a larger one, or one
    * over the producer's `outputLimitBytes`, leaves them for `job_output`. 0
-   * never inlines.
+   * never inlines. Must not exceed `defaultOutputLimitBytes`, because an
+   * inlined notice and its held read are both persisted.
    */
   inlineOutputBytes?: number
+  /**
+   * Ceiling for one persisted job-output payload, in UTF-8 bytes, marker
+   * included (default 1048576 = 1 MiB). It bounds the durable `job/callback`
+   * held read, the `job/callback-collection` retry text, and the `job_output`
+   * result derived from them. A producer's `outputLimitBytes` wins when it is
+   * smaller; a larger producer cap is clamped here because this ceiling
+   * protects the Session, and the clamp is logged once per job.
+   */
+  defaultOutputLimitBytes?: number
 }
 
 /**
@@ -5318,6 +5335,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-client-ui-settings-general` | — | [`packages/client/ui-settings-general/src/index.ts`](../packages/client/ui-settings-general/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings-plugin-inventory` | — | [`packages/client/ui-settings-plugin-inventory/src/index.ts`](../packages/client/ui-settings-plugin-inventory/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings-plugins` | — | [`packages/client/ui-settings-plugins/src/index.ts`](../packages/client/ui-settings-plugins/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-settings-release` | — | [`packages/client/ui-settings-release/src/index.ts`](../packages/client/ui-settings-release/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings-session-log` | — | [`packages/client/ui-settings-session-log/src/index.ts`](../packages/client/ui-settings-session-log/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings-shell` | — | [`packages/client/ui-settings-shell/src/index.ts`](../packages/client/ui-settings-shell/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings-subagent` | — | [`packages/client/ui-settings-subagent/src/index.ts`](../packages/client/ui-settings-subagent/src/index.ts) |
@@ -5467,6 +5485,8 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 | `@deepseek-ai/dsh-personalized-recommendations` | — | [`packages/experimental/personalized-recommendations/src/index.ts`](../packages/experimental/personalized-recommendations/src/index.ts) |
 | `@deepseek-ai/dsh-plugin-detail` | — | [`packages/util/plugin-detail/src/index.ts`](../packages/util/plugin-detail/src/index.ts) |
 | `@deepseek-ai/dsh-plugin-market-index` | — | [`packages/util/plugin-market-index/src/index.ts`](../packages/util/plugin-market-index/src/index.ts) |
+| `@deepseek-ai/dsh-release-ledger` | — | [`packages/release/release-ledger/src/index.ts`](../packages/release/release-ledger/src/index.ts) |
+| `@deepseek-ai/dsh-release-switcher` | — | [`packages/release/release-switcher/src/index.ts`](../packages/release/release-switcher/src/index.ts) |
 | `@deepseek-ai/dsh-remote-mock` | — | [`packages/test-support/remote-mock/src/index.ts`](../packages/test-support/remote-mock/src/index.ts) |
 | `@deepseek-ai/dsh-sandbox-windows-acl` | — | [`packages/sandbox/sandbox-windows-acl/src/index.ts`](../packages/sandbox/sandbox-windows-acl/src/index.ts) |
 | `@deepseek-ai/dsh-scope` | — | [`packages/core/scope/src/index.ts`](../packages/core/scope/src/index.ts) |

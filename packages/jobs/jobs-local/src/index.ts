@@ -17,7 +17,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ScopedLayers, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
-import { JobError, JobRegistry, type JobId } from '@deepseek-ai/dsh-jobs'
+import { JobError, JobRegistry, boundSnapshotField, type JobId } from '@deepseek-ai/dsh-jobs'
 import type {
   JobAppendOptions, JobEvent, JobEvents, JobHandle, JobKind, JobOutcome, JobOutputRead, JobOutputSource,
   JobRead, JobRegisteredData, JobSettleCause, JobSettledData, JobSpec, JobStatus, JobToolCall, JobView,
@@ -183,6 +183,8 @@ export class LocalJobRegistry extends JobRegistry {
    */
   private readonly layers = new ScopedLayers<JobLayer>(() => new JobLayer(), () => {})
   private readonly hub: JobEventHub
+  private readonly prepareLayers = new ScopedLayers<JobLayer>(() => new JobLayer(), () => {})
+  private readonly prepareHub: JobEventHub
   /** Owner agents with attached scope cleanup, mapped to the exact disposer. */
   private ownerCleanups = new Map<Agent, () => Promise<void> | void>()
   /** Service context used by detached settlement continuations and teardown. */
@@ -198,6 +200,7 @@ export class LocalJobRegistry extends JobRegistry {
     this.pumpPollMs = resolved.pumpPollMs
     this.selfCtx = ctx
     this.hub = new JobEventHub(this.layers, (message) => { ctx.logger.warn(message) })
+    this.prepareHub = new JobEventHub(this.prepareLayers, (message) => { ctx.logger.warn(message) })
     ctx.effect(() => () => this.disposeAll(), 'jobs teardown')
   }
 
@@ -209,6 +212,9 @@ export class LocalJobRegistry extends JobRegistry {
     const registrar = this.ctx
     return {
       subscribe: (filter, listener) => this.hub.subscribe(registrar, filter, listener),
+      beforeSettled: (filter, listener) => this.prepareHub.subscribe(registrar, filter, (event) => {
+        if (event.type === 'settled') listener(event)
+      }),
     }
   }
 
@@ -331,6 +337,20 @@ export class LocalJobRegistry extends JobRegistry {
 
   read(id: JobId, caller?: SessionId): JobRead {
     return this.readJob(this.expect(id, caller))
+  }
+
+  override previewRead(id: JobId, caller?: SessionId): JobRead {
+    const job = this.expect(id, caller)
+    const read = job.ring.readFrom(job.modelCursor)
+    const result = isTerminal(job.status) && !job.resultDelivered ? job.result : undefined
+    return { chunks: read.chunks, lossy: read.lossy, ...result !== undefined ? { result } : {}, job: this.view(job) }
+  }
+
+  override commitPreviewRead(id: JobId, preview: JobRead, caller?: SessionId): boolean {
+    const job = this.expect(id, caller)
+    if (!isTerminal(job.status) || JSON.stringify(this.previewRead(id, caller)) !== JSON.stringify(preview)) return false
+    this.readJob(job)
+    return true
   }
 
   readAt(id: JobId, from: number, caller?: SessionId): JobOutputRead {
@@ -460,9 +480,12 @@ export class LocalJobRegistry extends JobRegistry {
     const owner = job.owner
     if (owner === undefined) return
     const session = owner.session
+    // A required lifecycle record must stay bounded: the registry keeps the
+    // producer's raw label and detail, while this persisted copy carries a
+    // fixed small budget with an explicit omission marker.
     const data: JobRegisteredData = {
       jobId: job.id, owner: owner.id,
-      kind: job.kind, label: job.label, startedAt: job.startedAt,
+      kind: job.kind, label: boundSnapshotField(job.label).text, startedAt: job.startedAt,
       ...job.toolCall !== undefined ? { toolCall: job.toolCall } : {},
     }
     try {
@@ -629,16 +652,32 @@ export class LocalJobRegistry extends JobRegistry {
     job.state.progress = undefined
     job.result = outcome.result
     job.finishedAt = Date.now()
-    this.recordSessionEvent(job, {
-      finishedAt: job.finishedAt, status: outcome.status, cause, producerReported,
-      ...job.detail !== undefined ? { detail: job.detail } : {},
-    })
+    const waitResolvers = [...job.waitResolvers]
+    const prepared = this.prepareHub.emit({ type: 'settled', job: this.view(job), cause, awaited: waitResolvers.length > 0 }, job.owner)
+    let mayJournal = prepared
+    if (!prepared && job.owner !== undefined) {
+      try {
+        // The marker makes missing callback preparation explicit before the
+        // terminal record; older readers fail closed on this required event.
+        job.owner.session.append('job/callback-preparation-failed', { jobId: job.id, owner: job.owner.id })
+        mayJournal = true
+      } catch (error: unknown) {
+        this.selfCtx.logger.warn(`jobs: preparation failure marker could not be recorded for ${job.id}: ${String(error)}`)
+      }
+    }
+    if (mayJournal) {
+      this.recordSessionEvent(job, {
+        finishedAt: job.finishedAt, status: outcome.status, cause, producerReported,
+        ...job.detail === undefined ? {} : { detail: boundSnapshotField(job.detail).text },
+      })
+    } else {
+      this.selfCtx.logger.warn(`jobs: settlement journal omitted after preparation failure for ${job.id}`)
+    }
     // Settlement ends the stream: trim to the settled cap before any observer
     // reads the terminal projection, but never below the bytes the model
     // cursor has not consumed. A job that finishes before its first model
     // read keeps everything the live cap retained until that read.
     job.ring.trim(Math.max(this.settledRetainBytes, job.ring.total - job.modelCursor))
-    const waitResolvers = [...job.waitResolvers]
     job.waitResolvers.clear()
     for (const resolveWait of waitResolvers) resolveWait()
     job.markSettled()

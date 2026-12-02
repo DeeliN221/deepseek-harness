@@ -1,3 +1,4 @@
+import SessionStore from '@deepseek-ai/dsh-session'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -92,6 +93,7 @@ async function setup() {
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(SessionStore)
   await ctx.plugin(NativeToolExecutor)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(LocalJobRegistry, { pumpPollMs: 5 })
@@ -444,6 +446,70 @@ describe('foreground commands as jobs (pwsh)', () => {
     await until(() => ctx.jobs.get(job.id).status === 'completed' ? true : undefined)
   })
 
+  it('preserves foreground output and reports failed callback withdrawal', async () => {
+    const { ctx, pwsh } = await setup()
+    const remove = vi.spyOn(ctx.jobs, 'removeForeground').mockRejectedValue(new Error('storage unavailable'))
+    const scripted = runningExecution('stdout\n')
+    scripted.proc.result = async () => ({
+      exitCode: 7, signal: null, timedOut: false, aborted: false, timeoutMs: 5_000,
+      stdout: { text: 'stdout\n', truncated: false }, stderr: { text: 'stderr\n', truncated: false },
+    })
+    pwsh.backgroundHandler = () => {
+      queueMicrotask(() => { scripted.finish() })
+      return scripted.proc
+    }
+    const result = await call(ctx, { command: 'Get-Quick', description: 'test command', timeoutMs: 5_000 })
+    expect(result.isError).toBe(false)
+    if (result.isError) throw new Error('expected foreground result')
+    const job = ctx.jobs.list()[0]!
+    const warning = `callback withdrawal for job ${job.id} was not durably confirmed: Error: storage unavailable`
+    expect(remove).toHaveBeenCalledOnce()
+    expect(job.status).toBe('completed')
+    expect(result.value).toMatchObject({ kind: 'foreground', exitCode: 7, stdout: { text: 'stdout\n' }, stderr: { text: 'stderr\n' }, cleanupWarning: warning })
+    const body = (result.content[0] as { text: string }).text
+    expect(body).toContain('stdout')
+    expect(body).toContain('stderr')
+    expect(body).toContain('[exit code: 7]')
+    expect(body).toContain(`[warning: ${warning}]`)
+    await ctx.fiber.dispose()
+  })
+
+  it('keeps the abort code and warns when callback withdrawal fails', async () => {
+    const { ctx, pwsh } = await setup()
+    vi.spyOn(ctx.jobs, 'removeForeground').mockRejectedValue(new Error('storage unavailable'))
+    const scripted = runningExecution('')
+    pwsh.backgroundHandler = () => scripted.proc
+    const controller = new AbortController()
+    const pending = executeToolFixture(ctx, {
+      signal: controller.signal, callId: brandString<ToolCallId>('pwsh-abort-withdrawal-failure'), name: 'pwsh',
+      arguments: { command: 'Get-Slow', description: 'test command', timeoutMs: 5_000 },
+    })
+    const job = await until(() => ctx.jobs.list()[0])
+    controller.abort()
+    const result = await pending
+    expect(result.isError).toBe(true)
+    expect(result.error?.info).toMatchObject({ name: 'AbortError', code: TOOL_ABORTED })
+    expect(result.error?.message).toContain(`callback withdrawal for job ${job.id} was not durably confirmed: Error: storage unavailable`)
+    expect(ctx.jobs.list()).toHaveLength(1)
+    await ctx.fiber.dispose()
+  })
+
+  it('reports failed callback withdrawal on a preparation timeout', async () => {
+    const { ctx, pwsh } = await setup()
+    vi.spyOn(ctx.jobs, 'removeForeground').mockRejectedValue(new Error('storage unavailable'))
+    vi.spyOn(pwsh, 'execute').mockImplementation(spec => new Promise((_resolve, reject) => {
+      spec.signal?.addEventListener('abort', () => { reject(new Error('fixture preparation aborted')) }, { once: true })
+    }))
+    const result = await call(ctx, { command: 'Get-Slow', description: 'test command', timeoutMs: 250 })
+    expect(result.isError).toBe(false)
+    if (result.isError) throw new Error('expected foreground result')
+    const job = ctx.jobs.list()[0]!
+    const warning = `callback withdrawal for job ${job.id} was not durably confirmed: Error: storage unavailable`
+    expect(result.value).toMatchObject({ kind: 'foreground', timedOut: true, cleanupWarning: warning })
+    expect((result.content[0] as { text: string }).text).toContain(`[warning: ${warning}]`)
+    await ctx.fiber.dispose()
+  })
+
   it('a wait that expires before the process spawned ends as the preparation timeout, not a hand-over', async () => {
     const { ctx, pwsh } = await setup()
     pwsh.backgroundHandler = () => { throw new Error('unreachable: preparation never finishes') }
@@ -514,6 +580,7 @@ describe('foreground commands as jobs (pwsh)', () => {
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(SessionStore)
     await ctx.plugin(NativeToolExecutor)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LocalJobRegistry)
@@ -554,6 +621,7 @@ describe('foreground commands as jobs (pwsh)', () => {
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(SessionStore)
     await ctx.plugin(NativeToolExecutor)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LocalJobRegistry)
