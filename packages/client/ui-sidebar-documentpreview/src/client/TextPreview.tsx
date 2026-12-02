@@ -23,7 +23,8 @@ import clsx from 'clsx'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import {
-  FileTypeIcon, IconCheckOutlineRegular, IconCopyOutlineRegular, IconEditOutlineRegular,
+  FileTypeIcon, IconCheckOutlineRegular, IconChevronLeftOutlineRegular, IconCopyOutlineRegular,
+  IconEditOutlineRegular,
   IconNowrapFillRegular, IconPauseOutlineRegular, IconPlayOutlineRegular,
   IconRefreshOutlineRegular, IconWrapFillRegular, Menu, Tooltip, classifyFileType,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -268,9 +269,30 @@ export function TextPreview({
     return (
       <PreviewFrame {...frame} handoff={handoff} data-textpreview-state="editing" tools={(
         <>
-          <button type="submit" form={editorId} className={css.action} disabled={busy || !editor.dirty || edit.version === ''}>
-            {t(edit.busy === 'saving' ? 'edit.saving' : 'edit.save')}</button>
-          <button type="button" className={css.action} disabled={busy} onClick={reload}>{t('edit.cancel')}</button>
+          <Tooltip label={t(edit.busy === 'saving' ? 'edit.saving' : 'edit.save')} side="bottom" delayMs={500}>
+            <button
+              type="submit"
+              form={editorId}
+              className={css.tool}
+              disabled={busy || !editor.dirty || edit.version === ''}
+              aria-label={t(edit.busy === 'saving' ? 'edit.saving' : 'edit.save')}
+              data-textpreview-tool="save"
+            >
+              <IconCheckOutlineRegular />
+            </button>
+          </Tooltip>
+          <Tooltip label={t('edit.cancel')} side="bottom" delayMs={500}>
+            <button
+              type="button"
+              className={css.tool}
+              disabled={busy}
+              aria-label={t('edit.cancel')}
+              data-textpreview-tool="cancel"
+              onClick={reload}
+            >
+              <IconChevronLeftOutlineRegular />
+            </button>
+          </Tooltip>
         </>
       )}>
         <form id={editorId} className={css.editor} aria-busy={busy} aria-label={t('edit.label')}
