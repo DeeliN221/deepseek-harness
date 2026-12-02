@@ -61,6 +61,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   connection: 'web-server.md',
   'connection.authentication': 'web-server.md',
   pluginManager: 'boot.md',
+  releaseSwitcher: 'boot.md',
   actionCards: 'boot.md',
   pluginRecommendations: 'boot.md',
   pluginMarket: 'boot.md',
@@ -1074,6 +1075,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   RemoteAccessDecision: 'Gateway decisions are owned by packages/api/remote-access/README.md',
   RemoteAccessFrame: 'access snapshot frames are owned by packages/api/remote-access/README.md',
   RemoteAccessBaseline: 'access snapshot frames are owned by packages/api/remote-access/README.md',
+  BootRecoveryReport: 'boot recovery report is owned by packages/api/session-controller/src/boot-recovery.ts',
+  ReleaseStatusView: 'release switch status is owned by packages/release/release-switcher/src/plugin.ts',
   Profile: 'resolved profile layers are owned by packages/boot/app-boot/README.md',
   PatchOptions: 'Include patch entries are owned by vendor/include (vendored upstream)',
   McpResourceProvider: 'scoped resource provider is owned by packages/mcp/mcp-resources/README.md',
@@ -1195,6 +1198,10 @@ export const CORDIS_CATALOG_POLICY: CordisCatalogPolicy = {
   linkedTypePages: LINK_MAP,
   foundationTypeNames: FOUNDATION_TYPE_NAMES,
   typeLinkExemptions: TYPE_LINK_EXEMPTIONS,
+  // `CommandResult` is exported by both commands (the command-outcome union)
+  // and release-switcher (a command runner's {code,stdout,stderr}). Keep the
+  // commands declaration so CommandDefinition/CommandExecution stay resolvable.
+  typeDeclarationPrecedence: { CommandResult: 'packages/interaction/commands/src/types.ts' },
   runtimeServiceExclusions: new Set(['cordisInspect', 'dynamicCordisRunner']),
   runtimeServices: [{
     key: 'timer',

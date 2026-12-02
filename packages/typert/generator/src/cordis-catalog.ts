@@ -116,6 +116,13 @@ export interface CordisCatalogPolicy {
   readonly foundationTypeNames: ReadonlySet<string>
   /** Repository types deliberately documented outside the linked data catalog. */
   readonly typeLinkExemptions: Readonly<Record<string, string>>
+  /**
+   * Owning source file for a type name several packages export. The named
+   * declaration wins instead of dropping the name as ambiguous; a dropped
+   * name would leave the signatures that reference it dangling in the runtime
+   * catalog. Keys are exported type names, values are `packages/…` file prefixes.
+   */
+  readonly typeDeclarationPrecedence?: Readonly<Record<string, string>>
   /** Framework Services included in the model-facing runtime catalog but not the harness documentation partition. */
   readonly runtimeServices?: readonly ServiceEntry[]
   /** Harness Services omitted from the model-facing runtime catalog because dynamic Plugins must not call them. */
@@ -340,16 +347,20 @@ export class CordisCatalogProjector {
       if (declaration.face !== this.face.face
         || (!/^packages\/[^/]+\/[^/]+\/src\/.+\.tsx?$/.test(declaration.location.file)
           && !(declaration.kind === 'enum' && /^vendor\/[^/]+\/src\/.+\.ts$/.test(declaration.location.file)))) continue
+      const text = declaration.text.length > maxDeclarationChars
+        ? `${declaration.text.slice(0, maxDeclarationChars)} /* …truncated — full shape in source */`
+        : declaration.text
       if (declarations.has(declaration.name)) {
-        ambiguous.add(declaration.name)
+        const preferred = this.policy.typeDeclarationPrecedence?.[declaration.name]
+        if (preferred === undefined) {
+          ambiguous.add(declaration.name)
+          continue
+        }
+        if (!declaration.location.file.startsWith(preferred)) continue
+        declarations.set(declaration.name, text)
         continue
       }
-      declarations.set(
-        declaration.name,
-        declaration.text.length > maxDeclarationChars
-          ? `${declaration.text.slice(0, maxDeclarationChars)} /* …truncated — full shape in source */`
-          : declaration.text,
-      )
+      declarations.set(declaration.name, text)
     }
     for (const name of ambiguous) declarations.delete(name)
     return referencedTypes([

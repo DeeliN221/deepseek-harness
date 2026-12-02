@@ -33,7 +33,19 @@ Callers can repoint a DSH systemd user unit at another release set and then chec
 ```ts
 import { systemdRuntime } from '@deepseek-ai/dsh-release-switcher'
 
-const runtime = systemdRuntime({ unitPath, unitName: 'dsh', run, probe })
+const runtime = systemdRuntime({
+  unitPath: '/etc/systemd/system/dsh.service',
+  unitName: 'dsh',
+  run: async () => ({ code: 0, stdout: '', stderr: '' }),
+  probe: async () => ({
+    version: '0.2.18',
+    localPort401: true,
+    processPath: '/opt/dsh/0.2.18/dsh',
+    requiredPluginsActive: true,
+    imageUploadOk: true,
+    clientBundlesOk: true,
+  }),
+})
 ```
 
 ### Observe a restarted host

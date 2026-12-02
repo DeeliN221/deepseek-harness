@@ -33,7 +33,7 @@ kind: "package-reference"
 ```ts
 import { releaseSetId } from '@deepseek-ai/dsh-release-ledger'
 
-const id = releaseSetId('0.2.18', sourceCommit, profileSha256)
+const id = releaseSetId('0.2.18', 'f065e65c81', '28c0ecb3')
 ```
 
 ### 按白名单做减法而不凭空新增

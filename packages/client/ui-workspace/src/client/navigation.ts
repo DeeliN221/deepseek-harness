@@ -43,9 +43,14 @@ export interface UiWorkspace {
   /** Register a synchronous search opener. Only the latest provider is called.
    * Return true only after accepting the request; false or a throw uses native search.
    * Dispose the returned callback on plugin unload. Disposing twice is safe.
+   * @param handler - provider that accepts one search request and reports whether it handled it.
+   * @returns disposer that unregisters the provider.
    */
   registerSearchHandler(handler: () => boolean): () => void
-  /** Register an observable, explicit sidebar exclusion set; does not restrict opening Sessions. */
+  /** Register an observable, explicit sidebar exclusion set; does not restrict opening Sessions.
+   * @param source - observable exclusion set the sidebar follows.
+   * @returns disposer that stops the subscription.
+   */
   registerSidebarHiddenSessions(source: import('@deepseek-ai/dsh-client-ui-slots').HostObservable<SidebarPolicy>): () => void
   /**
    * Select a Session and show its Conversation as one UI navigation action.
