@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-release-ledger",
   "description": "Release-set identity, device allowlist subsets, and the switch ledger the version switcher reads",
-  "version": "0.2.20",
+  "version": "0.2.21",
   "publishConfig": {
     "access": "public"
   },
