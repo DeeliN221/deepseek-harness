@@ -29,7 +29,7 @@
  */
 import { MenuGroup, MenuSurface, observeStickyMenuGroups } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
-  useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type CSSProperties, type KeyboardEvent, type FocusEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -43,7 +43,7 @@ import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/d
 import type { ModelLabelOwner, ModelMenuControls, ModelMenuPaneRef, ModelSelectInjected } from './slots.ts'
 import css from './ModelSelect.module.css'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
-import { orderModelProviders } from './provider-order.ts'
+import { groupModelsForDisplay, type DisplayGroup } from './model-groups.ts'
 
 /** Which pane the dropdown shows: the root menu, one drilled-in list, or a plugin-owned detail pane. */
 type Pane =
@@ -105,19 +105,23 @@ export function ModelSelect(
   }
 
   const accountProviderName = t('provider.account')
-  const groups = useMemo(() => orderModelProviders(state.groups).map(group => ({
-    ...group,
-    provider: {
-      id: group.id,
-      name: group.id === 'deepseek-account' ? accountProviderName : group.name,
-    },
-  })), [state.groups, accountProviderName])
+  // One section per model id: the same model through several providers is one
+  // row, and that row remembers which provider receives its request.
+  const groups = useMemo(() => groupModelsForDisplay(state.groups, state.current), [state.groups, state.current])
+  /** Provider identity of one routed row, under its own display name. */
+  const providerOf = (providerId: string): ModelLabelOwner['provider'] => ({
+    id: providerId,
+    name: providerId === 'deepseek-account'
+      ? accountProviderName
+      : state.groups.find(group => group.id === providerId)?.name ?? providerId,
+  })
+  const routeOf = (group: DisplayGroup, modelId: string): string => group.routeOf(modelId) ?? group.id
   const choices = useMemo(() => groups.flatMap(group =>
     group.models.map(model => ({
       group,
       model,
       selection: {
-        provider: group.id,
+        provider: group.routeOf(model.id) ?? group.id,
         model: model.id,
         ...model.reasoning?.defaultEffort === undefined
           ? {}
@@ -132,16 +136,31 @@ export function ModelSelect(
     ...group, models: index.search(showSearch ? query : ''),
   })).filter(group => group.models.length > 0), [groupIndexes, query, showSearch])
   const visibleModels = useMemo(() => filteredGroups.flatMap(group => group.models.map(model => ({
-    provider: group.id, model: model.id,
+    group, model: model.id,
   }))), [filteredGroups])
-  const currentVisibleIndex = visibleModels.findIndex(model =>
-    model.provider === state.current?.provider && model.model === state.current.model)
+  // Row identity includes the route owner: a routing row and a vendor row can
+  // share a model id, and only the row whose provider owns the selection is current.
+  const exactVisibleIndex = visibleModels.findIndex(row =>
+    row.model === state.current?.model
+    && state.current.provider !== undefined
+    && row.group.hasRoute(row.model, state.current.provider))
+  // Fall back to the model id when the catalog no longer proves the saved
+  // provider (stale projection); the provider-aware hit still wins when present.
+  const currentVisibleIndex = exactVisibleIndex !== -1
+    ? exactVisibleIndex
+    : visibleModels.findIndex(row => row.model === state.current?.model)
   const activeModelIndex = Math.min(highlightedIndex ?? Math.max(0, currentVisibleIndex), visibleModels.length - 1)
-  const selectedIndex = state.current === null
-    ? -1
-    : choices.findIndex(c => c.selection.provider === state.current?.provider && c.selection.model === state.current.model)
-  const currentChoice = choices[selectedIndex]
-  const reasoning = currentChoice?.model.reasoning
+  const exactIndex = choices.findIndex(choice =>
+    choice.selection.provider === state.current?.provider && choice.selection.model === state.current?.model)
+  const currentChoice = exactIndex !== -1
+    ? choices[exactIndex]
+    : choices.find(choice => choice.selection.model === state.current?.model)
+  // Exact-model reasoning metadata comes from the provider actually in use, so
+  // the effort list never describes a different route than the one submitted.
+  const reasoningEntry = currentChoice === undefined
+    ? undefined
+    : currentChoice.group.entryOf(currentChoice.model.id, state.current?.provider)
+  const reasoning = reasoningEntry?.reasoning ?? currentChoice?.model.reasoning
   const effectiveEffort = state.current?.reasoningEffort ?? reasoning?.defaultEffort
   const effortLabel = currentChoice === undefined
     ? undefined
@@ -296,7 +315,7 @@ export function ModelSelect(
 
   const moveFocus = (offset: number): void => {
     const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>(
-      'button[role="menuitem"]:not([disabled]), button[role="menuitemradio"]:not([disabled]), button[role="switch"]:not([disabled])',
+      'button[role="menuitem"]:not([disabled]), button[role="menuitemradio"]:not([disabled]), button[role="menuitemcheckbox"]:not([disabled]), button[role="switch"]:not([disabled])',
     ) ?? [])
     if (items.length === 0) return
     const active = items.findIndex(item => item === document.activeElement)
@@ -338,7 +357,12 @@ export function ModelSelect(
       if (event.key === 'Tab' && visibleModels.length === 0) return
       event.preventDefault()
       const highlighted = visibleModels[activeModelIndex]
-      if (!busy && highlighted !== undefined) choose(highlighted)
+      if (!busy && highlighted !== undefined) {
+        choose({
+          provider: highlighted.group.routeOf(highlighted.model) ?? highlighted.group.id,
+          model: highlighted.model,
+        })
+      }
       return
     }
     // Tab settles like Enter and Shift+Tab leaves like Escape, so the menu's
@@ -356,8 +380,14 @@ export function ModelSelect(
       // control inside the card (a retry button) keeps the browser's traversal,
       // so the keystroke stays unconsumed there.
       const focused = document.activeElement
+      // Leaving a preference switch never changes its value; Space/Enter toggle it.
+      if (focused?.getAttribute('role') === 'switch') {
+        event.preventDefault()
+        close(true)
+        return
+      }
       const rows = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>(
-        'button[role="menuitem"]:not([disabled]), button[role="menuitemradio"]:not([disabled]), button[role="switch"]:not([disabled])',
+        'button[role="menuitem"]:not([disabled]), button[role="menuitemradio"]:not([disabled]), button[role="menuitemcheckbox"]:not([disabled]), button[role="switch"]:not([disabled])',
       ) ?? [])
       if (focused instanceof HTMLButtonElement && rows.includes(focused)) {
         event.preventDefault()
@@ -375,6 +405,12 @@ export function ModelSelect(
       ;(checked ?? rows.find(item => !item.disabled))?.focus()
       return
     }
+    if ((event.key === 'Home' || event.key === 'End') && !(event.target instanceof HTMLInputElement)) {
+      event.preventDefault()
+      const rows = menuRef.current?.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not([disabled]), button[role="switch"]:not([disabled])')
+      rows?.[event.key === 'Home' ? 0 : rows.length - 1]?.focus()
+      return
+    }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       moveFocus(event.key === 'ArrowDown' ? 1 : -1)
@@ -384,6 +420,13 @@ export function ModelSelect(
   const onBlur = (event: FocusEvent<HTMLDivElement>): void => {
     // Clicking explanation text can clear focus without leaving its page.
     if (pane.kind === 'detail' && event.relatedTarget === null) return
+    // Native disabled switches lose focus during their save. Keep keyboard focus
+    // inside the menu rather than dismissing it halfway through the operation.
+    if (event.relatedTarget === null && event.target instanceof HTMLButtonElement
+      && event.target.getAttribute('role') === 'switch' && event.target.disabled) {
+      menuRef.current?.focus()
+      return
+    }
     if (event.relatedTarget instanceof Node && (
       rootRef.current?.contains(event.relatedTarget) === true
       || menuRef.current?.contains(event.relatedTarget) === true
@@ -403,7 +446,9 @@ export function ModelSelect(
       seq: toastSeq.current,
       text: error.code === 'session/writer-held'
         ? t('error.sessionInUse')
-        : t('error.action', { message: `${error.code}: ${error.message}` }),
+        : error.code === 'gateway/bad-request'
+          ? error.message
+          : t('error.action', { message: `${error.code}: ${error.message}` }),
     })
   }
 
@@ -510,7 +555,7 @@ export function ModelSelect(
       >
         <IconDataOutlineRegular className={css.triggerIcon} size={16} />
         <span className={css.triggerLabel}>
-          {currentChoice === undefined ? modelLabel : renderModelLabel(currentChoice.group.provider, currentChoice.model, 'trigger', true)}
+          {currentChoice === undefined ? modelLabel : renderModelLabel(providerOf(currentChoice.selection.provider), currentChoice.model, 'trigger', true)}
         </span>
         {effortLabel !== undefined && <span className={css.triggerEffort}>{effortLabel}</span>}
         {busy
@@ -525,7 +570,7 @@ export function ModelSelect(
         <MenuSurface
           ref={menuRef}
           data-model-menu=""
-          tabIndex={pane.kind === 'detail' ? -1 : undefined}
+          tabIndex={-1}
           id={`${id}-menu`}
           className={clsx(css.menu, (pane.kind === 'root' || pane.kind === 'detail') && css.settingsMenu)}
           style={anchorStyle}
@@ -539,7 +584,7 @@ export function ModelSelect(
               <button ref={itemRef()} type="button" role="menuitem" className={css.cell} onClick={() => { drill(MODEL_PANE) }}>
                 <span className={css.cellLabel}>{t('menu.model')}</span>
                 <span className={css.cellValue}>
-                  {currentChoice === undefined ? modelLabel : renderModelLabel(currentChoice.group.provider, currentChoice.model, 'menu', true)}
+                  {currentChoice === undefined ? modelLabel : renderModelLabel(providerOf(currentChoice.selection.provider), currentChoice.model, 'menu', true)}
                 </span>
                 <IconChevronRightOutlineRegular className={css.cellChevron} />
               </button>
@@ -609,46 +654,50 @@ export function ModelSelect(
                 hidden={filteredGroups.length === 0}
               >
                 {filteredGroups.map((group) => {
-                  return (
-                    <MenuGroup key={group.id} label={group.provider.name}>
-                      {group.models.map((model) => {
-                        const index = modelIndex++
-                        const selected = state.current?.provider === group.id && state.current.model === model.id
-                        return (
-                          <button
-                            ref={itemRef()}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={selected}
-                            id={`${id}-model-${index}`}
-                            tabIndex={showSearch ? -1 : 0}
-                            onFocus={() => { setHighlightedIndex(index) }}
-                            data-highlighted={index === activeModelIndex ? '' : undefined}
-                            className={clsx(
-                              css.option, css.modelOption, selected && css.selected, index === activeModelIndex && css.optionActive,
-                            )}
-                            onMouseMove={busy || index === activeModelIndex ? undefined : () => {
-                              if (showSearch) setHighlightedIndex(index)
-                              else itemRefs.current[index]?.focus()
-                            }}
-                            key={model.id}
-                            title={model.name}
-                            disabled={busy}
-                            onClick={() => { choose({ provider: group.id, model: model.id }) }}
-                          >
-                            <span className={css.optionCopy}>
-                              <span className={css.modelName}>{renderModelLabel(group.provider, model, 'option', selected)}</span>
-                            </span>
-                            <span className={css.check}>
-                              {pending?.provider === group.id && pending.model === model.id
-                                ? <StateDot state="ongoing" />
-                                : selected ? <IconCheckOutlineRegular /> : null}
-                            </span>
-                          </button>
-                        )
-                      })}
-                    </MenuGroup>
-                  )
+                  const rows = group.models.map((model) => {
+                    const index = modelIndex++
+                    const route = routeOf(group, model.id)
+                    // A merged row is the selected one whichever duplicate provider carries the selection.
+                    const selected = state.current !== null
+                      && state.current.model === model.id
+                      && group.hasRoute(model.id, state.current.provider)
+                    return (
+                      <button
+                        ref={itemRef()}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        id={`${id}-model-${index}`}
+                        tabIndex={showSearch ? -1 : 0}
+                        onFocus={() => { setHighlightedIndex(index) }}
+                        data-highlighted={index === activeModelIndex ? '' : undefined}
+                        className={clsx(
+                          css.option, css.modelOption, selected && css.selected, index === activeModelIndex && css.optionActive,
+                        )}
+                        onMouseMove={busy || index === activeModelIndex ? undefined : () => {
+                          if (showSearch) setHighlightedIndex(index)
+                          else itemRefs.current[index]?.focus()
+                        }}
+                        key={model.id}
+                        title={model.name}
+                        disabled={busy}
+                        onClick={() => { choose({ provider: route, model: model.id }) }}
+                      >
+                        <span className={css.optionCopy}>
+                          <span className={css.modelName}>{renderModelLabel(providerOf(route), model, 'option', selected)}</span>
+                        </span>
+                        <span className={css.check}>
+                          {pending?.model === model.id && group.hasRoute(model.id, pending.provider)
+                            ? <StateDot state="ongoing" />
+                            : selected ? <IconCheckOutlineRegular /> : null}
+                        </span>
+                      </button>
+                    )
+                  })
+                  // Merged rows show no provider identity; engine groups keep their heading.
+                  return group.merged
+                    ? <Fragment key={group.id}>{rows}</Fragment>
+                    : <MenuGroup key={group.id} label={providerOf(group.id).name}>{rows}</MenuGroup>
                 })}
               </div>
               {state.status === 'ready' && filteredGroups.length === 0 && (

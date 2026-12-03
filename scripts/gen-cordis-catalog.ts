@@ -61,6 +61,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   connection: 'web-server.md',
   'connection.authentication': 'web-server.md',
   pluginManager: 'boot.md',
+  releaseSwitcher: 'boot.md',
   actionCards: 'boot.md',
   pluginRecommendations: 'boot.md',
   pluginMarket: 'boot.md',
@@ -231,6 +232,7 @@ export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   sidebarRightTabs: 'client-side right-Sidebar tab-type registry — packages/client/ui-sidebar-right/README.md owns the API',
   forgeChanges: 'client-side changes view face for other plugins — docs/subsystems/forge.md#extension-api owns the API',
   documentPreviews: 'client-side document renderer registry — docs/subsystems/sidebar-right.md owns the API',
+  externalAgents: 'optional ACP full-Agent directory and confirmed-selection service — packages/api/session-controller/README.md owns the API',
 }
 
 /**
@@ -303,6 +305,7 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
   'agent/request': 'deprecated compatibility hook — packages/core/agent/README.md documents migration',
   'command/executed': 'client-face local command acknowledgment — packages/client/ui-commands/README.md owns the API',
   'connection/reset': 'client-face transport signal — packages/api/session-controller/README.md owns the API',
+  'external-agents/catalog-updated': 'client-face catalog refresh through the Remote event carrier — packages/api/session-controller/README.md owns the API',
   'locale/change': 'client-face locale switch signal — packages/client/locale/README.md owns the API',
   'slash/input-begin-command': 'client-face slash-input protocol — packages/client/ui-input-trigger/README.md owns the API',
   'slash/input-consume-token': 'client-face slash-input protocol — packages/client/ui-input-trigger/README.md owns the API',
@@ -1057,6 +1060,9 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   ActionCardKind: 'packages/experimental/action-cards/README.md',
   ActionCardResult: 'packages/experimental/action-cards/README.md',
   ActionCardView: 'packages/experimental/action-cards/README.md',
+  AgentExecution: 'Agent execution handoff contract is owned by packages/core/agent/README.md',
+  AgentDriverProvider: 'Agent driver provider contract is owned by packages/core/agent/README.md',
+  AgentDriverLease: 'Agent driver lease contract is owned by packages/core/agent/README.md',
   RecommendationDetails: 'packages/experimental/plugin-recommendations/README.md',
   DeepseekChatImportLimits: 'upload limits returned to the browser are owned by packages/experimental/deepseek-chat-import/src/types.ts',
   ProductEvent: 'Desktop event fields are owned by packages/client/product-analytics/README.md and src/events.ts',
@@ -1069,6 +1075,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   RemoteAccessDecision: 'Gateway decisions are owned by packages/api/remote-access/README.md',
   RemoteAccessFrame: 'access snapshot frames are owned by packages/api/remote-access/README.md',
   RemoteAccessBaseline: 'access snapshot frames are owned by packages/api/remote-access/README.md',
+  BootRecoveryReport: 'boot recovery report is owned by packages/api/session-controller/src/boot-recovery.ts',
+  ReleaseStatusView: 'release switch status is owned by packages/release/release-switcher/src/plugin.ts',
   Profile: 'resolved profile layers are owned by packages/boot/app-boot/README.md',
   PatchOptions: 'Include patch entries are owned by vendor/include (vendored upstream)',
   McpResourceProvider: 'scoped resource provider is owned by packages/mcp/mcp-resources/README.md',
@@ -1166,6 +1174,9 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   WorkspaceFileRange: 'Host workspace file endpoint contract is owned by packages/api/workspace-files/README.md',
   WorkspaceFileStat: 'Host workspace file endpoint contract is owned by packages/api/workspace-files/README.md',
   WorkspaceFileText: 'Host workspace file endpoint contract is owned by packages/api/workspace-files/README.md',
+  OwnerDirectoryListing: 'Owner browsing contract is owned by packages/api/workspace-files/README.md',
+  OwnerFileText: 'Owner browsing contract is owned by packages/api/workspace-files/README.md',
+  WorkspaceFileSaveRequest: 'Owner file edit contract is owned by packages/api/workspace-files/README.md',
   WorkspaceFileSearchRequest: 'Host workspace file endpoint contract is owned by packages/api/workspace-files/README.md',
   WorkspaceFileSearchResult: 'Host workspace file endpoint contract is owned by packages/api/workspace-files/README.md',
   TerminalShell: 'Browser terminal shell profiles are owned by packages/api/terminal-controller/README.md',
@@ -1187,6 +1198,10 @@ export const CORDIS_CATALOG_POLICY: CordisCatalogPolicy = {
   linkedTypePages: LINK_MAP,
   foundationTypeNames: FOUNDATION_TYPE_NAMES,
   typeLinkExemptions: TYPE_LINK_EXEMPTIONS,
+  // `CommandResult` is exported by both commands (the command-outcome union)
+  // and release-switcher (a command runner's {code,stdout,stderr}). Keep the
+  // commands declaration so CommandDefinition/CommandExecution stay resolvable.
+  typeDeclarationPrecedence: { CommandResult: 'packages/interaction/commands/src/types.ts' },
   runtimeServiceExclusions: new Set(['cordisInspect', 'dynamicCordisRunner']),
   runtimeServices: [{
     key: 'timer',

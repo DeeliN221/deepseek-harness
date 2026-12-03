@@ -28,6 +28,17 @@ const neverHook = (() => { throw new Error('shell must not read global hooks') }
 type AttentionSnapshot = Parameters<Parameters<SidebarRootComponentProps['useSessionStatus']>[0]>[0]
 const noAttention: AttentionSnapshot = new Map()
 const useSessionStatus: SidebarRootComponentProps['useSessionStatus'] = selector => selector(noAttention)
+/** Seat-occupancy hooks: both holes claim a registrant, so the strip draws its tools. */
+// Selector hooks are generic (`<S>(sel) => S`); the fixtures must match that shape,
+// otherwise every direct render fails the client aggregate typecheck.
+const seatHook = (occupied: boolean) => <S,>(selector: (value: boolean) => S): S => selector(occupied)
+const seatHooks = (occupied = true, workspacesOccupied = false) => ({
+  useSettingsSeats: seatHook(occupied),
+  useFooterActions: seatHook(occupied),
+  // The browsing region's section header only exists once a registrant fills
+  // the hole; the gear rides the tool strip until then.
+  useWorkspacesSeats: seatHook(workspacesOccupied),
+})
 
 afterEach(() => {
   cleanup()
@@ -49,6 +60,7 @@ function mountColumn(): { column: HTMLElement; quiet: () => boolean } {
       useShortcuts={selector => selector([])}
       useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...allowAllAccess}
+      {...seatHooks()}
       startSession={vi.fn()} toggleSidebar={vi.fn()} trackEntryClick={vi.fn()} t={t}
       renderFactorySlot={() => null}
       renderSlot={((_key: string, owner: SidebarSectionOwnerProps) =>

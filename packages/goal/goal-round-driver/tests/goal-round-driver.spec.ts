@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
-import { agentEvents } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentDriver, AgentDriverCapabilities, AgentDriverInput, PreStepDecision } from '@deepseek-ai/dsh-agent'
+import { AgentModel, agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -9,7 +9,7 @@ import type { GoalId } from '@deepseek-ai/dsh-goal/types'
 import GoalService from '@deepseek-ai/dsh-goal'
 import type { GoalView } from '@deepseek-ai/dsh-goal'
 import { createUserMessage, LlmAdapter, LlmError  } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
@@ -81,6 +81,38 @@ function requestText(request: GenerateOptions): string {
     .join('\n')
 }
 
+/** One model step that calls the Host `turn_status` tool. */
+function turnStatusCall(status: 'continue' | 'done' | 'blocked'): StreamChunk[] {
+  const id = brandString<ToolCallId>('turn-status-call')
+  const args = JSON.stringify({ status })
+  return [
+    { type: 'block-start', index: 0, blockType: 'tool-call' },
+    { type: 'tool-call-delta', index: 0, id, name: 'turn_status', argumentsDelta: args },
+    { type: 'block-end', index: 0, block: { type: 'tool-call', id, name: 'turn_status', arguments: args } },
+    { type: 'finish', reason: { kind: 'tool-calls' } },
+  ]
+}
+
+/** Record queue access explicitly because scoped event dispatch contains listener errors. */
+function externalDriver(capabilities?: AgentDriverCapabilities, readInbox: () => void = () => {}) {
+  return (input: AgentDriverInput): AgentDriver => {
+    const driver: AgentDriver = {
+      id: input.id, options: input.options, session: input.session,
+      model: new AgentModel(input.projections.modelSelection, input.session, input.options),
+      ...capabilities === undefined ? {} : { capabilities },
+      get scope() { return scope },
+      get ctx() { return scope.ctx },
+      status: 'idle',
+      get inbox(): never { readInbox(); throw new Error('external driver has no queue') },
+      send: vi.fn(), followup: vi.fn(), steer: vi.fn(), inject: vi.fn(),
+      cancel: vi.fn(), whenIdle: async () => {},
+      runMaintenance: task => task(new AbortController().signal),
+    }
+    const scope = input.runtime.createScope(driver)
+    return driver
+  }
+}
+
 interface Harness {
   readonly ctx: Context
   readonly adapter: ScriptedAdapter
@@ -95,12 +127,12 @@ afterEach(async () => {
 })
 
 /** Mount a real loop with only its model scripted. */
-async function harness(script: ScriptEntry[]): Promise<Harness> {
+async function harness(script: ScriptEntry[], config: Record<string, unknown> = { turnGuardEnabled: false }): Promise<Harness> {
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(GoalService)
-  const driver = await ctx.plugin(goalSession)
+  const driver = await ctx.plugin(goalSession, config)
   await ctx.plugin(AgentLoop, { agents: [] })
   const adapter = new ScriptedAdapter(script)
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -237,7 +269,7 @@ describe('same-session goal driving', () => {
     const agent = await ctx.agentLoop.create(brandString<SessionId>('goal-session-hot-load'), { provider: 'mock', model: 'mock' })
     const created = ctx.goals.create(agent, { objective: 'wait for a human', maxGoalRounds: 1 })
 
-    await ctx.plugin(goalSession)
+    await ctx.plugin(goalSession, { turnGuardEnabled: false })
     await Promise.resolve()
     expect(ctx.goals.get(agent)).toMatchObject({ phase: 'active', activation: 'disarmed', revision: 1 })
     expect(adapter.requests).toHaveLength(0)
@@ -250,7 +282,6 @@ describe('same-session goal driving', () => {
   it.each([
     ['rate limit', new LlmError('slow down', 'RATE_LIMIT')],
     ['request error', new Error('provider broke')],
-    ['max tokens', maxTokensResponse('unfinished')],
   ] as const)('disarms automatic continuation after a %s', async (_label, response) => {
     const test = await harness([response])
     test.ctx.goals.create(test.agent, { objective: 'stop safely', maxGoalRounds: 8 })
@@ -260,6 +291,33 @@ describe('same-session goal driving', () => {
 
     expect(goal).toMatchObject({ roundsStarted: 1, activation: 'disarmed' })
     expect(test.adapter.requests).toHaveLength(1)
+  })
+
+  it('keeps continuing after a truncated output instead of disarming', async () => {
+    const test = await harness([maxTokensResponse('cut'), 'hang'])
+    test.ctx.goals.create(test.agent, { objective: 'survive truncation', maxGoalRounds: 8 })
+
+    await vi.waitFor(() => {
+      expect(test.adapter.requests.length).toBeGreaterThanOrEqual(2)
+    })
+    const goal = test.ctx.goals.get(test.agent)
+    expect(goal?.phase).toBe('active')
+    expect(goal?.activation).toBe('armed')
+    expect(goal?.roundsStarted).toBeGreaterThanOrEqual(2)
+  })
+
+  it('blocks after three consecutive truncated outputs', async () => {
+    const test = await harness([
+      maxTokensResponse('a'),
+      maxTokensResponse('b'),
+      maxTokensResponse('c'),
+    ])
+    test.ctx.goals.create(test.agent, { objective: 'stop after truncations', maxGoalRounds: 8 })
+
+    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+
+    expect(goal?.blockedReason?.code).toBe('max-tokens')
+    expect(test.adapter.requests).toHaveLength(3)
   })
 
   it('maps a downstream step rejection to blocked without entering the round', async () => {
@@ -1296,5 +1354,111 @@ describe('same-session goal driving', () => {
     await handle.dispose()
 
     expect(test.ctx.agents.get(handle.agent.id)).toBeUndefined()
+  })
+})
+
+describe('turn guard', () => {
+  it('asks the self-check question after a turn ends without a declaration', async () => {
+    const test = await harness(
+      [textResponse('working'), textResponse('still working')],
+      { turnGuardEnabled: true, turnGuardMaxRounds: 1 },
+    )
+    const queued: UserMessage[] = []
+    onInboxMessage(test.ctx, test.agent, message => queued.push(message))
+    test.agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'do the task' }],
+      source: { kind: 'user' },
+    }))
+    await vi.waitFor(() => {
+      expect(queued.filter(message => message.source.kind === 'turn-guard')).toHaveLength(1)
+    })
+    const guarded = queued.find(message => message.source.kind === 'turn-guard')
+    expect(JSON.stringify(guarded?.content)).toContain('任务是否全部完成')
+  })
+
+  it('keeps the guard silent and turn_status unavailable for drivers without Host-tool support', async () => {
+    const test = await harness([textResponse('working'), textResponse('more')], { turnGuardMaxRounds: 1 })
+    const readInbox = vi.fn()
+    test.ctx.agents.registerDriver('acp', { create: externalDriver(undefined, readInbox) })
+    const external = await test.ctx.agents.create({
+      sessionId: brandString<SessionId>('external-turn-guard'),
+      agentOptions: { execution: 'acp' },
+    })
+    const modelSelection = { provider: 'mock', model: 'mock' }
+    const signal = new AbortController().signal
+    const guidance = async (agent: Agent) => {
+      const toolSet = await test.ctx.tools.resolve({ agent, modelSelection, signal })
+      const assembly = await test.ctx.systemPrompt.assemble({ ...assembleContextFor(agent), modelSelection, toolSet })
+      return {
+        executable: test.ctx.tools.executable('turn_status', agent, toolSet) !== undefined,
+        prompted: assembly.sections.some(section => section.text.includes('turn_status')),
+      }
+    }
+    expect(await guidance(external.agent)).toEqual({ executable: false, prompted: false })
+    expect(await guidance(test.agent)).toEqual({ executable: true, prompted: true })
+    const unscoped = await test.ctx.systemPrompt.assemble()
+    expect(unscoped.sections.find(section => section.name === 'turn-guard')?.text ?? '').not.toContain('turn_status')
+
+    // Balanced completed turn through public Host events; this is a driver unit fixture, not a CLI.
+    external.agent.session.append('turn/start', { turn: 1 })
+    external.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    agentEvents(test.ctx, external.agent).emit('agent/status', { status: 'idle' })
+    await new Promise(resolve => setTimeout(resolve, 25))
+    expect(readInbox).not.toHaveBeenCalled()
+    // oxlint-disable-next-line typescript/unbound-method -- this typed fixture installs vi.fn(), which does not use this.
+    expect(external.agent.followup).not.toHaveBeenCalled()
+  })
+
+  it('lets a native agent finish a guarded turn through turn_status', async () => {
+    const test = await harness(
+      [turnStatusCall('done'), textResponse('finished')],
+      { turnGuardMaxRounds: 2 },
+    )
+    const queued: UserMessage[] = []
+    onInboxMessage(test.ctx, test.agent, message => queued.push(message))
+    test.agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'do the task' }],
+      source: { kind: 'user' },
+    }))
+    await waitForRequests(test.adapter, 2)
+    await test.agent.whenIdle()
+    await new Promise(resolve => setTimeout(resolve, 25))
+    expect(test.adapter.requests).toHaveLength(2)
+    expect(queued.filter(message => message.source.kind === 'turn-guard')).toHaveLength(0)
+    expect(test.adapter.requests[0]?.tools?.map(tool => tool.name)).toContain('turn_status')
+  })
+
+  it('still queues the configured guard for native agents', async () => {
+    const native = await harness(
+      [textResponse('working'), textResponse('more')],
+      { turnGuardMaxRounds: 1 },
+    )
+    const nativeQueued: UserMessage[] = []
+    onInboxMessage(native.ctx, native.agent, message => nativeQueued.push(message))
+    native.agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'do the task' }],
+      source: { kind: 'user' },
+    }))
+    await vi.waitFor(() => {
+      expect(nativeQueued.filter(message => message.source.kind === 'turn-guard')).toHaveLength(1)
+      expect(native.adapter.requests).toHaveLength(2)
+      expect(native.agent.status).toBe('idle')
+    })
+  })
+
+  it('stops asking after the configured round allowance', async () => {
+    const test = await harness(
+      [textResponse('a'), textResponse('b'), textResponse('c'), textResponse('d'), textResponse('e')],
+      { turnGuardEnabled: true, turnGuardMaxRounds: 2 },
+    )
+    test.agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'long task' }],
+      source: { kind: 'user' },
+    }))
+    await vi.waitFor(() => {
+      expect(test.adapter.requests).toHaveLength(3)
+    })
+    await new Promise(resolve => setTimeout(resolve, 25))
+    expect(test.adapter.requests).toHaveLength(3)
   })
 })

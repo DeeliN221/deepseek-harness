@@ -11,7 +11,8 @@ import type { SessionProjectionSnapshot } from '@deepseek-ai/dsh-api-session-con
 import {
   type ArchivedFilter,
   deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, sessionSearchIndex, owningGroupKey, owningParentFolder,
-  pinCurrentBlank, reconcileManualOrder, sessionMemberIds, visibleSessionIds, workspaceLabel, UNGROUPED_KEY,
+  flattenWorkspaceRoots, pinCurrentBlank, reconcileManualOrder, sessionMemberIds, visibleSessionIds, workspaceLabel,
+  UNGROUPED_KEY,
 } from '../src/client/tree.ts'
 import { createWorkspaceViewStore } from '../src/client/stores.ts'
 
@@ -1006,10 +1007,150 @@ describe('parent folder membership', () => {
   })
 })
 
+describe('flattenWorkspaceRoots', () => {
+  /** One registered Workspace at an explicit directory. */
+  const folder = (id: string, path: string, sessions: readonly string[] = []): WorkspaceView => ({
+    ...workspace(id, [...sessions]),
+    path,
+  })
+  const kept = (workspaces: readonly WorkspaceView[]): string[] =>
+    flattenWorkspaceRoots(workspaces).map(workspace => workspace.workspaceId as string)
+
+  it('drops the session-bearing root and its ancestors so direct children lead', () => {
+    const tree = [
+      folder('home', '/home/u/ws', ['home-1']),
+      folder('advisor', '/home/u/ws/advisors/project-manager', ['pm-1']),
+      folder('advisors', '/home/u/ws/advisors'),
+      folder('scheduled', '/home/u/ws/scheduled', ['cron-1']),
+      folder('host', '/home/u'),
+    ]
+    expect(kept(tree)).toEqual(['advisor', 'advisors', 'scheduled'])
+  })
+
+  it('keeps a childless root as the top-level group and drops only its ancestors', () => {
+    expect(kept([
+      folder('host', '/home/u'),
+      folder('project', '/home/u/app', ['p-1']),
+    ])).toEqual(['project'])
+  })
+
+  it('leaves a lone Workspace, an empty tree, and a session-free tree untouched', () => {
+    const lone = [workspace('alpha', ['a-1'])]
+    expect(kept(lone)).toEqual(['alpha'])
+    expect(kept([])).toEqual([])
+    expect(kept([
+      folder('outer', '/home/u'),
+      folder('inner', '/home/u/app'),
+    ])).toEqual(['outer', 'inner'])
+  })
+
+  it('lifts sibling branches beside the shared ancestor it drops', () => {
+    expect(kept([
+      folder('root', '/w'),
+      folder('alpha', '/w/alpha', ['a-1']),
+      folder('beta', '/w/beta', ['b-1']),
+    ])).toEqual(['alpha', 'beta'])
+  })
+
+  it('anchors on the deepest Workspace every session-bearing descendant sits under', () => {
+    // Both nested Workspaces hold Sessions, so the outer one is the anchor.
+    expect(kept([
+      folder('outer', '/w', ['outer-1']),
+      folder('inner', '/w/inner', ['inner-1']),
+      folder('deep', '/w/inner/deep', ['deep-1']),
+    ])).toEqual(['inner', 'deep'])
+  })
+
+  it('flattens unrelated roots side by side', () => {
+    expect(kept([
+      folder('left-host', '/left'),
+      folder('left-work', '/left/ws', ['l-1']),
+      folder('left-sub', '/left/ws/sub', ['ls-1']),
+      folder('right-host', '/torrents'),
+      folder('right-work', '/torrents/ws', ['r-1']),
+    ])).toEqual(['left-sub', 'right-work'])
+  })
+
+  it('matches Windows containment without rewriting the supplied records', () => {
+    const tree = [
+      folder('host', String.raw`C:\work`),
+      folder('project', String.raw`C:\work\app`, ['p-1']),
+    ]
+    const original = structuredClone(tree)
+    expect(kept(tree)).toEqual(['project'])
+    expect(tree).toEqual(original)
+  })
+})
+
 it('leaves unnamed history titles empty for locale-owned row labels', () => {
   const item = summary('unnamed', 1, '/work/Default workspace')
   delete item.title
   item.displayTitle = 'Default workspace'
   const sessions = list(item)
   expect(deriveFlat(sessions, [item.id], noRows, noAttention)[0]?.title).toBe('')
+})
+
+describe('Workspace tuck-away visibility', () => {
+  const sessions = withMain(list(summary('a1', 10), summary('b1', 20)), sid('a1'))
+  const workspaces = [workspace('alpha', ['a1']), workspace('beta', ['b1'])]
+
+  it('filters tucked Workspaces from the daily tree without touching their Sessions', () => {
+    const groups = deriveGroups(sessions, workspaces, noRows, noAttention, {
+      ...view(['alpha', 'beta']), hiddenWorkspaceIds: ['beta'],
+    })
+    expect(groups.map(group => group.key)).toEqual(['alpha'])
+    expect(workspaces[1]!.sessionIds).toEqual([sid('b1')])
+  })
+
+  it('keeps the Workspace hosting the current Session visible', () => {
+    const groups = deriveGroups(sessions, workspaces, noRows, noAttention, {
+      ...view(['alpha']), hiddenWorkspaceIds: ['alpha'],
+    })
+    expect(groups.map(group => group.key)).toContain('alpha')
+  })
+
+  it('reveals tucked Workspaces through the restore view', () => {
+    const groups = deriveGroups(sessions, workspaces, noRows, noAttention, {
+      ...view(['alpha', 'beta']), hiddenWorkspaceIds: ['alpha'], showHiddenWorkspaces: true,
+    })
+    expect(groups.map(group => group.key)).toEqual(['alpha', 'beta'])
+  })
+
+  it('hides a tucked parent and all descendants without losing independent or ungrouped sessions', () => {
+    const items = withMain(list(
+      summary('parent-session', 1), summary('child-session', 2), summary('grandchild-session', 3),
+      summary('independent-session', 4), summary('loose-session', 5),
+    ), sid('independent-session'))
+    const folders = [
+      { ...workspace('parent', ['parent-session']), path: '/projects/team' },
+      { ...workspace('child', ['child-session']), path: '/projects/team/app' },
+      { ...workspace('grandchild', ['grandchild-session']), path: '/projects/team/app/sub' },
+      { ...workspace('independent', ['independent-session']), path: '/projects/team-other' },
+    ]
+    const original = structuredClone(folders)
+    const options = { ...view(['parent', 'child', 'grandchild', 'independent', UNGROUPED_KEY]), hiddenWorkspaceIds: ['parent'] }
+    const groups = deriveGroups(items, folders, noRows, noAttention, options)
+    expect(groups.map(group => group.key)).toEqual(['independent', UNGROUPED_KEY])
+    expect(groups.flatMap(group => group.sessions.map(session => session.id)))
+      .toEqual([sid('independent-session'), sid('loose-session')])
+
+    const revealed = deriveGroups(items, folders, noRows, noAttention, { ...options, showHiddenWorkspaces: true })
+    expect(revealed.flatMap(group => group.sessions.map(session => session.id))).toEqual([
+      sid('parent-session'), sid('child-session'), sid('grandchild-session'), sid('independent-session'), sid('loose-session'),
+    ])
+    expect(folders).toEqual(original)
+    expect(items.ids).toHaveLength(5)
+  })
+
+  it('keeps an independently tucked child hidden after its parent is restored', () => {
+    const folders = [
+      { ...workspace('parent', ['a1']), path: '/projects/team' },
+      { ...workspace('child', ['b1']), path: '/projects/team/app' },
+    ]
+    const options = { ...view(['parent', 'child']), hiddenWorkspaceIds: ['child'] }
+    const groups = deriveGroups(sessions, folders, noRows, noAttention, options)
+    expect(groups.map(group => group.key)).toEqual(['parent'])
+    expect(deriveGroups(sessions, folders, noRows, noAttention, { ...options, hiddenWorkspaceIds: [] })
+      .map(group => group.key)).toEqual(['parent', 'child'])
+  })
 })

@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/release/release-switcher/README.md
+/:
+  en: c4ebae8aa85515bd
+  zh: 196dcd819d472a6a
+/deepseek-ai-dsh-release-switcher:
+  en: c426695df09aab34
+  zh: 6f35fd353920be0f
+/deepseek-ai-dsh-release-switcher/summary:
+  en: 9e492a5906a479ee
+  zh: 32ba376f72ded230
+/deepseek-ai-dsh-release-switcher/table-of-contents:
+  en: 4d5ec89f7a524c33
+  zh: 0f051e276bf26e70
+/deepseek-ai-dsh-release-switcher/use-this-package:
+  en: 697dda90605081dd
+  zh: a5d933e90336938a
+/deepseek-ai-dsh-release-switcher/use-this-package/drive-a-switch:
+  en: 182957c8054412e5
+  zh: d621aece955955aa
+/deepseek-ai-dsh-release-switcher/use-this-package/observe-a-restarted-host:
+  en: a7778e51d8845da0
+  zh: eb8df3cece056741
+/deepseek-ai-dsh-release-switcher/use-this-package/carry-a-switch-across-the-restart-it-causes:
+  en: 3f8ee04caffae288
+  zh: cc2505addc7c2a65
+/deepseek-ai-dsh-release-switcher/understand-the-implementation:
+  en: d9c6ee8c8e94cfe1
+  zh: cc13d83bcd381318
+/deepseek-ai-dsh-release-switcher/further-exploration:
+  en: 457f49b487fed045
+  zh: 3427017c4dea7f4f
+/deepseek-ai-dsh-release-switcher/model-experience:
+  en: 9648fd6b700b1c00
+  zh: efbeb1f123a36d61
+/deepseek-ai-dsh-release-switcher/model-experience/kv-cache-effect:
+  en: 728c146da19ac43a
+  zh: 81f8fafe49e498b4
+/deepseek-ai-dsh-release-switcher/known-limitations-and-deferred-work:
+  en: a7594aa25a6765a6
+  zh: 66c5d6637c314689
+/deepseek-ai-dsh-release-switcher/known-limitations-and-deferred-work/dev-note:
+  en: 9b685c24e3b16a0c
+  zh: c221d1b413e70916

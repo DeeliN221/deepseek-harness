@@ -4,12 +4,13 @@ import { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import { ChatNavigation, type ChatNavigationInput } from '../src/client/chat/use-chat-navigation.ts'
 import { ChatReading } from '../src/client/chat/use-chat-reading.ts'
 import { ChatViewport } from '../src/client/chat/use-chat-viewport.ts'
+import { earlierRenderWindow, laterRenderWindow } from '../src/client/chat/render-window.ts'
 import { ScrollFollow } from '../src/client/chat/use-scroll-follow.ts'
 
-function fixture() {
+function fixture(overrides: Partial<ChatNavigationInput> = {}) {
   const viewport = new ChatViewport()
-  vi.spyOn(viewport, 'confirmHistoryStart').mockReturnValue(true)
-  const mode = vi.spyOn(viewport, 'historyConsumption').mockReturnValue('native')
+  const prepend = vi.spyOn(viewport, 'beginHistoryPrepend')
+  const locate = vi.spyOn(viewport, 'capturePosition').mockReturnValue(null)
   const reading = new ChatReading(viewport, { read: () => null, save: () => {} }, {
     initialized: true, followingTail: false, activeTurn: 1,
   }, () => {}, new ScrollFollow(false, 24))
@@ -18,7 +19,7 @@ function fixture() {
   const onIntent = vi.fn()
   let input: ChatNavigationInput = {
     isOpen: true, firstSeq: SessionSeq(20), hasMore: true, loadingOlder: false,
-    historyLoadStatus: 'idle', loadOlder, consumeOlder, loadThrough: async () => {},
+    historyLoadStatus: 'idle', loadOlder, consumeOlder, loadThrough: async () => {}, ...overrides,
   }
   const navigation = new ChatNavigation(viewport, reading, input, () => {}, onIntent)
   const check = () => {
@@ -29,79 +30,120 @@ function fixture() {
     input = { ...input, historyLoadStatus: 'pendingConsumption' }
     navigation.setInput(input)
   }
-  return { viewport, navigation, reading, mode, loadOlder, consumeOlder, onIntent, check, ready }
+  return { viewport, navigation, reading, loadOlder, consumeOlder, onIntent, check, ready, prepend, locate }
 }
 
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
-describe('history consumption intent', () => {
-  it.each(['motion', 'pointer', 'unavailable'] as const)('leaves an automatic page for a click after %s', (blocker) => {
+describe('history loading intent', () => {
+  it('never starts or consumes a page for reader movement alone', () => {
     const h = fixture()
+    // Every event-driven check a scrolling reader produces without a click.
     h.check()
-    expect(h.loadOlder).toHaveBeenCalledOnce()
-    h.ready()
-    h.mode.mockReturnValue(blocker)
+    h.navigation.readerMoved(true)
+    h.navigation.readerSampled({ position: null, movedByReader: true, followingTail: false })
     h.check()
-    expect(h.onIntent).toHaveBeenLastCalledWith('none')
-    h.mode.mockReturnValue('native')
-    h.ready()
-    h.check()
-    h.check()
+    expect(h.loadOlder).not.toHaveBeenCalled()
     expect(h.consumeOlder).not.toHaveBeenCalled()
-    expect(h.loadOlder).toHaveBeenCalledOnce()
-    h.navigation.loadEarlier()
-    h.check()
-    expect(h.consumeOlder).toHaveBeenCalledOnce()
+    expect(h.onIntent).not.toHaveBeenCalledWith('manual')
     h.navigation.dispose()
   })
 
-  it.each(['touch', 'inner-scroll'] as const)('continues automatic consumption after %s ends', (blocker) => {
+  it('requests one page when the history control is clicked', () => {
     const h = fixture()
+    h.navigation.loadEarlier()
+    expect(h.onIntent).toHaveBeenLastCalledWith('manual')
     h.check()
-    h.ready()
-    h.mode.mockReturnValue(blocker)
+    expect(h.loadOlder).toHaveBeenCalledOnce()
+    // A second frame before the page returns joins the request instead of duplicating it.
     h.check()
-    expect(h.onIntent).toHaveBeenLastCalledWith('auto')
-    expect(h.consumeOlder).not.toHaveBeenCalled()
-    h.mode.mockReturnValue('native')
-    h.check()
-    expect(h.consumeOlder).toHaveBeenCalledOnce()
     expect(h.loadOlder).toHaveBeenCalledOnce()
     h.navigation.dispose()
   })
 
-  it.each(['motion', 'touch', 'pointer', 'inner-scroll', 'unavailable'] as const)(
-    'uses baseline manual paging for a cached page without consulting the automatic %s gate', (blocker) => {
-      const h = fixture()
-      h.ready()
-      h.mode.mockReturnValue(blocker)
-      const begin = vi.spyOn(h.viewport, 'beginManualPaging')
-      h.navigation.loadEarlier()
-      h.check()
-      expect(h.mode).not.toHaveBeenCalled()
-      expect(begin).toHaveBeenCalledOnce()
-      expect(h.loadOlder).not.toHaveBeenCalled()
-      expect(h.consumeOlder).toHaveBeenCalledOnce()
-      expect(h.onIntent).toHaveBeenLastCalledWith('none')
-      h.navigation.dispose()
-    },
-  )
-
-  it('joins a pending automatic request when clicked and consumes once after it returns', () => {
+  it('consumes a prepared page only after the click that asks for it', () => {
     const h = fixture()
-    h.check()
-    h.navigation.loadEarlier()
-    h.check()
-    expect(h.loadOlder).toHaveBeenCalledOnce()
     h.ready()
+    h.check()
+    expect(h.consumeOlder).not.toHaveBeenCalled()
+    h.navigation.loadEarlier()
     h.check()
     expect(h.consumeOlder).toHaveBeenCalledOnce()
     expect(h.onIntent).toHaveBeenLastCalledWith('none')
     h.navigation.dispose()
   })
 
-  it.each(['touch', 'inner-scroll'] as const)('keeps %s ahead of an active motion blocker', (input) => {
+  it('joins a page already requested by another view when clicked', () => {
+    const h = fixture()
+    h.navigation.loadEarlier()
+    h.check()
+    h.ready()
+    const begin = vi.spyOn(h.viewport, 'beginManualPaging')
+    h.check()
+    expect(h.loadOlder).toHaveBeenCalledOnce()
+    expect(begin).toHaveBeenCalledOnce()
+    expect(h.consumeOlder).toHaveBeenCalledOnce()
+    expect(h.onIntent).toHaveBeenLastCalledWith('none')
+    h.navigation.dispose()
+  })
+
+  it('reveals already-loaded rows on a click before spending a Host page', () => {
+    let available = false
+    let bounds = { start: 180, end: 420 }
+    const h = fixture({ revealEarlier: () => {
+      if (!available) return false
+      const next = earlierRenderWindow(1_000, bounds)
+      if (next === null) return false
+      bounds = next
+      return true
+    } })
+    h.navigation.loadEarlier()
+    // The reader's row is captured before the window moves, so the mounted rows land
+    // on the same screen position.
+    expect(h.prepend).toHaveBeenCalledOnce()
+    available = true
+    h.check()
+    expect(bounds).toEqual({ start: 0, end: 240 })
+    expect(h.onIntent).toHaveBeenLastCalledWith('none')
+    expect(h.loadOlder).not.toHaveBeenCalled()
+    h.navigation.dispose()
+  })
+
+  it('releases the click when remote history is exhausted and nothing local remains', () => {
+    const h = fixture({ hasMore: false })
+    h.navigation.loadEarlier()
+    h.check()
+    expect(h.loadOlder).not.toHaveBeenCalled()
+    expect(h.onIntent).toHaveBeenLastCalledWith('none')
+    h.navigation.dispose()
+  })
+
+  it('releases the click when a local reveal follows it in the same history frame', () => {
+    let available = false
+    let bounds = { start: 180, end: 420 }
+    const h = fixture({ revealEarlier: () => {
+      if (!available) return false
+      const next = earlierRenderWindow(1_000, bounds)
+      if (next === null) return false
+      bounds = next
+      return true
+    } })
+    h.navigation.loadEarlier()
+    available = true
+    h.check()
+    expect(bounds).toEqual({ start: 0, end: 240 })
+    expect(h.onIntent).toHaveBeenLastCalledWith('none')
+    expect(h.loadOlder).not.toHaveBeenCalled()
+    const next = laterRenderWindow(1_000, bounds)
+    if (next === null) throw new Error('Expected a later local window')
+    bounds = next
+    h.check()
+    expect(bounds).toEqual({ start: 60, end: 300 })
+    h.navigation.dispose()
+  })
+
+  it('does not consult the automatic consumption gates for an explicit click', () => {
     const viewport = new ChatViewport()
     const root = document.createElement('div')
     const inner = document.createElement('div')
@@ -110,21 +152,10 @@ describe('history consumption intent', () => {
     document.body.append(root)
     viewport.attach(root, root)
     vi.spyOn(viewport.motion, 'active').mockReturnValue(true)
-    if (input === 'touch') root.dispatchEvent(new Event('touchstart', { bubbles: true }))
-    else inner.dispatchEvent(new Event('scroll'))
-    expect(viewport.historyConsumption()).toBe(input)
+    root.dispatchEvent(new Event('touchstart', { bubbles: true }))
+    inner.dispatchEvent(new Event('scroll'))
+    expect(viewport.historyInputHeld).toBe(true)
     viewport.detach()
     root.remove()
-  })
-
-  it('does not consume a cached page on a fresh view until clicked', () => {
-    const h = fixture()
-    h.ready()
-    h.check()
-    expect(h.consumeOlder).not.toHaveBeenCalled()
-    h.navigation.loadEarlier()
-    h.check()
-    expect(h.consumeOlder).toHaveBeenCalledOnce()
-    h.navigation.dispose()
   })
 })

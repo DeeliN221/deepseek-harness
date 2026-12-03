@@ -21,6 +21,7 @@ import {
   ApiSessionAgentController,
   type ApiSessionAgentResult,
 } from './agent.ts'
+import { BootRecovery, type BootRecoveryPolicy, type BootRecoveryReport } from './boot-recovery.ts'
 import { SessionCommandController, hasPromptContent } from './commands.ts'
 import { SessionControlController } from './control.ts'
 import { HistoryController } from './history/controller.ts'
@@ -63,9 +64,11 @@ import type {
   SessionSelectModelValue,
   SessionProjectionsRequest,
   SessionProjectionsValue,
+  SessionFollowWindow,
   SessionUpdateQueueRequest,
   SessionUpdateQueueValue,
 } from './types.ts'
+import { DEFAULT_FOLLOW_WINDOW, MAX_HISTORY_PAGE_EVENTS } from './types.ts'
 
 export type * from './types.ts'
 export { ApiSessionNotFound } from './agent.ts'
@@ -113,10 +116,61 @@ export interface Config {
   readonly nativeOpen?: boolean
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /**
+   * Opening history window for `session.follow`. Request fields override it per
+   * field; omission keeps first paint on the default 500 events / 200 messages /
+   * one Turn. Paging (`loadOlder`) is unaffected and keeps its own larger budget.
+   */
+  readonly historyOpeningWindow?: {
+    /** Hard maximum durable events in one opening page. @default 500 */
+    readonly maxEvents?: number
+    /** Append-origin user and assistant message budget in one opening page. @default 200 */
+    readonly maxMessages?: number
+    /** Turn-alignment minima applied when the request supplies its own Turn window. */
+    readonly turnWindow?: {
+      /** Messages required before the page may end at a Turn start. @default 20 */
+      readonly minMessages?: number
+      /** Turn starts the opening page must cross. @default 1 */
+      readonly minTurns?: number
+    }
+  }
+  /**
+   * Automatic continuation of the turns a Host stop interrupted. It reopens a
+   * Session whose last turn the Host itself ended (crash-orphaned, or aborted
+   * with the `disposed` cause) once per process, from the durable log alone, so
+   * a restart no longer waits for a person to type "继续". One human request may
+   * be reopened several times — a second or third restart in the same request
+   * continues too — bounded by `maxPerRequest`, and every reopening after the
+   * first needs the previous one to have made durable progress.
+   */
+  readonly bootRecovery?: {
+    /** Enable the boot pass. @default true */
+    readonly enabled?: boolean
+    /** Grace before the pass starts, so boot-critical work settles first. @default 5000 */
+    readonly delayMs?: number
+    /**
+     * How old an interruption may be at boot and still be reopened. Zero
+     * disables the bound. @default 1800000
+     */
+    readonly windowMs?: number
+    /** Sessions one pass may continue; zero continues every eligible Session. @default 10 */
+    readonly maxSessions?: number
+    /**
+     * Recovery prompts one human request may receive; zero disables
+     * continuation. Every prompt after the first needs the previous one to have
+     * advanced the turn, so a request that keeps dying without progress stops
+     * early instead of restarting forever. @default 3
+     */
+    readonly maxPerRequest?: number
+  }
 }
 
 /** Deployment policy after schema defaults have been applied. */
-type ResolvedConfig = Config & { readonly listWorkSliceMs: number }
+type ResolvedConfig = Config & {
+  readonly listWorkSliceMs: number
+  readonly historyOpeningWindow: SessionFollowWindow
+  readonly bootRecovery: Required<NonNullable<Config['bootRecovery']>>
+}
 
 /** Host integrations replaceable by direct unit tests. */
 export interface SessionControllerInternals {
@@ -153,6 +207,27 @@ export class SessionController extends TypertRemoteService {
   static Config: z<Config, ResolvedConfig> = z.object({
     nativeOpen: z.boolean(),
     listWorkSliceMs: z.natural().min(1).default(16),
+    historyOpeningWindow: z.object({
+      maxEvents: z.natural().min(1).max(MAX_HISTORY_PAGE_EVENTS).default(DEFAULT_FOLLOW_WINDOW.maxEvents),
+      maxMessages: z.natural().min(1).default(DEFAULT_FOLLOW_WINDOW.maxMessages),
+      turnWindow: z.object({
+        minMessages: z.natural().min(1).default(DEFAULT_FOLLOW_WINDOW.turnWindow.minMessages),
+        minTurns: z.natural().min(1).default(DEFAULT_FOLLOW_WINDOW.turnWindow.minTurns),
+      }).default({ ...DEFAULT_FOLLOW_WINDOW.turnWindow }),
+    }).default({ ...DEFAULT_FOLLOW_WINDOW }),
+    bootRecovery: z.object({
+      enabled: z.boolean().default(true),
+      delayMs: z.natural().default(5_000),
+      windowMs: z.natural().default(30 * 60_000),
+      maxSessions: z.natural().default(10),
+      maxPerRequest: z.natural().default(3),
+    }).default({
+      enabled: true,
+      delayMs: 5_000,
+      windowMs: 30 * 60_000,
+      maxSessions: 10,
+      maxPerRequest: 3,
+    }),
   })
 
   private historyController!: HistoryController
@@ -169,7 +244,10 @@ export class SessionController extends TypertRemoteService {
   private readonly revealPath: (path: string, signal: AbortSignal) => Promise<void>
   private readonly canOpenPath: () => boolean
   private readonly listWorkSliceMs: number
+  private readonly historyOpeningWindow: SessionFollowWindow
   private readonly promotions = new Set<Promise<void>>()
+  private readonly bootRecoveryPolicy: BootRecoveryPolicy | undefined
+  private bootRecovery: BootRecovery | undefined
 
   /**
    * @param ctx - Host context containing the Session capability assembly.
@@ -178,13 +256,17 @@ export class SessionController extends TypertRemoteService {
    */
   constructor(ctx: Context, config: Config, internals: SessionControllerInternals = {}) {
     super(ctx, 'sessionController', { namespace: 'session' })
-    this.listWorkSliceMs = SessionController.Config(config).listWorkSliceMs
+    const resolved = SessionController.Config(config)
+    this.listWorkSliceMs = resolved.listWorkSliceMs
+    this.historyOpeningWindow = resolved.historyOpeningWindow
     this.fileApplications = internals.fileApplications ?? nativeFileApplications
     this.openFileApplication = internals.openFileApplication ?? openNativeFileApplication
     this.openPath = internals.openPath ?? openNativeAssociatedPath
     this.revealPath = internals.revealPath ?? revealNativePath
     this.canOpenPath = internals.canOpenPath
       ?? (() => config.nativeOpen ?? (internals.openPath !== undefined || canOpenNativePath()))
+    const recovery = resolved.bootRecovery
+    this.bootRecoveryPolicy = recovery.enabled ? recovery : undefined
   }
 
   protected async [Service.init](): Promise<void> {
@@ -192,6 +274,13 @@ export class SessionController extends TypertRemoteService {
     ctx.typert.resources.register('session', { resolve: resolveSessionResource })
     this.agents = new ApiSessionAgentController(ctx)
     this.agents.initialize()
+    if (this.bootRecoveryPolicy !== undefined) {
+      this.bootRecovery = new BootRecovery(
+        ctx,
+        sessionId => this.agents.resolveAgent(sessionId),
+        this.bootRecoveryPolicy,
+      )
+    }
     this.commands = new SessionCommandController(ctx, this.agents, process.cwd())
     ctx.effect(() => ctx.fileUploads.registerAgentResolver(async (sessionId) => {
       const result = await this.agents.resolveAgent(sessionId)
@@ -208,7 +297,9 @@ export class SessionController extends TypertRemoteService {
     // opening frame arriving during that await would otherwise have no listener.
     this.historyController = new HistoryController(ctx)
     this.stateController = new StateController(ctx, this.historyController)
-    this.webController = new WebController(ctx, this.historyController, (observation) => { this.promote(observation) })
+    this.webController = new WebController(
+      ctx, this.historyController, (observation) => { this.promote(observation) }, this.historyOpeningWindow,
+    )
     this.listState = new ApiSessionList(ctx, this.listWorkSliceMs)
     await this.commands.initialize()
     ctx.fiber.assertActive()
@@ -245,6 +336,41 @@ export class SessionController extends TypertRemoteService {
       if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
       ctx.emit('api-session/activity', session.id, event.time)
     })
+    if (this.bootRecovery !== undefined) {
+      const recovery = this.bootRecovery
+      const boot = new AbortController()
+      ctx.effect(() => () => { boot.abort() }, 'session-controller.boot-recovery')
+      // The pass reports its own one-line summary, so every exit — including a
+      // boot cancelled before the first scan — leaves the same diagnosis.
+      void recovery.run(boot.signal).catch((error: unknown) => {
+        ctx.logger.warn(`boot recovery: pass failed: ${errorChain(error)}`)
+      })
+    }
+  }
+
+  /**
+   * Run the boot continuation pass on demand, awaiting its report.
+   *
+   * The plugin already starts this pass once per process; callers use this
+   * entry point to observe that same settled pass, or to run one when the
+   * configured grace is what they are testing.
+   * @param signal - cancellation for the scan and its Session reads.
+   * @returns the settled report of the single pass this process runs.
+   */
+  recoverInterruptedTurns(signal: AbortSignal): Promise<BootRecoveryReport> {
+    const recovery = this.bootRecovery
+    if (recovery === undefined) {
+      return Promise.resolve({
+        scanned: 0,
+        candidates: 0,
+        continued: 0,
+        continuedSessionIds: [],
+        skipped: [],
+        failures: 0,
+        truncated: false,
+      })
+    }
+    return recovery.run(signal)
   }
 
   /**
@@ -316,6 +442,11 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('selectModel')
   selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
+    const live = this.ctx.agents.get(request.sessionId)
+    if ((request.provider.startsWith('acp:') || (live !== undefined && this.ctx.agents.executionOf(live.session) === 'acp'))
+      && principalOf(this.ctx.invocation) !== undefined) {
+      throw new RemoteError('session/model-unavailable', 'External Agents require the owner browser identity.', { provider: request.provider, model: request.model })
+    }
     return this.commands.selectModel(request)
   }
 
@@ -488,9 +619,10 @@ export class SessionController extends TypertRemoteService {
       kind: request.content.length === 0 ? 'retry' : 'user',
       rpcId: request.requestId,
       ...(clientTimeZone === undefined ? {} : { clientTimeZone }),
+      ...(request.content.length === 0 || request.asyncDispatch === undefined ? {} : { asyncDispatch: request.asyncDispatch }),
       ...(principal === undefined ? {} : { principal }),
     }
-    return this.commands.prompt(request, source)
+    return this.commands.prompt(request, source, principal)
   }
 
   /**
@@ -510,7 +642,7 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('updateQueue')
   updateQueue(request: SessionUpdateQueueRequest): Promise<SessionUpdateQueueValue> {
-    return this.commands.updateQueue(request)
+    return this.commands.updateQueue(request, principalOf(this.ctx.invocation))
   }
 
   /**
@@ -520,7 +652,7 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('cancel')
   cancel(request: SessionCancelRequest): SessionCancelValue {
-    return this.commands.cancel(request)
+    return this.commands.cancel(request, principalOf(this.ctx.invocation))
   }
 
   /**

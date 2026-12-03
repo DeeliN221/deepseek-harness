@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-root",
-  "version": "0.2.2-rc.3",
+  "version": "0.2.22",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -209,6 +209,8 @@
     "release:verify": "tsx scripts/release/verify.ts",
     "release:pack": "tsx scripts/release/pack.ts",
     "release:verify-packed-install": "tsx scripts/release/verify-packed-install.ts",
+    "release:pack:selfcontained": "tsx scripts/release/pack-selfcontained.ts --family dsh",
+    "release:verify-startup": "tsx scripts/release/verify-startup.ts --family dsh",
     "release:publish": "tsx scripts/release/publish.ts",
     "dsh": "node --import tsx/esm apps/cli/src/bin.ts",
     "demo:ptc": "node scripts/demo-ptc.mjs",

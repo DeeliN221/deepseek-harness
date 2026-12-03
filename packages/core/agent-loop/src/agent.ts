@@ -5,7 +5,8 @@
  */
 
 import type {
-  Agent,
+  AgentDriver,
+  AgentDriverCapabilities,
   AgentCancelCause,
   AgentEventDispatch,
   AgentOptions,
@@ -109,7 +110,7 @@ function abortedCancelCause(signal: AbortSignal): AgentCancelCause | undefined {
 }
 
 /** Drives one session through turn and step boundaries. */
-export class ReactLoopAgent implements Agent {
+export class ReactLoopAgent implements AgentDriver {
   readonly model: AgentModel
   readonly inbox: ReactLoopInbox
   private phase: Phase
@@ -118,7 +119,8 @@ export class ReactLoopAgent implements Agent {
   /** The agent-scoped registration boundary; the lifecycle owner unwinds it after the driver exits. */
   readonly scope: Scope
   readonly ctx: Context
-
+  /** The native loop executes Host tools and consumes Host prompt guidance. */
+  readonly capabilities: AgentDriverCapabilities = { hostTools: true }
   /** Fused dispatcher, built once in the constructor so hot-path dispatches never allocate. */
   private readonly dispatch: AgentEventDispatch
 
@@ -179,6 +181,13 @@ export class ReactLoopAgent implements Agent {
 
   followup(input: UserMessage): void {
     this.send(input, 'next-turn', true)
+  }
+
+  resumePending(): void {
+    if (this.phase.kind !== 'idle' && this.phase.kind !== 'maintenance') {
+      throw new Error(`agent "${this.id}" already has active work`)
+    }
+    if (this.inbox.hasPending) this.wakeDriver()
   }
 
   steer(input: UserMessage): void {

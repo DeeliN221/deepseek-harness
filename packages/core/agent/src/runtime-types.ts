@@ -6,13 +6,15 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { Scoped } from '@deepseek-ai/dsh-scope'
+import type { Scope, Scoped, ScopeKey } from '@deepseek-ai/dsh-scope'
+import type { AgentEventDispatch } from './dispatch.ts'
+import type { ModelSelectionProjectionState } from './model-selection.ts'
 import type {
   LlmAttemptId, LlmCallConfig, LlmFailure, MessageId, ReasoningEffortId, ResolvedRetryPolicy, StreamChunk,
 } from '@deepseek-ai/dsh-llm'
-import type { AgentCancelCause, Session, SessionSeq, UserMessage } from '@deepseek-ai/dsh-session'
+import type { AgentCancelCause, Session, SessionId, SessionSeq, UserMessage } from '@deepseek-ai/dsh-session'
 export type { AgentCancelCause } from '@deepseek-ai/dsh-session'
-import type { Agent, InboxTarget, ModelSelection } from './types.ts'
+import type { Agent, AgentExecution, InboxState, InboxTarget, ModelSelection } from './types.ts'
 export type { Agent } from './types.ts'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 declare module '@deepseek-ai/dsh-system-prompt' {
@@ -30,6 +32,11 @@ declare module '@deepseek-ai/dsh-system-prompt' {
  * Persona belongs to system-prompt sections.
  */
 export interface AgentOptions {
+  /**
+   * Execution engine for creation; resume must agree with durable ownership.
+   * Omission uses the recorded engine, or LLM for legacy sessions.
+   */
+  execution?: AgentExecution
   /** Provider route (must have a registered adapter at call time). */
   provider?: string
   /** Model id interpreted by the selected provider adapter. */
@@ -38,6 +45,81 @@ export interface AgentOptions {
   reasoningEffort?: ReasoningEffortId | undefined
   /** Maximum output tokens for each conversation-model request. */
   maxTokens?: number
+}
+
+/** Capabilities a driver declares about the Host-owned facilities it honors. */
+export interface AgentDriverCapabilities {
+  /**
+   * Whether the driver executes Host-registered tools and consumes Host prompt
+   * guidance. Absent or false means the driver owns its own tool protocol.
+   */
+  readonly hostTools?: boolean
+}
+
+/** Agent driver whose scope is owned and unwound by the factory. */
+export interface AgentDriver extends Agent {
+  readonly scope: Scope
+  /** Declared capabilities, read once by the factory right after construction. Absent means none. */
+  readonly capabilities?: AgentDriverCapabilities
+}
+
+/**
+ * Host-owned scope and event routing for one driver. A driver must use these
+ * instead of its own copies of the scope and agent packages: a scope tag from
+ * a foreign module copy is not recognized by the Host, so the Host's registries
+ * receive that driver's tools, prompt sections and listeners as global
+ * contributions instead of routing them to this Host's agent.
+ */
+export interface AgentDriverRuntime {
+  /**
+   * Mint the driver's registration scope on the Host's registries.
+   * The factory disposes it if driver construction throws; otherwise the
+   * driver's `scope` is unwound by the factory at teardown.
+   * @param key - the driver itself, the exact routing identity of its scope.
+   * @returns the scope whose registrations the Host routes to `key`.
+   */
+  createScope(key: ScopeKey): Scope
+  /**
+   * Build the fused dispatcher that routes agent events to `agent`'s scope.
+   * @param agent - the driver whose scope was minted by {@link createScope}.
+   * @returns the dispatcher over the Host's event registry.
+   */
+  agentEvents(agent: Agent): AgentEventDispatch
+}
+
+/** Prepared inputs for synchronous driver construction; readers perform no I/O. */
+export interface AgentDriverInput {
+  readonly ctx: Context
+  /** Host scope and event capability; a driver that cannot use it must fail before allocating anything. */
+  readonly runtime: AgentDriverRuntime
+  readonly id: SessionId
+  readonly options: AgentOptions
+  readonly session: Session
+  readonly projections: {
+    readonly modelSelection: () => ModelSelectionProjectionState
+    readonly inbox: () => InboxState
+  }
+  readonly lastTurn: number
+}
+
+/** Provider of unpublished drivers. Construction must not perform external I/O or start queued work. */
+export interface AgentDriverProvider {
+  /**
+   * Construct an idle driver; factory maintenance holds work until publication.
+   * @param input - prepared Session and runtime readers.
+   * @returns the unpublished driver with its owned scope.
+   */
+  create(input: AgentDriverInput): AgentDriver
+}
+
+/** Captured provider lifetime; a closing provider rejects construction and new listeners. */
+export interface AgentDriverLease extends AgentDriverProvider {
+  /**
+   * Attach the factory's complete teardown to provider unloading.
+   * @param listener - asynchronous teardown awaited before provider removal.
+   * @returns a release function, called when the lifecycle ends.
+   */
+  onDispose(listener: () => Promise<void>): () => void
 }
 
 /** Options for {@link Agent.cancel}. */
@@ -250,6 +332,14 @@ declare module './types.ts' {
    * @param message - identified prompt content and the source that supplied it.
    */
     followup(message: UserMessage): void
+
+    /**
+     * Wake already-persisted inbox work without inserting or reclassifying input.
+     * A maintenance owner latches this wake until its reservation settles.
+     * Providers without this capability cannot recover an existing inbox.
+     * @throws when a live driver already owns the Agent.
+     */
+    resumePending?(): void
 
     /**
    * Submit steering for the nearest step. An idle driver starts a turn;

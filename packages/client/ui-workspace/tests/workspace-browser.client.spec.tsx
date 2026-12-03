@@ -129,6 +129,7 @@ function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
     wide: true,
     expandSidebar: vi.fn(),
     useSessions: hook(sessionState([])),
+    useSidebarHiddenSessions: hook([]),
     useSessionStatus: hook(noPendingInteraction),
     useSessionRetainInfo: () => undefined,
     usePanelInfo,
@@ -170,6 +171,26 @@ function rerender(b: ReturnType<typeof mount>, overrides: Partial<WorkspaceBrows
 }
 
 describe('WorkspaceBrowser', () => {
+  it('renders the shell-owned leading control in the section header, before search', () => {
+    const { view } = mount({ headerLeading: () => <button type="button" aria-label="Settings">gear</button> })
+    const header = view.container.querySelector<HTMLElement>('[data-sidebar-workspace-header]')
+    if (header === null) throw new Error('section header not rendered')
+    const settings = within(header).getByRole('button', { name: 'Settings' })
+    const search = within(header).getByRole('button', { name: zh['search.sessions.aria'] })
+    // Directly beside the search control, on its left: the gear takes the row's
+    // free space and the search slot drops its own auto margin to yield it.
+    expect(settings.parentElement?.className).toContain('headerLeading')
+    expect(settings.parentElement?.nextElementSibling?.contains(search)).toBe(true)
+  })
+
+  it.each([{ wide: false }, {}] as const)(
+    'omits the leading control when the shell supplies none (%o)',
+    (overrides) => {
+      const { view } = mount({ ...overrides })
+      expect(view.container.querySelector('[class*="headerLeading"]')).toBeNull()
+    },
+  )
+
   it.each(['workspace', 'flat', 'ungrouped'] as const)('passes the standard menu factory through the %s list', (mode) => {
     const preferences = createWorkspaceViewStore().create()
     preferences.actions.setGroupBy(mode === 'flat' ? 'flat' : 'workspace')
@@ -204,6 +225,19 @@ describe('WorkspaceBrowser', () => {
     expect(bindScrollerRef).toHaveBeenLastCalledWith(list)
     browser.view.unmount()
     expect(bindScrollerRef).toHaveBeenLastCalledWith(null)
+  })
+
+  it('routes magnifier and collapsed container once without expanding native search', () => {
+    const requestSearch = vi.fn()
+    mount({ requestSearch })
+    const button = screen.getByRole('button', { name: '搜索会话' })
+    fireEvent.click(button)
+    expect(requestSearch).toHaveBeenCalledOnce()
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    // The surrounding hit area must share the same routing policy.
+    fireEvent.click(button.closest('[class*="search"]')?.parentElement ?? button)
+    expect(requestSearch).toHaveBeenCalledTimes(2)
+    expect(button.getAttribute('aria-expanded')).toBe('false')
   })
 
   it.each(['workspace', 'flat', 'ungrouped'] as const)('keeps %s recency independent of arrival order and saved manual positions', (mode) => {
@@ -522,9 +556,10 @@ describe('WorkspaceBrowser', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
     expect(screen.getByText('分组方式')).toBeTruthy() // the menu heading label
-    expect(screen.getAllByRole('separator')).toHaveLength(2)
+    expect(screen.getAllByRole('separator')).toHaveLength(3)
     expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
       '按工作区', '按工作区树', '单列表', '手动排序', '最近更新', '隐藏已归档', '全部对话（显示已归档）', '仅显示已归档',
+      '显示已收纳工作区',
     ])
     expect(screen.getByRole('menuitem', { name: '按工作区' }).querySelector('svg')).toBeTruthy()
     expect(screen.getByRole('menuitem', { name: '手动排序' }).querySelector('svg')).toBeTruthy()
@@ -644,8 +679,9 @@ describe('WorkspaceBrowser', () => {
       useSessions: hook(sessionState([summary('live', 2), summary('stored', 1)])),
       useWorkspaces: hook(workspaceState(
         [
-          { ...workspace('root', ['live'], 'Projects'), path: '/projects' },
-          workspace('child', ['stored'], 'Child'),
+          { ...workspace('host', ['host-live'], 'Host'), path: '/host' },
+          { ...workspace('root', ['live'], 'Projects'), path: '/host/projects' },
+          { ...workspace('child', ['stored'], 'Child'), path: '/host/projects/child' },
         ],
         [sid('stored')],
       )),
@@ -683,9 +719,12 @@ describe('WorkspaceBrowser', () => {
   })
 
   it('keeps Workspaces as siblings by default and restores the selected tree grouping', () => {
+    // Host is the session-bearing root of the flattened tree: it never renders
+    // a row, and Projects and Child stay its visible children.
     const workspaces = hook(workspaceState([
-      { ...workspace('root', [], 'Projects'), path: '/projects' },
-      workspace('child', ['child-session'], 'Child'),
+      { ...workspace('host', ['host-session'], 'Host'), path: '/host' },
+      { ...workspace('root', [], 'Projects'), path: '/host/projects' },
+      { ...workspace('child', ['child-session'], 'Child'), path: '/host/projects/child' },
     ]))
     const sessions = hook(sessionState([summary('child-session', 1)]))
     const b = mount({ useWorkspaces: workspaces, useSessions: sessions })
@@ -715,6 +754,146 @@ describe('WorkspaceBrowser', () => {
     expect(within(parentSection()).getByText('Child')).toBeTruthy()
     choose('单列表')
     expect(screen.queryByText('Projects')).toBeNull()
+    expect(screen.getByText('child-session')).toBeTruthy()
+  })
+
+  it('flattens the session-bearing container in the default sibling Workspace view', () => {
+    mount({
+      useSessions: hook(sessionState([
+        summary('home-session', 2), summary('pm-session', 1),
+      ])),
+      useWorkspaces: hook(workspaceState([
+        { ...workspace('home', ['home-session'], 'home 工作区'), path: '/home/u/workspace' },
+        { ...workspace('pm', ['pm-session'], 'Project Manager'), path: '/home/u/workspace/advisors/pm' },
+        { ...workspace('advisors', [], 'Advisors'), path: '/home/u/workspace/advisors' },
+        { ...workspace('host', [], 'xbugs'), path: '/home/u' },
+      ])),
+    })
+    // Both containers above the session-bearing root are accounts no longer.
+    expect(screen.queryByText('home 工作区')).toBeNull()
+    expect(screen.queryByText('xbugs')).toBeNull()
+    // What is left keeps its own sections, and the root's Session trails in Ungrouped.
+    expect(screen.getByText('Advisors')).toBeTruthy()
+    expect(screen.getByText('Project Manager')).toBeTruthy()
+    expect(screen.getByText('未分组')).toBeTruthy()
+  })
+
+  it('keeps tucked descendants hidden across list modes and restores them without losing sessions', () => {
+    const items = [
+      summary('parent-session', 5), summary('child-current', 4), summary('child-other', 3),
+      summary('independent-session', 2), summary('loose-session', 1),
+    ]
+    const folders = [
+      { ...workspace('host', ['host-session'], 'Host'), path: '/host' },
+      { ...workspace('parent', ['parent-session'], 'Parent'), path: '/host/team' },
+      { ...workspace('child', ['child-current', 'child-other'], 'Child'), path: '/host/team/app' },
+      { ...workspace('independent', ['independent-session'], 'Independent'), path: '/host/team-other' },
+    ]
+    const originalFolders = structuredClone(folders)
+    const seats = {
+      useSessions: hook(sessionState(items, { main: sid('independent-session') })),
+      useWorkspaces: hook(workspaceState(folders)),
+    }
+    const b = mount(seats)
+    const pick = (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
+      fireEvent.click(screen.getByRole('menuitem', { name }))
+    }
+    pick('按工作区树')
+    act(() => {
+      b.store.actions.setGroupExpanded('parent', true)
+      b.store.actions.setGroupExpanded('child', true)
+      b.store.actions.setGroupExpanded('independent', true)
+      b.store.actions.setGroupExpanded(UNGROUPED_KEY, true)
+    })
+    expect(screen.getByText('parent-session')).toBeTruthy()
+    expect(screen.getByText('child-other')).toBeTruthy()
+    expect(screen.getByText('loose-session')).toBeTruthy()
+
+    // The context-menu provider owns this action; the browser receives its persisted store.
+    act(() => { b.store.actions.setWorkspaceHidden('parent', true) })
+    expect(screen.queryByText('Parent')).toBeNull()
+    expect(screen.queryByText('Child')).toBeNull()
+    expect(screen.queryByText('child-other')).toBeNull()
+    expect(screen.getByText('independent-session')).toBeTruthy()
+    expect(screen.getByText('loose-session')).toBeTruthy()
+
+    pick('单列表')
+    expect(screen.queryByText('parent-session')).toBeNull()
+    expect(screen.queryByText('child-current')).toBeNull()
+    expect(screen.queryByText('child-other')).toBeNull()
+    expect(screen.getByText('independent-session')).toBeTruthy()
+    expect(screen.getByText('loose-session')).toBeTruthy()
+
+    // Switching the active session into the hidden subtree preserves only that session.
+    rerender(b, { useSessions: hook(sessionState(items, { main: sid('child-current') })) })
+    expect(screen.getByText('child-current')).toBeTruthy()
+    expect(screen.queryByText('parent-session')).toBeNull()
+    expect(screen.queryByText('child-other')).toBeNull()
+    expect(screen.getByText('loose-session')).toBeTruthy()
+
+    pick('显示已收纳工作区')
+    expect(screen.getByText('parent-session')).toBeTruthy()
+    expect(screen.getByText('child-other')).toBeTruthy()
+    pick('隐藏已收纳工作区')
+    expect(screen.queryByText('child-other')).toBeNull()
+
+    b.view.unmount()
+    const restored = mount({
+      ...seats,
+      useSessions: hook(sessionState(items, { main: sid('child-current') })),
+    })
+    expect(screen.getByText('child-current')).toBeTruthy()
+    expect(screen.queryByText('parent-session')).toBeNull()
+    expect(screen.queryByText('child-other')).toBeNull()
+    expect(screen.getByText('independent-session')).toBeTruthy()
+    expect(screen.getByText('loose-session')).toBeTruthy()
+    expect(restored.store.getSnapshot().hiddenWorkspaceIds).toMatchObject({ parent: true })
+
+    pick('显示已收纳工作区')
+    expect(screen.getByText('parent-session')).toBeTruthy()
+    expect(screen.getByText('child-other')).toBeTruthy()
+    act(() => { restored.store.actions.setWorkspaceHidden('parent', false) })
+    pick('隐藏已收纳工作区')
+    expect(screen.getByText('parent-session')).toBeTruthy()
+    expect(screen.getByText('child-other')).toBeTruthy()
+    expect(folders).toEqual(originalFolders)
+    expect(restored.props.deleteWorkspace).not.toHaveBeenCalled()
+    expect(restored.props.unarchiveSession).not.toHaveBeenCalled()
+  })
+
+  it('retains a separately tucked child when its parent is restored after a remount', () => {
+    const seats = {
+      useSessions: hook(sessionState([summary('parent-session', 2), summary('child-session', 1)])),
+      useWorkspaces: hook(workspaceState([
+        { ...workspace('host', ['host-session'], 'Host'), path: '/host' },
+        { ...workspace('parent', ['parent-session'], 'Parent'), path: '/host/team' },
+        { ...workspace('child', ['child-session'], 'Child'), path: '/host/team/app' },
+      ])),
+    }
+    const b = mount(seats)
+    act(() => {
+      b.store.actions.setWorkspaceHidden('child', true)
+      b.store.actions.setWorkspaceHidden('parent', true)
+    })
+    b.view.unmount()
+    const restored = mount(seats)
+    expect(screen.queryByText('Parent')).toBeNull()
+    expect(screen.queryByText('Child')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '显示已收纳工作区' }))
+    expect(screen.getByText('Parent')).toBeTruthy()
+    expect(screen.getByText('Child')).toBeTruthy()
+    act(() => { restored.store.actions.setWorkspaceHidden('parent', false) })
+    fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '隐藏已收纳工作区' }))
+    expect(screen.getByText('Parent')).toBeTruthy()
+    expect(screen.queryByText('Child')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '单列表' }))
+    expect(screen.getByText('parent-session')).toBeTruthy()
+    expect(screen.queryByText('child-session')).toBeNull()
+    act(() => { restored.store.actions.setWorkspaceHidden('child', false) })
     expect(screen.getByText('child-session')).toBeTruthy()
   })
 
@@ -1570,10 +1749,11 @@ describe('WorkspaceBrowser', () => {
           summary('body-hit', 1, { displayTitle: 'Research notes' }),
         ])),
         useWorkspaces: hook(workspaceState([
-          { ...workspace('root', []), path: '/projects' },
-          workspace('research', [
+          { ...workspace('host', ['host-session'], 'Host'), path: '/host' },
+          { ...workspace('root', []), path: '/host/projects' },
+          { ...workspace('research', [
             'newest-1', 'newest-2', 'newest-3', 'newest-4', 'newest-5', 'body-hit',
-          ], 'Research Workspace'),
+          ], 'Research Workspace'), path: '/host/projects/research' },
         ])),
         open,
         searchSessions,
@@ -2635,14 +2815,17 @@ describe('Workspace tree grouping', () => {
   beforeEach(() => {
     createWorkspaceViewStore().create().actions.setGroupBy('workspace-tree')
   })
-  const root = { ...workspace('root', ['root-session'], 'Projects'), path: '/projects' }
-  const team = workspace('team', ['team-session'], 'Team')
-  const child = { ...workspace('child', ['child-session'], 'Child'), path: '/projects/team/child' }
+  // The session-bearing root the flattened view starts below: its own Session
+  // lands in Ungrouped and no Host row renders, so the sections under it lead.
+  const host = { ...workspace('host', ['host-session'], 'Host'), path: '/host' }
+  const root = { ...workspace('root', ['root-session'], 'Projects'), path: '/host/projects' }
+  const team = { ...workspace('team', ['team-session'], 'Team'), path: '/host/projects/team' }
+  const child = { ...workspace('child', ['child-session'], 'Child'), path: '/host/projects/team/child' }
   const section = (title: string) => screen.getByText(title).closest<HTMLElement>('[class*="groupSection"]')!
 
   it('adopts a parent directory and preserves its existing draft without confirmation', async () => {
     const b = mount({
-      useWorkspaces: hook(workspaceState([child])),
+      useWorkspaces: hook(workspaceState([host, child])),
       createWorkspace: vi.fn(async () => root),
       renderSlot: ((_name: string, owner: DirectoryFlowOwnerProps) => owner.open
         ? <button onClick={() => { owner.onPicked('/projects') }}>Pick directory</button> : null) as WorkspaceBrowserProps['renderSlot'],
@@ -2652,7 +2835,8 @@ describe('Workspace tree grouping', () => {
     await waitFor(() => { expect(b.props.startSession).toHaveBeenCalledWith(wid('root'), { clearPreviousDraft: false }) })
     expect(b.props.createWorkspace).toHaveBeenCalledWith({ path: '/projects' })
     expect(screen.queryByRole('dialog')).toBeNull()
-    rerender(b, { useWorkspaces: hook(workspaceState([child, root])) })
+    rerender(b, { useWorkspaces: hook(workspaceState([host, child, root])) })
+    expect(screen.queryByText('Host')).toBeNull()
     expect(within(section('Projects')).getByText('Child')).toBeTruthy()
   })
 
@@ -2662,6 +2846,7 @@ describe('Workspace tree grouping', () => {
     mount({
       useSessions: hook(sessionState([...rootItems, ...childItems])),
       useWorkspaces: hook(workspaceState([
+        host,
         { ...root, sessionIds: rootItems.map(item => item.id) },
         { ...child, sessionIds: childItems.map(item => item.id) },
       ])),
@@ -2688,6 +2873,7 @@ describe('Workspace tree grouping', () => {
     const b = mount({
       useSessions: hook(sessionState([...rootItems, ...childItems])),
       useWorkspaces: hook(workspaceState([
+        host,
         { ...root, sessionIds: rootItems.map(item => item.id) },
         { ...child, sessionIds: childItems.map(item => item.id) },
       ])),
@@ -2708,10 +2894,10 @@ describe('Workspace tree grouping', () => {
   it('nests newly registered ancestors and children while retaining each Workspace session', () => {
     const b = mount({
       useSessions: hook(sessionState([summary('root-session', 1), summary('team-session', 2), summary('child-session', 3)])),
-      useWorkspaces: hook(workspaceState([child, root])),
+      useWorkspaces: hook(workspaceState([host, child, root])),
     })
     expect(within(section('Projects')).getByText('Child')).toBeTruthy()
-    rerender(b, { useWorkspaces: hook(workspaceState([child, team, root])) })
+    rerender(b, { useWorkspaces: hook(workspaceState([host, child, team, root])) })
     expect(within(section('Projects')).getByText('Team')).toBeTruthy()
     expect(within(section('Team')).getByText('Child')).toBeTruthy()
     expect(within(section('Team')).queryByText('root-session')).toBeNull()
@@ -2722,13 +2908,13 @@ describe('Workspace tree grouping', () => {
     expect(within(section('Child')).getByText('child-session')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '在“Projects”中新建会话' }))
     expect(b.props.startSession).toHaveBeenCalledWith(root.workspaceId)
-    rerender(b, { useWorkspaces: hook(workspaceState([child, root])) })
+    rerender(b, { useWorkspaces: hook(workspaceState([host, child, root])) })
     expect(screen.queryByText('Team')).toBeNull()
     expect(within(section('Projects')).getByText('Child')).toBeTruthy()
   })
 
   it('restores collapsed ancestors and keeps the flat view independent', () => {
-    const b = mount({ useWorkspaces: hook(workspaceState([root, team, child])) })
+    const b = mount({ useWorkspaces: hook(workspaceState([host, root, team, child])) })
     fireEvent.click(screen.getByText('Projects'))
     expect(screen.queryByText('Team')).toBeNull()
     b.view.unmount()
@@ -2745,7 +2931,7 @@ describe('Workspace tree grouping', () => {
   it('drops after an expanded parent through its last descendant', () => {
     const outside = { ...workspace('outside', []), path: '/outside' }
     const tail = { ...workspace('tail', []), path: '/tail' }
-    const b = mount({ useWorkspaces: hook(workspaceState([outside, root, team, child, tail])) })
+    const b = mount({ useWorkspaces: hook(workspaceState([host, outside, root, team, child, tail])) })
     section('Projects').getBoundingClientRect = () => ({
       top: 0, bottom: 200, left: 0, right: 200, width: 200, height: 200,
       x: 0, y: 0, toJSON: () => ({}),
@@ -2760,7 +2946,7 @@ describe('Workspace tree grouping', () => {
 
   it('avoids a Host reorder when only descendants separate adjacent siblings', () => {
     const outside = { ...workspace('outside', []), path: '/outside' }
-    const b = mount({ useWorkspaces: hook(workspaceState([root, child, outside])) })
+    const b = mount({ useWorkspaces: hook(workspaceState([host, root, child, outside])) })
     section('outside').getBoundingClientRect = () => ({
       top: 0, bottom: 200, left: 0, right: 200, width: 200, height: 200,
       x: 0, y: 0, toJSON: () => ({}),
@@ -2774,14 +2960,14 @@ describe('Workspace tree grouping', () => {
 
   it('moves a parent with its descendants while preserving their order', () => {
     const outside = { ...workspace('outside', []), path: '/outside' }
-    const other = workspace('other', [])
-    const b = mount({ useWorkspaces: hook(workspaceState([root, team, child, other, outside])) })
+    const other = { ...workspace('other', []), path: '/host/projects/other' }
+    const b = mount({ useWorkspaces: hook(workspaceState([host, root, team, child, other, outside])) })
     const source = screen.getByText('Projects').closest('[role="treeitem"]')!
     fireEvent.dragStart(source, { dataTransfer: dragData() })
     fireDrag(section('outside'), 'drop', 100)
     fireEvent.dragEnd(source)
     expect(b.props.insertWorkspaceBefore).toHaveBeenCalledExactlyOnceWith(root.workspaceId, undefined)
-    rerender(b, { useWorkspaces: hook(workspaceState([team, child, other, outside, root])) })
+    rerender(b, { useWorkspaces: hook(workspaceState([host, team, child, other, outside, root])) })
     expect(screen.getAllByRole('treeitem').map(row => row.textContent)).toEqual([
       'outside', 'Projects', 'Team', 'Child', 'other',
     ])
@@ -2789,7 +2975,7 @@ describe('Workspace tree grouping', () => {
   })
 
   it('keeps a saved ancestor collapse and highlights the current descendant', () => {
-    const b = mount({ useWorkspaces: hook(workspaceState([root, team, child])) })
+    const b = mount({ useWorkspaces: hook(workspaceState([host, root, team, child])) })
     fireEvent.click(screen.getByText('Projects'))
     rerender(b, {
       useSessions: hook(sessionState([summary('child-session', 1)], { main: sid('child-session') })),
@@ -2801,7 +2987,7 @@ describe('Workspace tree grouping', () => {
 
   it('reveals a search hit without persisting default-expanded ancestors', () => {
     const b = mount({
-      useWorkspaces: hook(workspaceState([root, team, child])),
+      useWorkspaces: hook(workspaceState([host, root, team, child])),
       useSessions: hook(sessionState([summary('child-session', 1)])),
     })
     fireEvent.change(screen.getByPlaceholderText('搜索会话名称'), { target: { value: 'child-session' } })
@@ -2810,10 +2996,67 @@ describe('Workspace tree grouping', () => {
     expect(screen.getByText('child-session')).toBeTruthy()
   })
 
+  it('collapses the container root and its ancestors so direct children start the tree', () => {
+    const items = [
+      summary('home-one', 3), summary('home-two', 2), summary('pm-session', 1),
+    ]
+    const b = mount({
+      useSessions: hook(sessionState(items, { main: sid('home-one') })),
+      useWorkspaces: hook(workspaceState([
+        { ...workspace('home', ['home-one', 'home-two'], 'home 工作区'), path: '/home/u/dsh/workspace' },
+        { ...workspace('pm', ['pm-session'], 'Project Manager'), path: '/home/u/dsh/workspace/advisors/pm' },
+        { ...workspace('advisors', [], 'Advisors'), path: '/home/u/dsh/workspace/advisors' },
+        { ...workspace('cron', ['cron-session'], 'Cron'), path: '/home/u/dsh/workspace/scheduled' },
+        { ...workspace('host', [], 'xbugs'), path: '/home/u' },
+      ])),
+    })
+    const indentOf = (title: string): string => section(title).style.getPropertyValue('--dsh-workspace-indent')
+    expect(screen.queryByText('home 工作区')).toBeNull()
+    expect(screen.queryByText('xbugs')).toBeNull()
+    // Direct children lead the flattened tree; their own children keep one nesting level.
+    expect(indentOf('Advisors')).toBe('0px')
+    expect(indentOf('Project Manager')).toBe('12px')
+    expect(indentOf('Cron')).toBe('0px')
+    expect(within(section('Cron')).queryByText('Project Manager')).toBeNull()
+    // The hidden root's Sessions moved to Ungrouped, which the current row expands.
+    expect(within(section('未分组')).getByText('home-one')).toBeTruthy()
+    expect(within(section('未分组')).getByText('home-two')).toBeTruthy()
+    expect(within(section('Advisors')).queryByText('home-one')).toBeNull()
+    expect(b.store.getSnapshot().groupExpansion[UNGROUPED_KEY]).toBe(true)
+  })
+
+  it('reorders the flattened root Sessions inside Ungrouped', () => {
+    const b = mount({
+      useSessions: hook(sessionState([
+        summary('home-one', 3), summary('home-two', 2), summary('pm-session', 1),
+      ])),
+      useWorkspaces: hook(workspaceState([
+        { ...workspace('home', ['home-one', 'home-two'], 'home 工作区'), path: '/home/u/dsh/workspace' },
+        { ...workspace('advisors', [], 'Advisors'), path: '/home/u/dsh/workspace/advisors' },
+        { ...workspace('pm', ['pm-session'], 'Project Manager'), path: '/home/u/dsh/workspace/advisors/pm' },
+        { ...workspace('host', [], 'xbugs'), path: '/home/u' },
+      ])),
+    })
+    fireEvent.click(screen.getByText('未分组'))
+    const source = screen.getByText('home-one').closest('[role="treeitem"]') as HTMLElement
+    const target = screen.getByText('home-two').closest('[role="treeitem"]') as HTMLElement
+    target.getBoundingClientRect = () => ({
+      top: 150, bottom: 184, left: 0, right: 200, width: 200, height: 34, x: 0, y: 150, toJSON: () => ({}),
+    })
+    fireEvent.dragStart(source, { dataTransfer: dragData() })
+    fireDrag(target, 'drop', 180)
+    fireEvent.dragEnd(source)
+    expect(b.store.getSnapshot().sessionOrderByAccount[UNGROUPED_KEY]).toEqual(['home-two', 'home-one'])
+  })
+
   it('keeps Workspace drag within its parent and uses the next displayed sibling as anchor', () => {
     const b = mount({ useWorkspaces: hook(workspaceState([
-      workspace('alpha', []), { ...workspace('outside', []), path: '/elsewhere/outside' },
-      workspace('beta', []), workspace('gamma', []), root,
+      host,
+      { ...workspace('alpha', []), path: '/host/projects/alpha' },
+      { ...workspace('outside', []), path: '/elsewhere/outside' },
+      { ...workspace('beta', []), path: '/host/projects/beta' },
+      { ...workspace('gamma', []), path: '/host/projects/gamma' },
+      root,
     ])) })
     const alpha = screen.getByText('alpha').closest('[role="treeitem"]') as HTMLElement
     const beta = screen.getByText('beta').closest('[role="treeitem"]') as HTMLElement

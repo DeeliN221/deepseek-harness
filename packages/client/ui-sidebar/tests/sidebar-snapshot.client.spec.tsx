@@ -72,15 +72,13 @@ describe('sidebar shell snapshots', () => {
     await runtime.dispose()
   })
 
-  it('renders the New-session content through the unoccupied session-action HOC layer', async () => {
+  it('keeps the session-action hole unrendered now that the shell draws no New-session row', async () => {
     const { runtime } = await bench({ locale: 'en' })
     const slot = runtime.renderSlot('sidebar', { collapsed: false, width: 300, drawer: false })
-    const layer = slot.container.querySelector('[data-slot="sidebar.session.action"]')
-    // With no occupant the layer renders the owner's content unchanged, so the
-    // capsule keeps its box and no wrapper element joins the row.
-    expect(layer?.children).toHaveLength(1)
-    expect(layer?.firstElementChild?.getAttribute('aria-label')).toBe('New session')
-    expect(layer?.firstElementChild?.tagName).toBe('BUTTON')
+    // The hole stays declared for third-party registrants, but the shell has no
+    // render site for it: no layer element and no New-session control appear.
+    expect(slot.container.querySelector('[data-slot="sidebar.session.action"]')).toBeNull()
+    expect(slot.view.queryByRole('button', { name: 'New session' })).toBeNull()
     await runtime.dispose()
   })
 

@@ -6,8 +6,10 @@
  * own store holds the content it read through its face. Metadata changes reload
  * the current preview while automatic refresh is enabled. A failed metadata frame — the file gone, its
  * workspace unknown — takes the same bar's place over the pages already loaded,
- * with the same reload. The type's controls, viewer choice, wrap and reload, sit at the end of
- * the path row; the Sidebar's strip carries none of them.
+ * with the same reload. The type's controls — edit, copy path, wrap and reload —
+ * sit at the end of the path row; the Sidebar's strip carries none of them. A
+ * Markdown document renders as Markdown and owns no implementation switch: the
+ * edit control shows its source instead. Every other file keeps the switch.
  *
  * Every state renders inside `PreviewFrame`, which places the workspace
  * navigator and its header toggle from the files Factories, in docked and
@@ -15,17 +17,21 @@
  * loading states. A document layer handling Escape calls `preventDefault()` to
  * keep the navigator from also closing.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import clsx from 'clsx'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import {
-  FileTypeIcon, IconNowrapFillRegular, IconPauseOutlineRegular, IconPlayOutlineRegular,
+  FileTypeIcon, IconCheckOutlineRegular, IconChevronLeftOutlineRegular, IconCopyOutlineRegular,
+  IconEditOutlineRegular,
+  IconNowrapFillRegular, IconPauseOutlineRegular, IconPlayOutlineRegular,
   IconRefreshOutlineRegular, IconWrapFillRegular, Menu, Tooltip, classifyFileType,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { pathPartsOf } from '@deepseek-ai/dsh-util-workspace-path'
 import type { TextInjected } from './face.ts'
+import { useTextEdit } from './edit.ts'
+import type { TextEditInjected } from './edit.ts'
 import { emptyFailureRecourse, failureLine } from './failure-line.ts'
 import { LoadingIndicator } from './LoadingIndicator.tsx'
 import { PreviewFrame } from './PreviewFrame.tsx'
@@ -35,6 +41,7 @@ import type { DocumentContent } from './document/contract.ts'
 import { binaryDocumentPath, matchingDocumentPreviews } from './document/registry.ts'
 import type { DocumentPreviewDefinition } from './document/registry.ts'
 import { unviewableBinaryPath } from './document/unviewable.ts'
+import { MARKDOWN_BODY_ID } from './markdown/index.ts'
 import { PLAIN_BODY_ID } from './text/index.ts'
 import { clearLineMark, loadedPages, lastLineLoaded, markLine, scrollToLine } from './text/lines.ts'
 import css from './TextPreview.module.css'
@@ -43,7 +50,7 @@ export { linesOf, loadedPages, lastLineLoaded, scrollToLine } from './text/lines
 export type { LoadedPage } from './text/lines.ts'
 
 /** Private registration inputs; the framework binds the registry source to useDocumentPreviews. */
-export interface TextPreviewInjected extends TextInjected {
+export interface TextPreviewInjected extends TextInjected, TextEditInjected {
   readonly hooks: { readonly documentPreviews: ObservableSnapshot<readonly DocumentPreviewDefinition[]> }
 }
 
@@ -67,7 +74,7 @@ export type TextPreviewProps =
 export function TextPreview({
   useTabInfo, useResource, useStore, actions, loadPage, reloadPages,
   loadAll, reloadAll, prepareRenderer, useDocumentPreviews, renderSlot, renderFactorySlot, t,
-  addResource, setResources, useContextMenu, sessionId,
+  addResource, setResources, useContextMenu, sessionId, readEdit, saveEdit,
 }: TextPreviewProps): ReactNode {
   const { tab, panel } = useTabInfo()
   const { getTriggerProps } = useContextMenu()
@@ -76,6 +83,19 @@ export function TextPreview({
   const canRead = meta.status !== 'none'
   const file = useMemo(() => hostFileOf(tab.contentId), [tab.contentId])
   const state = useStore(s => s.byTab[tab.id])
+  const editor = useTextEdit({ edit: state?.edit, tab, actions, readEdit, saveEdit, t })
+  const editorId = useId()
+  const sourceRef = useRef<HTMLTextAreaElement | null>(null)
+  const editButtonRef = useRef<HTMLButtonElement | null>(null)
+  const wasEditing = useRef(false)
+  const editing = state?.edit !== undefined
+  const editVersion = state?.edit?.version
+  const editBusy = state?.edit?.busy
+  useEffect(() => {
+    if (editVersion && editBusy === undefined) sourceRef.current?.focus()
+    if (!editing && wasEditing.current) editButtonRef.current?.focus()
+    wasEditing.current = editing
+  }, [editing, editVersion, editBusy])
   const definitions = useDocumentPreviews(value => value)
   const unviewable = useMemo(() => unviewableBinaryPath(file.path), [file.path])
   const candidates = useMemo(() => {
@@ -102,8 +122,22 @@ export function TextPreview({
   const scrollportRef = useRef<HTMLElement | null>(null)
   const storedScrollTopRef = useRef(0)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [copied, setCopied] = useState(false)
   const absolutePath = meta.value?.absolutePath ?? current?.complete?.absolutePath
   const displayPath = absolutePath ?? file.path
+  // A copy is acknowledged on the control itself; the acknowledgement is not the
+  // reader's state, so it clears itself instead of outliving the click. The
+  // control only renders with a Host path, so the handler takes it as given.
+  const copyPath = useCallback((path: string): void => {
+    const written = navigator.clipboard?.writeText(path)
+    if (written === undefined) return
+    void written.then(() => { setCopied(true) }, () => undefined)
+  }, [])
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => { setCopied(false) }, 1200)
+    return () => { clearTimeout(timer) }
+  }, [copied])
   // Contributions that hand the file to the Host wait for its Host path.
   const fileOwner = absolutePath === undefined ? undefined : { absolutePath }
   // Every tab of this type is a `file` resource address, so its params are the
@@ -190,14 +224,15 @@ export function TextPreview({
     && observedVersion !== current.version && observedVersion !== current.observedVersion)
     || state?.resourcesDirty === true
   const reload = useCallback((): void => {
+    if (state?.edit !== undefined && !editor.discard()) return
     if (!canRead) return
     if (mode === 'text-pages') reloadPages(tab.id, file, signal, observedVersion)
     else if (mode === 'bytes-complete') reloadAll(tab.id, file, signal, observedVersion)
     else rendererReload()
-  }, [canRead, mode, reloadPages, reloadAll, rendererReload, tab.id, file, signal, observedVersion])
+  }, [canRead, mode, reloadPages, reloadAll, rendererReload, tab.id, file, signal, observedVersion, state?.edit, editor.discard])
   useEffect(() => tab.actions.bindCommands({ refresh: reload }), [tab.actions, reload])
   useEffect(() => {
-    if (state?.autoRefresh && changed && current !== undefined && !current.loading && meta.status === 'live') reload()
+    if (state?.edit === undefined && state?.autoRefresh && changed && current !== undefined && !current.loading && meta.status === 'live') reload()
   }, [state?.autoRefresh, changed, current?.loading, meta.status, reload])
   const content = useMemo((): DocumentContent | undefined => {
     if (mode === 'renderer') {
@@ -223,6 +258,64 @@ export function TextPreview({
     renderFactorySlot,
   }
   const handoff = fileOwner !== undefined && renderSlot('sidebar.right.tab.document.actions', fileOwner)
+  const edit = state?.edit
+  if (edit !== undefined) {
+    const busy = edit.busy !== undefined
+    const failure = edit.failure
+    const failureKey = failure?.code === 'workspace-file/conflict' ? 'edit.conflict'
+      : failure?.code === 'workspace-file/not-text' ? 'edit.notText'
+        : failure?.code === 'workspace-file/too-large' ? 'edit.tooLarge'
+          : failure?.code === 'workspace-file/owner-required' ? 'edit.ownerRequired' : 'edit.failed'
+    return (
+      <PreviewFrame {...frame} handoff={handoff} data-textpreview-state="editing" tools={(
+        <>
+          <Tooltip label={t(edit.busy === 'saving' ? 'edit.saving' : 'edit.save')} side="bottom" delayMs={500}>
+            <button
+              type="submit"
+              form={editorId}
+              className={css.tool}
+              disabled={busy || !editor.dirty || edit.version === ''}
+              aria-label={t(edit.busy === 'saving' ? 'edit.saving' : 'edit.save')}
+              data-textpreview-tool="save"
+            >
+              <IconCheckOutlineRegular />
+            </button>
+          </Tooltip>
+          <Tooltip label={t('edit.cancel')} side="bottom" delayMs={500}>
+            <button
+              type="button"
+              className={css.tool}
+              disabled={busy}
+              aria-label={t('edit.cancel')}
+              data-textpreview-tool="cancel"
+              onClick={reload}
+            >
+              <IconChevronLeftOutlineRegular />
+            </button>
+          </Tooltip>
+        </>
+      )}>
+        <form id={editorId} className={css.editor} aria-busy={busy} aria-label={t('edit.label')}
+          onSubmit={(event) => { event.preventDefault(); void editor.save() }}>
+          <div className={css.changed}>
+            <label htmlFor={`${editorId}-source`}>{t('edit.label')}</label>
+            <span role="status">{t(edit.busy === 'reading' ? 'edit.loading'
+              : edit.busy === 'saving' ? 'edit.saving' : editor.dirty ? 'edit.unsaved' : 'edit.saved')}</span>
+          </div>
+          {failure !== undefined && <p className={css.changed} role="alert" data-textpreview-edit-error={failure.code}>
+            <span id={`${editorId}-error`}>{t(failureKey, { message: failure.message })}</span>
+            <button type="button" className={css.action} disabled={busy} onClick={() => {
+              if (editor.discard()) void editor.start(edit.path)
+            }}>{t('reloadNow')}</button>
+          </p>}
+          <textarea id={`${editorId}-source`} name="source" ref={sourceRef} className={css.sourceEditor} value={edit.text}
+            aria-describedby={failure === undefined ? undefined : `${editorId}-error`}
+            readOnly={busy || edit.version === ''} spellCheck={false} autoCapitalize="off" autoComplete="off" autoCorrect="off"
+            onChange={(event) => { editor.change(event.currentTarget.value) }} />
+        </form>
+      </PreviewFrame>
+    )
+  }
 
   // A known binary suffix with no matching renderer never reads: no plain-text
   // fallback, no viewer control, only the path, the unsupported line, and the
@@ -297,7 +390,35 @@ export function TextPreview({
         )}
       tools={(
         <>
-          {candidates.length > 1
+          {absolutePath !== undefined && !unviewable && !binaryDocumentPath(definitions, file.path)
+            && current?.failure?.code !== 'workspace-file/not-text' && (
+            <Tooltip label={t('edit.start')} side="bottom" delayMs={500}>
+              <button
+                type="button"
+                ref={editButtonRef}
+                className={css.tool}
+                aria-label={t('edit.start')}
+                data-textpreview-tool="edit"
+                onClick={() => { void editor.start(absolutePath) }}
+              >
+                <IconEditOutlineRegular />
+              </button>
+            </Tooltip>
+          )}
+          {absolutePath !== undefined && (
+            <Tooltip label={copied ? t('copyPath.done') : t('copyPath')} side="bottom" delayMs={500}>
+              <button
+                type="button"
+                className={css.tool}
+                aria-label={copied ? t('copyPath.done') : t('copyPath')}
+                data-textpreview-tool="copy-path"
+                onClick={() => { copyPath(absolutePath) }}
+              >
+                {copied ? <IconCheckOutlineRegular /> : <IconCopyOutlineRegular />}
+              </button>
+            </Tooltip>
+          )}
+          {candidates.length > 1 && selected.id !== MARKDOWN_BODY_ID
             && (
               <Menu
                 open={menuOpen}

@@ -113,7 +113,7 @@ export interface Config {
 
 - `inject`: `agents` · `sessions` · `llm` · `tools` · `systemPrompt` · `sessionProjections`
 - `refs`: [`AgentOptions`](subsystems/core.zh.md) · [`SessionId`](subsystems/core.zh.md) · `Volatile` (`@deepseek-ai/cosmokit`)
-- `source`: [`packages/core/agent-loop/src/index.ts:252`](../packages/core/agent-loop/src/index.ts)
+- `source`: [`packages/core/agent-loop/src/index.ts:255`](../packages/core/agent-loop/src/index.ts)
 
 ```ts config-catalog
 /** Agent-loop plugin configuration. */
@@ -224,7 +224,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-gateway`
 
 - `inject`: `typert` · `remoteAccess`
-- `source`: [`packages/api/gateway/src/index.ts:157`](../packages/api/gateway/src/index.ts)
+- `source`: [`packages/api/gateway/src/index.ts:164`](../packages/api/gateway/src/index.ts)
 
 ```ts config-catalog
 /** Gateway transport configuration. */
@@ -235,6 +235,12 @@ export interface Config {
   readonly streamInboxBytes?: number
   /** Per-message compression for the Remote stream WebSocket; `'none'` disables the extension. @default 'deflate' */
   readonly websocketCompression?: 'none' | 'deflate'
+  /**
+   * UTF-16 code-unit length at or above which a data frame is deflated; `0`
+   * deflates every data frame. Control frames (`end`, `error`) and WebSocket
+   * ping/pong frames are never compressed. @default 128
+   */
+  readonly websocketCompressionThreshold?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-api-gateway -->
@@ -264,7 +270,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-session-controller`
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `fs` · `llm` · `remoteAccess` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `typertGateway` · `workspaceRegistry`
-- `source`: [`packages/api/session-controller/src/index.ts:111`](../packages/api/session-controller/src/index.ts)
+- `source`: [`packages/api/session-controller/src/index.ts:114`](../packages/api/session-controller/src/index.ts)
 
 ```ts config-catalog
 /** Session Controller deployment policy. */
@@ -273,6 +279,53 @@ export interface Config {
   readonly nativeOpen?: boolean
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /**
+   * Opening history window for `session.follow`. Request fields override it per
+   * field; omission keeps first paint on the default 500 events / 200 messages /
+   * one Turn. Paging (`loadOlder`) is unaffected and keeps its own larger budget.
+   */
+  readonly historyOpeningWindow?: {
+    /** Hard maximum durable events in one opening page. @default 500 */
+    readonly maxEvents?: number
+    /** Append-origin user and assistant message budget in one opening page. @default 200 */
+    readonly maxMessages?: number
+    /** Turn-alignment minima applied when the request supplies its own Turn window. */
+    readonly turnWindow?: {
+      /** Messages required before the page may end at a Turn start. @default 20 */
+      readonly minMessages?: number
+      /** Turn starts the opening page must cross. @default 1 */
+      readonly minTurns?: number
+    }
+  }
+  /**
+   * Automatic continuation of the turns a Host stop interrupted. It reopens a
+   * Session whose last turn the Host itself ended (crash-orphaned, or aborted
+   * with the `disposed` cause) once per process, from the durable log alone, so
+   * a restart no longer waits for a person to type "继续". One human request may
+   * be reopened several times — a second or third restart in the same request
+   * continues too — bounded by `maxPerRequest`, and every reopening after the
+   * first needs the previous one to have made durable progress.
+   */
+  readonly bootRecovery?: {
+    /** Enable the boot pass. @default true */
+    readonly enabled?: boolean
+    /** Grace before the pass starts, so boot-critical work settles first. @default 5000 */
+    readonly delayMs?: number
+    /**
+     * How old an interruption may be at boot and still be reopened. Zero
+     * disables the bound. @default 1800000
+     */
+    readonly windowMs?: number
+    /** Sessions one pass may continue; zero continues every eligible Session. @default 10 */
+    readonly maxSessions?: number
+    /**
+     * Recovery prompts one human request may receive; zero disables
+     * continuation. Every prompt after the first needs the previous one to have
+     * advanced the turn, so a request that keeps dying without progress stops
+     * early instead of restarting forever. @default 3
+     */
+    readonly maxPerRequest?: number
+  }
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-api-session-controller -->
@@ -369,7 +422,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-workspace-files`
 
 - `inject`: `fs` · `sandboxPolicy` · `sessions` · `typert`
-- `source`: [`packages/api/workspace-files/src/index.ts:74`](../packages/api/workspace-files/src/index.ts)
+- `source`: [`packages/api/workspace-files/src/index.ts:79`](../packages/api/workspace-files/src/index.ts)
 
 ```ts config-catalog
 /** Deployment caps on one page, one listing, or one search. */
@@ -1689,6 +1742,27 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-goal -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-goal-round-driver -->
+<a id="deepseek-aidsh-goal-round-driver"></a>
+
+## `@deepseek-ai/dsh-goal-round-driver`
+
+- `inject`: `agents` · `goals` · `sessions` · `tools` · `systemPrompt`
+- `source`: [`packages/goal/goal-round-driver/src/index.ts:53`](../packages/goal/goal-round-driver/src/index.ts)
+
+```ts config-catalog
+/** Turn-end self-check policy; goal-round scheduling itself remains config-free. */
+export interface Config {
+  /** Enable the automatic turn-end self-check and its `turn_status` tool. */
+  turnGuardEnabled?: boolean
+  /** Maximum automatic self-check rounds admitted for one human request. */
+  turnGuardMaxRounds?: number
+  /** Question injected when a turn ends with work still in progress. */
+  turnGuardQuestion?: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-goal-round-driver -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-headless -->
 <a id="deepseek-aidsh-headless"></a>
 
@@ -1831,10 +1905,16 @@ export interface Config {
 - `source`: [`packages/host/authentication-token/src/index.ts:16`](../packages/host/authentication-token/src/index.ts)
 
 ```ts config-catalog
-/** Default browser and API cookie lifetime. */
+/** Default browser and API cookie lifetime, and this instance's cookie-name label. */
 export interface Config {
   /** Absolute cookie lifetime in days; default 30. */
   cookieMaxAgeDays: number
+  /**
+   * Instance label appended to every cookie name this instance mints and reads,
+   * so two instances behind one authority stop overwriting each other's session.
+   * Empty or omitted keeps the authority-only name of earlier releases.
+   */
+  instanceLabel?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-host-authentication-token -->
@@ -1861,7 +1941,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-host-frontend-static`
 
 - `inject`: `webServer` · `connection`
-- `source`: [`packages/host/frontend-static/src/index.ts:34`](../packages/host/frontend-static/src/index.ts)
+- `source`: [`packages/host/frontend-static/src/index.ts:40`](../packages/host/frontend-static/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the dist anchor. */
@@ -3977,7 +4057,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-system-prompt`
 
-- `source`: [`packages/core/system-prompt/src/index.ts:265`](../packages/core/system-prompt/src/index.ts)
+- `source`: [`packages/core/system-prompt/src/index.ts:266`](../packages/core/system-prompt/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the deployment-authored fragment of the system prompt (see {@link Config.personaPrefix} for its contract). */
@@ -4446,8 +4526,8 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-tool-jobs`
 
-- `inject`: `tools` · `jobs` · `systemPrompt`
-- `source`: [`packages/jobs/tool-jobs/src/index.ts:44`](../packages/jobs/tool-jobs/src/index.ts)
+- `inject`: `tools` · `jobs` · `systemPrompt` · `sessions` · `sessionProjections`
+- `source`: [`packages/jobs/tool-jobs/src/index.ts:68`](../packages/jobs/tool-jobs/src/index.ts)
 
 ```ts config-catalog
 /** Configures bounded `job_output` waits and completion-notice delivery. */
@@ -4456,24 +4536,35 @@ export interface Config {
   waitTimeoutMs?: number
   /** Hard cap on any single wait; a larger model-supplied `timeout_ms` is clamped down to it (default 10min). */
   maxWaitTimeoutMs?: number
+  /** Whether automatic completion-notice delivery on settlement is enabled (default true). */
+  autoDelivery?: boolean
   /** Whether a completion opens a turn on an idle owner (default `wakeup`). */
   completionDelivery?: CompletionDelivery
   /**
    * Turns one owner may have opened by completion wakes before the next
-   * notice degrades to injection, reset by any user-authored input. Absent by
-   * default: every idle completion wakes its owner. Set it to bound the
-   * self-exciting chain where a woken turn starts the job whose completion
-   * wakes it again, at the cost of notices past the cap waiting silently for
-   * the next user input.
+   * notice degrades to injection, reset by an input marked `source.kind: user`
+   * (default 3). This marker does not prove human origin. Set it to adjust the bound where
+   * a woken turn starts the job whose completion wakes it again, at the cost
+   * of notices past the cap waiting silently for the next user input.
    */
   maxConsecutiveWakes?: number
   /**
    * Largest complete completion notice, in UTF-8 bytes, that carries the
    * job's output and final result inline (default 2048); a larger one, or one
    * over the producer's `outputLimitBytes`, leaves them for `job_output`. 0
-   * never inlines.
+   * never inlines. Must not exceed `defaultOutputLimitBytes`, because an
+   * inlined notice and its held read are both persisted.
    */
   inlineOutputBytes?: number
+  /**
+   * Ceiling for one persisted job-output payload, in UTF-8 bytes, marker
+   * included (default 1048576 = 1 MiB). It bounds the durable `job/callback`
+   * held read, the `job/callback-collection` retry text, and the `job_output`
+   * result derived from them. A producer's `outputLimitBytes` wins when it is
+   * smaller; a larger producer cap is clamped here because this ceiling
+   * protects the Session, and the clamp is logged once per job.
+   */
+  defaultOutputLimitBytes?: number
 }
 
 /**
@@ -4779,7 +4870,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-todo`
 
 - `inject`: `tools` · `sessionProjections`
-- `source`: [`packages/todo/tool-todo/src/index.ts:29`](../packages/todo/tool-todo/src/index.ts)
+- `source`: [`packages/todo/tool-todo/src/index.ts:37`](../packages/todo/tool-todo/src/index.ts)
 
 ```ts config-catalog
 /** Model-facing todo tool configuration. */
@@ -5246,6 +5337,7 @@ export interface Config {
 | `@deepseek-ai/dsh-client-ui-settings-general` | — | [`packages/client/ui-settings-general/src/index.ts`](../packages/client/ui-settings-general/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings-plugin-inventory` | — | [`packages/client/ui-settings-plugin-inventory/src/index.ts`](../packages/client/ui-settings-plugin-inventory/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings-plugins` | — | [`packages/client/ui-settings-plugins/src/index.ts`](../packages/client/ui-settings-plugins/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-settings-release` | — | [`packages/client/ui-settings-release/src/index.ts`](../packages/client/ui-settings-release/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings-session-log` | — | [`packages/client/ui-settings-session-log/src/index.ts`](../packages/client/ui-settings-session-log/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings-shell` | — | [`packages/client/ui-settings-shell/src/index.ts`](../packages/client/ui-settings-shell/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings-subagent` | — | [`packages/client/ui-settings-subagent/src/index.ts`](../packages/client/ui-settings-subagent/src/index.ts) |
@@ -5283,7 +5375,6 @@ export interface Config {
 | `@deepseek-ai/dsh-experimental-tool-worktree` | `tools` · `worktrees` | [`packages/experimental/tool-worktree/src/index.ts`](../packages/experimental/tool-worktree/src/index.ts) |
 | `@deepseek-ai/dsh-fs-observation-policy` | — | [`packages/fs/fs-observation-policy/src/index.ts`](../packages/fs/fs-observation-policy/src/index.ts) |
 | `@deepseek-ai/dsh-fs-ssh` | `ssh` · `sandboxPolicy` | [`packages/ssh/fs-ssh/src/index.ts`](../packages/ssh/fs-ssh/src/index.ts) |
-| `@deepseek-ai/dsh-goal-round-driver` | `agents` · `goals` · `sessions` | [`packages/goal/goal-round-driver/src/index.ts`](../packages/goal/goal-round-driver/src/index.ts) |
 | `@deepseek-ai/dsh-harness-dev-context` | `systemPrompt` · `sessionProjections` · `webApp` | [`packages/context/harness-dev-context/src/index.ts`](../packages/context/harness-dev-context/src/index.ts) |
 | `@deepseek-ai/dsh-host-directory-picker-auto` | `webServer` · `connection` · `loader` | [`packages/host/directory-picker-auto/src/index.ts`](../packages/host/directory-picker-auto/src/index.ts) |
 | `@deepseek-ai/dsh-host-directory-picker-native` | — | [`packages/host/directory-picker-native/src/index.ts`](../packages/host/directory-picker-native/src/index.ts) |
@@ -5396,6 +5487,8 @@ export interface Config {
 | `@deepseek-ai/dsh-personalized-recommendations` | — | [`packages/experimental/personalized-recommendations/src/index.ts`](../packages/experimental/personalized-recommendations/src/index.ts) |
 | `@deepseek-ai/dsh-plugin-detail` | — | [`packages/util/plugin-detail/src/index.ts`](../packages/util/plugin-detail/src/index.ts) |
 | `@deepseek-ai/dsh-plugin-market-index` | — | [`packages/util/plugin-market-index/src/index.ts`](../packages/util/plugin-market-index/src/index.ts) |
+| `@deepseek-ai/dsh-release-ledger` | — | [`packages/release/release-ledger/src/index.ts`](../packages/release/release-ledger/src/index.ts) |
+| `@deepseek-ai/dsh-release-switcher` | — | [`packages/release/release-switcher/src/index.ts`](../packages/release/release-switcher/src/index.ts) |
 | `@deepseek-ai/dsh-remote-mock` | — | [`packages/test-support/remote-mock/src/index.ts`](../packages/test-support/remote-mock/src/index.ts) |
 | `@deepseek-ai/dsh-sandbox-windows-acl` | — | [`packages/sandbox/sandbox-windows-acl/src/index.ts`](../packages/sandbox/sandbox-windows-acl/src/index.ts) |
 | `@deepseek-ai/dsh-scope` | — | [`packages/core/scope/src/index.ts`](../packages/core/scope/src/index.ts) |

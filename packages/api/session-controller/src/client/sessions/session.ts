@@ -9,7 +9,8 @@ import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import type { UserMessage } from '@deepseek-ai/dsh-llm/types'
 import { SessionLogOffset, SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import { SessionEventStream } from '../transport.ts'
-import type { SessionJournalChange } from '../transport.ts'
+import type { ClientSessionPageRequest, SessionJournalChange } from '../transport.ts'
+import { DEFAULT_MAX_HISTORY_EVENTS } from '../../types.ts'
 import type {
   PromptContentPart,
   QueueAction,
@@ -51,7 +52,24 @@ function projectionsBaseline(value: SessionProjectionBaseline): ProjectionsBasel
 /** Minimum message count for ordinary history windows. */
 export const PAGE_MESSAGES = 50
 
-const HISTORY_PAGE_OPTIONS = { maxMessages: 500, turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 } }
+/**
+ * Opening request for the first follow page. It deliberately carries no window
+ * fields: the Host owns the (configurable) first-paint budget, so a deployment
+ * can shrink or grow it without rebuilding the Client. The returned page is
+ * self-describing (`records`, `hasMore`, `cursor`), so the Client needs no copy
+ * of those numbers.
+ */
+const OPENING_PAGE_OPTIONS: ClientSessionPageRequest = {}
+
+/**
+ * Extra history pulled by `loadOlder` and turn jumps: the full 2000-event page
+ * the Server has always allowed, independent of the smaller opening window.
+ */
+const HISTORY_PAGE_OPTIONS = {
+  maxEvents: DEFAULT_MAX_HISTORY_EVENTS,
+  maxMessages: 500,
+  turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 },
+}
 
 /** Minimum messages per page while a turn jump loops backwards. */
 export const JUMP_PAGE_MESSAGES = 200
@@ -67,7 +85,13 @@ interface PendingHistory {
   readonly pages: (readonly SessionEventLikeEntry[])[]
 }
 
+// Share the counter across copies of this module in the same JavaScript runtime.
+const HISTORY_PAGE_COUNTER = Symbol.for('@deepseek-ai/dsh-session-controller/history-page-counter')
+const historyPageGlobals = globalThis as typeof globalThis & { [HISTORY_PAGE_COUNTER]?: { value: number } }
+const historyPageCounter = historyPageGlobals[HISTORY_PAGE_COUNTER] ??= { value: 0 }
+
 interface OlderHistoryRequest {
+  readonly id: number
   readonly generation: number
   readonly beforeSeq: SessionLogOffset
   page: { readonly entries: readonly SessionEventLikeEntry[]; readonly hasMore: boolean } | null
@@ -114,6 +138,9 @@ export class Session implements SessionFace {
   private openGeneration = 0
   private get loadingOlder(): boolean { return this.historyLoadStatus === 'loading' }
   private historyLoadStatus: SessionSnapshot['historyLoadStatus'] = 'idle'
+  private historyPageId: number | undefined
+  private historyPageResult: NonNullable<SessionSnapshot['historyPageResult']> = 'pending'
+  private historyPageResults: NonNullable<SessionSnapshot['historyPageResults']> = new Map()
   private olderRequest: OlderHistoryRequest | null = null
   /** Shared low-water target of the running jump loop; null when no jump is paging. */
   private jumpTargetSeq: SessionSeq | null = null
@@ -122,7 +149,16 @@ export class Session implements SessionFace {
   private pendingHistory: PendingHistory | null = null
   private readonly stopObservingInbox: () => void
   private readonly assistantStream = new ClientAssistantStream()
+  /** Received durable window, including settlements held until an Assistant end frame. */
+  private durableEntries: SessionEventLikeEntry[] = []
   private running = false
+  private observedTurn: number | undefined
+  /** One local stop owns its receipt and feedback until its addressed turn settles. */
+  private stopRequest: {
+    turn: number | undefined
+    readonly feedback: { readonly requestedAt: number }
+    readonly result: Promise<RemoteResult<{ accepted: true }>>
+  } | undefined
   private address: SubagentAddress | undefined
   /**
    * Sticky send marker, private input of the composerPhase derivation: set
@@ -265,6 +301,7 @@ export class Session implements SessionFace {
    * @param mode - queue appends after the current turn; steer interrupts it.
    * @param signal - optional caller cancellation for the complete admission round-trip.
    * @param requestId - identity from {@link beginSubmission}; a failed identified prompt retires its echo.
+   * @param asyncDispatch - captured conversation orchestration preference; omitted means off.
    * @returns the prompt result (also mirrored into promptError on failure).
    */
   async prompt(
@@ -272,6 +309,7 @@ export class Session implements SessionFace {
     mode: 'queue' | 'steer',
     signal?: AbortSignal,
     requestId?: SessionRequestId,
+    asyncDispatch?: boolean,
   ): Promise<RemoteResult<{ accepted: true }>> {
     this.promptError = null
     this.lastAgentError = null
@@ -287,6 +325,7 @@ export class Session implements SessionFace {
         mode,
         content,
         clientTimeZone,
+        ...(asyncDispatch === undefined ? {} : { asyncDispatch }),
       }, signal)
     } else if (content.some(part => part.type === 'file')) {
       result = {
@@ -371,19 +410,61 @@ export class Session implements SessionFace {
    * Stop the active turn while the Host preserves pending inbox work; failures
    * land in promptError (same error-strip display slot). A subagent address
    * routes through `subagents.interruptByUser`, authorized on the target Session
-   * without requiring a live parent Agent.
+   * without requiring a live parent Agent. Repeated stops share the receipt until
+   * the addressed turn settles; acceptance acknowledges only the request, while
+   * running and durable turn boundaries remain Host-owned.
    * @returns the cancel result.
    */
-  async cancel(): Promise<RemoteResult<{ accepted: true }>> {
+  cancel(): Promise<RemoteResult<{ accepted: true }>> {
+    if (this.stopRequest !== undefined) return this.stopRequest.result
     const address = this.address
-    const result = address !== undefined
-      ? await this.remote.subagents.interruptByUser(address.childSessionId)
-      : await this.remote.session.cancel({ sessionId: this.sessionId })
-    if (!result.ok) {
-      this.promptError = { op: 'stop', error: result.error }
-      this.notifier.markDirty()
+    const request: NonNullable<Session['stopRequest']> = {
+      turn: this.observedTurn,
+      feedback: { requestedAt: Date.now() },
+      result: Promise.resolve().then(() => {
+        if (this.stopRequest !== request) return { ok: true, value: { accepted: true } } as const
+        return address !== undefined
+          ? this.remote.subagents.interruptByUser(address.childSessionId)
+          : this.remote.session.cancel({ sessionId: this.sessionId, cascade: true })
+      }).then((result) => {
+        if (this.stopRequest !== request) return result
+        if (!result.ok) {
+          this.stopRequest = undefined
+          this.promptError = { op: 'stop', error: result.error }
+          this.notifier.markDirty()
+        } else if (!this.running) {
+          this.stopRequest = undefined
+        }
+        return result
+      }, (error: unknown) => {
+        if (this.stopRequest === request) {
+          this.stopRequest = undefined
+          this.promptError = {
+            op: 'stop',
+            error: new RemoteError('gateway/internal', error instanceof Error ? error.message : String(error), {}),
+          }
+          this.notifier.markDirty()
+        }
+        throw error
+      }),
     }
-    return result
+    this.stopRequest = request
+    if (this.promptError?.op === 'stop') this.promptError = null
+    this.notifier.notifyNow()
+    return request.result
+  }
+
+  /** Invalidate only feedback owned by a completed or superseded turn, never its Host running bit. */
+  private observeStopBoundary(event: SessionEventLike): void {
+    if (event.type === 'turn/start') {
+      this.observedTurn = event.data.turn
+      if (this.stopRequest === undefined) return
+      if (this.stopRequest.turn === undefined) this.stopRequest.turn = event.data.turn
+      else if (this.stopRequest.turn !== event.data.turn) this.stopRequest = undefined
+    } else if (event.type === 'turn/end') {
+      this.observedTurn = undefined
+      if (this.stopRequest?.turn === undefined || this.stopRequest.turn === event.data.turn) this.stopRequest = undefined
+    }
   }
 
   /**
@@ -440,7 +521,9 @@ export class Session implements SessionFace {
     if (this.olderRequest !== null) return this.olderRequest
     const events = this.events
     if (this.openState !== 'open' || !this.hasMore || this.loadingOlder || events === undefined) return null
+    if (historyPageCounter.value >= Number.MAX_SAFE_INTEGER) throw new Error('History page identity exhausted')
     const request: OlderHistoryRequest = {
+      id: ++historyPageCounter.value,
       generation: this.openGeneration,
       beforeSeq: this.baseSeq,
       page: null,
@@ -449,6 +532,8 @@ export class Session implements SessionFace {
       consuming: false,
     }
     this.olderRequest = request
+    this.historyPageId = request.id
+    this.setHistoryPageResult(request.id, 'pending')
     this.historyLoadStatus = 'loading'
     this.notifier.markDirty()
     request.promise = (async () => {
@@ -460,10 +545,12 @@ export class Session implements SessionFace {
         const first = page?.entries[0]
         this.historyLoadStatus = page === null || (first === undefined ? page.hasMore : first.event.seq >= request.beforeSeq)
           ? 'error' : 'pendingConsumption'
+        if (this.historyLoadStatus === 'error') this.setHistoryPageResult(request.id, 'error')
       } catch (error) {
         if (this.olderRequest !== request) return
         request.page = null
         this.historyLoadStatus = 'error'
+        if (!request.invalidated) this.setHistoryPageResult(request.id, 'error')
         if (!isRemoteFailure(error)) console.error('[session-controller] loadOlder failed:', error)
       } finally {
         if (this.olderRequest === request) {
@@ -492,10 +579,12 @@ export class Session implements SessionFace {
     const page = request.page
     // Retain the request through synchronous feed notification so subscribers cannot reenter consumption.
     request.consuming = true
+    this.setHistoryPageResult(request.id, 'consumed')
     try {
-      this.prependWindow(page.entries, page.hasMore)
+      this.prependWindow(page.entries, page.hasMore, request.id)
       return true
     } catch (error) {
+      this.setHistoryPageResult(request.id, 'error')
       if (this.olderRequest === request) this.historyLoadStatus = 'error'
       throw error
     } finally {
@@ -507,7 +596,34 @@ export class Session implements SessionFace {
     }
   }
 
+  private setHistoryPageResult(id: number, result: NonNullable<SessionSnapshot['historyPageResult']>): void {
+    const results = new Map(this.historyPageResults)
+    results.set(id, result)
+    this.historyPageResults = results
+    if (this.historyPageId === id) this.historyPageResult = result
+    this.notifier.markDirty()
+  }
+
+  private invalidateConsumedHistoryPages(): void {
+    let results: Map<number, NonNullable<SessionSnapshot['historyPageResult']>> | undefined
+    for (const [id, result] of this.historyPageResults) {
+      if (result !== 'consumed') continue
+      results ??= new Map(this.historyPageResults)
+      results.set(id, 'invalidated')
+    }
+    if (results === undefined) return
+    this.historyPageResults = results
+    if (this.historyPageId !== undefined && results.get(this.historyPageId) === 'invalidated') {
+      this.historyPageResult = 'invalidated'
+    }
+    this.notifier.markDirty()
+  }
+
   private clearOlderHistory(): void {
+    const request = this.olderRequest
+    if (request !== null && this.historyPageResults.get(request.id) === 'pending') {
+      this.setHistoryPageResult(request.id, 'invalidated')
+    }
     this.olderRequest = null
     this.historyLoadStatus = this.pendingHistory === null ? 'idle' : 'loading'
     this.notifier.markDirty()
@@ -630,6 +746,7 @@ export class Session implements SessionFace {
       this.notifier.markDirty()
     }
     if (running) this.firstPromptPendingTurn = false
+    if (!running || !this.running) this.stopRequest = undefined
     if (this.running === running) return
     this.running = running
     this.notifier.markDirty()
@@ -645,6 +762,7 @@ export class Session implements SessionFace {
       && this.address?.childSessionId === address?.childSessionId
       && this.address?.mode === address?.mode
     this.address = address
+    if (!same) this.stopRequest = undefined
     if (!same && this.openState !== 'cold') void this.resync()
     else this.notifier.markDirty()
   }
@@ -667,6 +785,7 @@ export class Session implements SessionFace {
 
   /** `api-session/removed` relay: flag the snapshot while retaining the resident instance. */
   handleRemoved(): void {
+    this.stopRequest = undefined
     this.removed = true
     this.notifier.markDirty()
   }
@@ -685,6 +804,7 @@ export class Session implements SessionFace {
    * @returns when the Remote iterator has completed teardown.
    */
   async dispose(): Promise<void> {
+    this.stopRequest = undefined
     this.stopObservingInbox()
     // Unsettled echoes retire as failed so their owners can restore or
     // release browser resources; admitted echoes keep their observed outcome.
@@ -717,7 +837,7 @@ export class Session implements SessionFace {
     })
     this.events = events
     try {
-      await events.open(HISTORY_PAGE_OPTIONS)
+      await events.open(OPENING_PAGE_OPTIONS)
       if (generation !== this.openGeneration || this.events !== events) return
       this.openState = 'open'
     } catch (error) {
@@ -748,8 +868,18 @@ export class Session implements SessionFace {
         } else this.prependWindow(change.entries, change.hasMore)
         return
       case 'append':
+        this.durableEntries.push(change.entry)
         this.publishAssistantEntry(this.assistantStream.acceptDurable(change.entry))
         return
+      case 'resume': {
+        this.installWindow(
+          [...this.durableEntries, ...change.entries],
+          this.hasMore,
+          change.page.projections === undefined ? undefined : projectionsBaseline(change.page.projections),
+          change.page.assistantStream,
+        )
+        return
+      }
       case 'assistant-stream':
         this.publishAssistantEntry(this.assistantStream.acceptFrame(change.frame))
     }
@@ -765,10 +895,16 @@ export class Session implements SessionFace {
     // A durable gap-repair page has no assistant baseline. Clearing transient
     // attempts makes a held notification reopen follow once for an atomic
     // page/baseline pair instead of applying it to an unrelated repair cut.
-    const visible = this.assistantStream.replace(entries, assistantStream)
+    this.durableEntries = [...entries]
+    const visible = this.assistantStream.replace(this.durableEntries, assistantStream)
+    // A feed replacement drops Conversation's page acknowledgements, including on resume.
+    this.invalidateConsumedHistoryPages()
     if (this.olderRequest !== null && this.loadingOlder && !this.olderRequest.recovering) {
       this.olderRequest.invalidated = true
       this.olderRequest.page = null
+      if (this.historyPageResults.get(this.olderRequest.id) === 'pending') {
+        this.setHistoryPageResult(this.olderRequest.id, 'invalidated')
+      }
     } else this.clearOlderHistory()
     this.baseSeq = SessionLogOffset(entries[0]?.event.seq ?? 0)
     this.hasMore = hasMore
@@ -779,6 +915,8 @@ export class Session implements SessionFace {
       this.pendingHistory.pages.length = 0
     }
     if (visible.some(entry => entry.event.type === 'turn/start')) this.firstPromptPendingTurn = false
+    const boundary = visible.findLast(entry => entry.event.type === 'turn/start' || entry.event.type === 'turn/end')
+    if (boundary !== undefined) this.observeStopBoundary(boundary.event)
     if (projections !== undefined) this.projections.seed(projections)
     this.eventSource.replace(visible, hasMore)
     // A new follow baseline replaces confirmed optimistic inputs with Host-owned rows.
@@ -830,7 +968,7 @@ export class Session implements SessionFace {
   }
 
   /** Prepend one stream-validated history page. */
-  private prependWindow(entries: readonly SessionEventLikeEntry[], hasMore: boolean): void {
+  private prependWindow(entries: readonly SessionEventLikeEntry[], hasMore: boolean, pageId?: number): void {
     if (this.pendingHistory !== null) {
       const pending = this.pendingHistory
       pending.beforeSeq = entries[0] === undefined ? pending.beforeSeq : SessionLogOffset(entries[0].event.seq)
@@ -841,20 +979,23 @@ export class Session implements SessionFace {
     this.baseSeq = entries[0] === undefined ? this.baseSeq : SessionLogOffset(entries[0].event.seq)
     this.hasMore = hasMore
     this.historyWasPartial ||= hasMore
-    this.eventSource.prepend(entries, hasMore)
+    this.durableEntries = [...entries, ...this.durableEntries]
+    this.eventSource.prepend(entries, hasMore, pageId)
   }
 
   /** Append one stream-validated live event. */
   private appendLive(entry: SessionLiveEventEntry): boolean {
     const event = entry.event
     const awaitingFirstTurn = this.firstPromptPendingTurn
+    const stopping = this.stopRequest
+    this.observeStopBoundary(event)
     if (event.type === 'turn/start') this.firstPromptPendingTurn = false
     this.eventSource.append(entry)
     // After the feed append: the conversation assembly's animation frame is
     // registered by the feed subscribers above, so the echo-retirement frame
     // scheduled here always runs after the durable node became renderable.
     this.observeSubmissionEvent(event)
-    return awaitingFirstTurn !== this.firstPromptPendingTurn
+    return awaitingFirstTurn !== this.firstPromptPendingTurn || stopping !== this.stopRequest
   }
 
   /** Observe durable acceptance even when insertion and claim share one projection notification. */
@@ -1003,6 +1144,7 @@ export class Session implements SessionFace {
       sessionId: this.sessionId,
       pendingSubmissions: this.acceptedSubmissions,
       running: this.running,
+      ...(this.running && this.stopRequest !== undefined ? { stopping: this.stopRequest.feedback } : {}),
       subagent: this.address === undefined
         ? null
         : {
@@ -1017,6 +1159,11 @@ export class Session implements SessionFace {
       historyWasPartial: this.historyWasPartial,
       loadingOlder: this.loadingOlder,
       historyLoadStatus: this.historyLoadStatus,
+      ...(this.historyPageId === undefined ? {} : {
+        historyPageId: this.historyPageId,
+        historyPageResult: this.historyPageResult,
+        historyPageResults: this.historyPageResults,
+      }),
       promptError: this.promptError,
       blank: this.blankBit,
       lastAgentError: this.lastAgentError,

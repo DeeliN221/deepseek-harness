@@ -10,16 +10,19 @@
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { installJobArchiveAdmission } from './archive-admission.ts'
-import type { JobEvents, JobId, JobOutputRead, JobRead, JobSpec, JobView } from './types.ts'
+import type { JobCompletionClaims, JobEvent, JobEvents, JobId, JobOutputRead, JobRead, JobSpec, JobView } from './types.ts'
 
 export { JobId } from './brand.ts'
+export { SNAPSHOT_FIELD_BUDGET_BYTES, boundSnapshotField, encodeJsonBytes, encodedTail, type BoundedSnapshotField } from './snapshot-text.ts'
 export { JOB_ERROR_CODES, JobError, type JobErrorCode } from './error.ts'
 export type {
   JobAppendOptions,
   JobChannel,
   JobChunk,
+  JobCompletionClaims,
   JobEvent,
   JobEventFilter,
   JobEventListener,
@@ -140,6 +143,23 @@ export abstract class JobRegistry extends Service {
   abstract read(id: JobId, caller?: SessionId): JobRead
 
   /**
+   * Preview the next consuming read without moving its cursor, when supported.
+   * @param _id - job identifier.
+   * @param _caller - owner session.
+   * @returns the next read, or undefined when this implementation cannot preview.
+   */
+  previewRead(_id: JobId, _caller?: SessionId): JobRead | undefined { return undefined }
+
+  /**
+   * Commit a terminal preview only if the underlying read remains identical.
+   * @param _id - job that was previewed.
+   * @param _preview - exact preview to commit.
+   * @param _caller - session requesting access.
+   * @returns whether the preview was consumed without changing its contents.
+   */
+  commitPreviewRead(_id: JobId, _preview: JobRead, _caller?: SessionId): boolean { return false }
+
+  /**
    * Read retained ring output without moving the model cursor. Resume with
    * a previous read's `next`; an offset inside a retained chunk returns the
    * whole chunk (its `at` may precede `from`). Throws for a negative or
@@ -185,6 +205,140 @@ export abstract class JobRegistry extends Service {
    * @param caller - removing session checked against the owner.
    */
   abstract remove(id: JobId, caller?: SessionId): void
+
+  private readonly callbackRemovalChecks = new Set<(owner: Agent, id: JobId) => boolean>()
+  /** Register a synchronous check for a callback needing withdrawal. */
+  onCallbackRemovalCheck(listener: (owner: Agent, id: JobId) => boolean): () => void {
+    this.callbackRemovalChecks.add(listener)
+    return () => { this.callbackRemovalChecks.delete(listener) }
+  }
+
+  /**
+   * Remove a foreground job; wait for callback withdrawal durability only if
+   * a callback exists or a released read has a suppressed settlement.
+   * @param id - settled foreground job.
+   * @param caller - owning session, if any.
+   */
+  async removeForeground(id: JobId, caller?: SessionId): Promise<void> {
+    const job = this.get(id, caller)
+    const owner = job.owner === undefined ? undefined : this.ctx.get('agents')?.get(job.owner)
+    if (job.owner !== undefined && owner === undefined) {
+      throw new Error(`job ${id}: owner is unavailable; callback withdrawal cannot be confirmed`)
+    }
+    if (owner !== undefined && (this.completionClaims.suppressedSettlements.has(id)
+      || [...this.callbackRemovalChecks].some(check => check(owner, id)))) {
+      await this.removeDurably(id, caller)
+    } else {
+      this.remove(id, caller)
+    }
+  }
+
+  private readonly durableRemovalPreparers = new Set<(owner: Agent, id: JobId) => boolean>()
+  /** Register synchronous callback withdrawal; return true when this owner was checked. */
+  onDurableRemovalPrepare(listener: (owner: Agent, id: JobId) => boolean): () => void {
+    this.durableRemovalPreparers.add(listener)
+    return () => { this.durableRemovalPreparers.delete(listener) }
+  }
+
+  private readonly pendingDurableRemovals = new Map<JobId, { owner: Agent; caller: SessionId | undefined }>()
+  private readonly durableRemovalRuns = new Map<JobId, { caller: SessionId | undefined; promise: Promise<void> }>()
+
+  /**
+   * Remove a settled job and acknowledge its owner's Session flush. Existing
+   * synchronous remove stays available for callers that do not require durability.
+   * Owned jobs require a live owner and active callback-withdrawal preparer.
+   * On failure the same caller may retry this method to flush the pending removal;
+   * a replacement owner is accepted only while it shares the same Session object.
+   * @param id - settled job to remove.
+   * @param caller - session authorized to remove the job.
+   */
+  async removeDurably(id: JobId, caller?: SessionId): Promise<void> {
+    const running = this.durableRemovalRuns.get(id)
+    if (running !== undefined) {
+      if (running.caller !== caller) throw new Error(`job ${id}: durable removal belongs to another caller`)
+      return running.promise
+    }
+    let pending = this.pendingDurableRemovals.get(id)
+    if (pending !== undefined && pending.caller !== caller) throw new Error(`job ${id}: durable removal belongs to another caller`)
+    if (pending !== undefined) {
+      const current = this.ctx.get('agents')?.get(pending.owner.id)
+      if (current !== undefined && current !== pending.owner && current.session === pending.owner.session) {
+        pending = { owner: current, caller }
+        this.pendingDurableRemovals.set(id, pending)
+      }
+    }
+    if (pending === undefined) {
+      const job = this.get(id, caller)
+      if (job.owner === undefined) {
+        this.remove(id, caller)
+        return
+      }
+      const owner = this.ctx.get('agents')?.get(job.owner)
+      if (owner === undefined) throw new Error(`job ${id}: owner must be live for durable removal`)
+      pending = { owner, caller }
+    }
+    const removal = pending
+    const promise = this.runAgentDeliveryTransaction(removal.owner, async () => {
+      if (this.ctx.get('agents')?.get(removal.owner.id) !== removal.owner) {
+        throw new Error(`job ${id}: owner changed before durable removal completed`)
+      }
+      if (!this.pendingDurableRemovals.has(id)) {
+        const current = this.get(id, caller)
+        if (current.status === 'running' || current.status === 'stopping') {
+          throw new Error(`job ${id} is still running`)
+        }
+        let prepared = false
+        for (const prepare of this.durableRemovalPreparers) {
+          if (prepare(removal.owner, id)) prepared = true
+        }
+        if (!prepared) throw new Error(`job ${id}: durable removal requires an active callback withdrawal preparer`)
+        this.remove(id, caller)
+        this.pendingDurableRemovals.set(id, removal)
+      }
+      const sessions = this.ctx.get('sessions')
+      if (sessions === undefined || !await sessions.flush(removal.owner.session)) {
+        throw new Error(`job ${id}: durable removal flush was not acknowledged`)
+      }
+      this.pendingDurableRemovals.delete(id)
+    })
+    this.durableRemovalRuns.set(id, { caller, promise })
+    try {
+      await promise
+    } finally {
+      if (this.durableRemovalRuns.get(id)?.promise === promise) this.durableRemovalRuns.delete(id)
+    }
+  }
+
+  /** Shared delivery claims across tool-jobs mounts on this registry. */
+  readonly completionClaims: JobCompletionClaims = {
+    killedByModel: new Set<JobId>(),
+    releasedReads: new Map<JobId, { pending: number }>(),
+    suppressedSettlements: new Map<JobId, Extract<JobEvent, { type: 'settled' }>>(),
+  }
+
+  private readonly deliveryQueues = new WeakMap<Agent, Promise<void>>()
+
+  /**
+   * Serialize async completion-delivery and recovery work per exact `Agent`
+   * instance so concurrent settlements, multiple `tool-jobs` mounts, and
+   * recovery do not race on session appends or inbox state. Queue entries are
+   * owned by this registry instance and released with the `Agent` lifecycle.
+   * @param agent - exact owning Agent whose delivery queue is serialized.
+   * @param work - asynchronous delivery or recovery step.
+   * @returns resolves or rejects with `work`'s outcome.
+   */
+  runAgentDeliveryTransaction<T>(agent: Agent, work: () => Promise<T>): Promise<T> {
+    const prior = this.deliveryQueues.get(agent) ?? Promise.resolve()
+    const run = prior.catch(() => {}).then(work)
+    const tail = run.then(() => undefined, () => undefined)
+    this.deliveryQueues.set(agent, tail)
+    void tail.then(() => {
+      if (this.deliveryQueues.get(agent) === tail) {
+        this.deliveryQueues.delete(agent)
+      }
+    })
+    return run
+  }
 
   /**
    * Attach an effect-scoped controller that can read and stop jobs. It serves the

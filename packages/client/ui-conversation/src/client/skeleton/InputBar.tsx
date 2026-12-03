@@ -38,8 +38,13 @@ import { resolveSubmitMode } from '../input/submission-policy.ts'
 import { attachmentErrorText, imageSizeText } from '../image-labels.ts'
 import { isImageMediaType } from '../service.ts'
 import { ContextMeter } from './ContextMeter.tsx'
+import type {} from '../../dispatch-types.ts'
 import { observeControlRow } from './control-row-layout.ts'
 import css from './InputBar.module.css'
+import stopCss from './StopConfirmation.module.css'
+
+/** Original two-click stop window, restored from 67d22a105f. */
+const STOP_ARM_WINDOW_MS = 4000
 
 export type InputBarProps = ComposerBarProps
 
@@ -63,7 +68,6 @@ export const InputBar = memo(function InputBar({
   const promptDenied = useAccess('session/prompt') === false
   const cancelDenied = useAccess('session/cancel') === false
   const uploadDenied = useAccess('fileUploads/upload') === false
-  const stopAction = cancelDenied ? undefined : stop
   void useLexicon // hook seat stays bound by the inject compartment; text-ref decoration rides the shell's editor transforms
   const commandMenuOpen = useMenuLauncher(source => source === 'command')
   const [activity, setActivity] = useState(false)
@@ -78,6 +82,41 @@ export const InputBar = memo(function InputBar({
       && message.source.kind === 'user') ?? false)
   const historyOpen = useSession(s => s.openState === 'open') ?? false
   const submissionPending = useSession(s => s.pendingSubmissions.length > 0) ?? false
+  const stopping = useSession(s => s.stopping !== undefined) ?? false
+  const stopAction = cancelDenied || stopping ? undefined : stop
+  // Two-step stop: the first click arms the control for a few seconds and the
+  // second one cancels, so a misplaced click on a running turn cannot kill its
+  // work. The pending arm clears itself and never survives a remount.
+  const [stopArmed, setStopArmed] = useState(false)
+  const stopArmTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const disarmStop = useCallback(() => {
+    setStopArmed(false)
+    if (stopArmTimer.current !== undefined) {
+      clearTimeout(stopArmTimer.current)
+      stopArmTimer.current = undefined
+    }
+  }, [])
+  useEffect(() => () => {
+    if (stopArmTimer.current !== undefined) {
+      clearTimeout(stopArmTimer.current)
+      stopArmTimer.current = undefined
+    }
+  }, [])
+  const requestStop = useCallback(() => {
+    if (stopAction === undefined) return
+    if (stopArmed) {
+      disarmStop()
+      stopAction()
+      return
+    }
+    setStopArmed(true)
+    stopArmTimer.current = setTimeout(() => {
+      setStopArmed(false)
+      stopArmTimer.current = undefined
+    }, STOP_ARM_WINDOW_MS)
+  }, [disarmStop, stopAction, stopArmed])
+  useEffect(disarmStop, [disarmStop, sessionId, running, stopping, cancelDenied])
+  const stopLabel = t(stopping ? 'input.stopping' : stopArmed ? 'input.stopConfirm' : 'input.stop')
   const subagent = useSession(s => s.subagent) ?? null
   const removed = useSession(s => s.removed) ?? false
   // Plan mode swaps the composer placeholder (the projection is the folded
@@ -380,11 +419,16 @@ export const InputBar = memo(function InputBar({
   // Disabled native buttons may omit mouseleave; their tooltip must close from state.
   const primaryDisabled = primaryStops ? stopAction === undefined
     : (!primaryRetries && empty) || disabled || machineBusy || uploadsPending
-  const interruptible = running && (continuable || (sending && subagent === null))
+  // A running turn always keeps a Stop control next to Send, including while the
+  // composer holds a draft (an ordinary session used to expose one only while its
+  // input was idle-empty, which left a typing user with no way to interrupt). The
+  // primary slot already becomes Stop for an empty composer, so this independent
+  // control appears exactly when the primary slot is Send/Steer/Queue.
+  const interruptible = running && !primaryStops && (subagent === null || continuable)
   const primarySubmitMode = resolveSubmitMode(busyEnter, running, 'enter', steeringAvailable)
   const plainMessageDraft = !empty && input?.phase === 'plain' && !draft.trimStart().startsWith('/')
   const primaryLabel = primaryStops
-    ? t('input.stop')
+    ? stopLabel
     : sending
       ? t('input.sending')
       : primaryRetries
@@ -394,7 +438,7 @@ export const InputBar = memo(function InputBar({
           : t('input.send')
   const onPrimary = (): void => {
     if (primaryStops) {
-      stopAction?.()
+      requestStop()
       return
     }
     if (primaryRetries) {
@@ -427,10 +471,10 @@ export const InputBar = memo(function InputBar({
 
   const placeholderText = placeholder ?? (disabled
     ? t('placeholder.unavailable')
-  // The steer hint deliberately outranks the plan placeholder:
-  // while it shows, the whole-queue gesture is genuinely available
-  // (the gate never consults plan mode), so the actionable hint wins.
-    : canSteerQueue
+    // The steer hint deliberately outranks the plan placeholder:
+    // while it shows, the whole-queue gesture is genuinely available
+    // (the gate never consults plan mode), so the actionable hint wins.
+    : canSteerQueue && !isMobileDevice()
       ? t('placeholder.steerQueue')
       : planActive ? t('placeholder.plan') : t('placeholder.default'))
 
@@ -528,6 +572,7 @@ export const InputBar = memo(function InputBar({
             <div className={css.modes}>
               {sessionId === undefined ? null : renderSlot('conversation.input.permission', { locked })}
               {sessionId === undefined ? null : renderSlot('conversation.input.plan', { locked })}
+
             </div>
             {input === undefined || sessionId === undefined
               ? null
@@ -544,14 +589,15 @@ export const InputBar = memo(function InputBar({
               {renderSlot('conversation.input.activity', { locked, onActiveChange: setActivity })}
             </div>}
             {interruptible && !cancelDenied && (
-              <Tooltip label={t('input.stop')} shortcutKeys={stopKeys} side="top" delayMs={500} disabled={stopAction === undefined} portal>
+              <Tooltip label={stopLabel} shortcutKeys={stopKeys} side="top" delayMs={500} disabled={stopAction === undefined} portal>
                 <button
                   type="button"
                   className={css.primary}
-                  aria-label={t('input.stop')}
+                  aria-label={stopLabel}
+                  aria-busy={stopping}
                   disabled={stopAction === undefined}
                   onMouseDown={keepFocus}
-                  onClick={stopAction}
+                  onClick={() => { stopAction?.() }}
                 >
                   <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden>
                     <rect x="3" y="3" width="10" height="10" rx="3" fill="currentColor" />
@@ -560,12 +606,13 @@ export const InputBar = memo(function InputBar({
               </Tooltip>
             )}
             {(primaryStops ? cancelDenied : promptDenied) ? null : (
-              <Tooltip label={primaryStops ? t('input.stop') : primaryLabel} shortcutKeys={primaryStops ? stopKeys : undefined} side="top" delayMs={500} disabled={primaryDisabled} portal>
+              <Tooltip label={primaryStops ? stopLabel : primaryLabel} shortcutKeys={primaryStops ? stopKeys : undefined} side="top" delayMs={500} disabled={primaryDisabled} portal>
                 <button
                   type="button"
-                  className={css.primary}
+                  className={clsx(css.primary, primaryStops && stopArmed && stopCss.armed)}
+                  data-stop-armed={primaryStops && stopArmed ? '' : undefined}
                   aria-label={primaryLabel}
-                  aria-busy={sending}
+                  aria-busy={sending || (primaryStops && stopping)}
                   data-sending={sending ? '' : undefined}
                   disabled={primaryDisabled}
                   onMouseDown={keepFocus}

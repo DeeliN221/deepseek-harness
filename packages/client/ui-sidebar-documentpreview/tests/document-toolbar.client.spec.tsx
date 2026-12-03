@@ -8,6 +8,7 @@ import type { TextPreviewProps } from '../src/client/TextPreview.tsx'
 import type { DocumentPreviewDefinition } from '../src/client/document/registry.ts'
 import { CodeBody } from '../src/client/code/CodeBody.tsx'
 import { textBodyDefinition, PLAIN_BODY_ID } from '../src/client/text/index.ts'
+import { MARKDOWN_BODY_ID, markdownDefinition } from '../src/client/markdown/index.ts'
 import { pdfBodyDefinition } from '../src/client/pdf/index.ts'
 import { imageBodyDefinition } from '../src/client/image/index.ts'
 import { htmlBodyDefinition } from '../src/client/html/index.ts'
@@ -328,6 +329,78 @@ describe('document toolbar', () => {
     expect(view.container.querySelector('[data-textpreview-state="unsupported"]')).toBeNull()
     expect(h.read).toHaveBeenCalledTimes(1)
     expect(view.container.textContent).toContain('plain line')
+    h.controller.abort()
+  })
+
+  it('renders a Markdown document as Markdown with no implementation switch', async () => {
+    const h = harness({ 1: page(1, ['# held'], true) })
+    const base = h.props()
+    const info = base.useTabInfo()
+    const address = 'dsh-resource://file/session/s-1/work/notes.md'
+    const props: TextPreviewProps = {
+      ...base,
+      useTabInfo: () => ({ ...info, tab: { ...info.tab, contentId: address, navigation: { ...info.tab.navigation, address } } }),
+      useDocumentPreviews: selector => selector([markdownDefinition(() => 'Markdown'), textBodyDefinition(() => 'viewer.text')]),
+    } as TextPreviewProps
+    const view = render(<TextPreview {...props} />)
+    await settle()
+    expect(view.container.querySelector('[data-document-preview]')?.getAttribute('data-document-preview')).toBe(MARKDOWN_BODY_ID)
+    // A Markdown document renders as Markdown; the edit control shows the source.
+    expect(view.container.querySelector('[data-document-viewer-menu]')).toBeNull()
+    // A tab the reader pointed elsewhere still gets the switch back.
+    act(() => { h.instance.actions.selected(TAB_ID, PLAIN_BODY_ID) })
+    await settle()
+    expect(view.container.querySelector('[data-document-viewer-menu]')).not.toBeNull()
+    h.controller.abort()
+  })
+
+  it('presents edit as an icon control named for the action', async () => {
+    const h = harness({ 1: page(1, ['held'], true) })
+    const view = render(<TextPreview {...h.props()} />)
+    await settle()
+    const edit = view.container.querySelector('[data-textpreview-tool="edit"]')
+    expect(edit?.getAttribute('aria-label')).toBe('edit.start')
+    // The control is the glyph, not a text label.
+    expect(edit?.textContent).toBe('')
+    h.controller.abort()
+  })
+
+  it('copies the file path from the header and clears the acknowledgement afterwards', async () => {
+    const h = harness({ 1: page(1, ['held'], true) })
+    const writeText = vi.fn(async (): Promise<void> => {})
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    onTestFinished(() => { Reflect.deleteProperty(navigator, 'clipboard') })
+    const view = render(<TextPreview {...h.props()} />)
+    await settle()
+    const copy = (): Element | null => view.container.querySelector('[data-textpreview-tool="copy-path"]')
+    expect(copy()?.getAttribute('aria-label')).toBe('copyPath')
+    fireEvent.click(copy()!)
+    await settle()
+    expect(writeText).toHaveBeenCalledWith(ABSOLUTE_PATH)
+    expect(copy()?.getAttribute('aria-label')).toBe('copyPath.done')
+    await vi.waitFor(() => { expect(copy()?.getAttribute('aria-label')).toBe('copyPath') }, { timeout: 4000 })
+    h.controller.abort()
+  })
+
+  it('leaves the copy control alone when the clipboard is absent or rejects', async () => {
+    Reflect.deleteProperty(navigator, 'clipboard')
+    const h = harness({ 1: page(1, ['held'], true) })
+    const view = render(<TextPreview {...h.props()} />)
+    await settle()
+    const copy = (): Element | null => view.container.querySelector('[data-textpreview-tool="copy-path"]')
+    // No clipboard implementation: activation is a no-op.
+    fireEvent.click(copy()!)
+    await settle()
+    expect(copy()?.getAttribute('aria-label')).toBe('copyPath')
+    // A rejected write is equally silent.
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn(async () => { throw new Error('denied') }) },
+    })
+    onTestFinished(() => { Reflect.deleteProperty(navigator, 'clipboard') })
+    fireEvent.click(copy()!)
+    await settle()
+    expect(copy()?.getAttribute('aria-label')).toBe('copyPath')
     h.controller.abort()
   })
 })

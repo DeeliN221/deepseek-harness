@@ -56,9 +56,16 @@ function createAuth(
   store: RecordCredentials,
   maxAgeDays = 30,
   processOwner: object = {},
+  instanceLabel?: string,
 ): Promise<BrowserAuth> {
-  return BrowserAuth.create(processOwner, credentials(store), maxAgeDays)
+  return BrowserAuth.create(processOwner, credentials(store), maxAgeDays, instanceLabel)
 }
+
+/** Cookie names the 0.2.15 build minted: authority-only, no instance label. */
+const RELEASE_0_2_15_NAMES = {
+  '127.0.0.1:3080': 'dsh-auth-VPhEEcLKeqRDBoBalzN2Nm7CnfxKhLE00pKIDWxt1sw',
+  'home.xbugs.site': 'dsh-auth-1lYryIMz_qiHeluJtWio2ytDBHzE7xszHoA0CLL6R4U',
+} as const
 
 function request(url: string, authority = '127.0.0.1:3080', init?: {
   cookie?: string
@@ -366,5 +373,97 @@ describe('BrowserAuth', () => {
 
     await expect(createAuth(new RecordCredentials(), Number.MAX_SAFE_INTEGER))
       .rejects.toThrow('host-authentication-token: cookieMaxAgeDays exceeds the safe timestamp range')
+  })
+})
+
+describe('instance cookie isolation', () => {
+  function cookieNameOf(cookie: string): string {
+    const at = cookie.indexOf('=')
+    if (at === -1) throw new Error(`not a cookie: ${cookie}`)
+    return cookie.slice(0, at)
+  }
+
+  it('keeps the 0.2.15 authority-only name byte for byte when no instance label is configured', async () => {
+    for (const [authority, expected] of Object.entries(RELEASE_0_2_15_NAMES)) {
+      for (const label of [undefined, '', '   ']) {
+        const auth = await createAuth(new RecordCredentials(), 30, {}, label)
+        expect(cookieNameOf(exchange(auth, authority).cookie)).toBe(expected)
+      }
+    }
+  })
+
+  it('appends the configured label after the authority hash', async () => {
+    const authority = 'home.xbugs.site'
+    const named = async (label: string): Promise<string> => {
+      const auth = await createAuth(new RecordCredentials(), 30, {}, label)
+      const name = cookieNameOf(exchange(auth, authority).cookie)
+      expect(name.startsWith('dsh-auth-')).toBe(true)
+      return name
+    }
+
+    const home = await named('home')
+    const dmh = await named('dmh')
+    expect(home).toBe(`${RELEASE_0_2_15_NAMES['home.xbugs.site']}-home`)
+    expect(dmh).toBe(`${RELEASE_0_2_15_NAMES['home.xbugs.site']}-dmh`)
+    expect(home).not.toBe(dmh)
+    expect(await named('  dmh  ')).toBe(dmh)
+  })
+
+  it('refuses an unusable label before creating the signing secret', async () => {
+    for (const label of ['Home', 'home_mac', 'home mac', 'a'.repeat(25), '-pro\u00e9', '.home']) {
+      const store = new RecordCredentials()
+      await expect(createAuth(store, 30, {}, label)).rejects.toThrow('must match [a-z0-9-]{1,24}')
+      expect(store.modifies).toBe(0)
+      expect(store.record).toBeUndefined()
+    }
+    // A 24-character label is still legal at the boundary.
+    const boundary = 'a'.repeat(24)
+    const auth = await createAuth(new RecordCredentials(), 30, {}, boundary)
+    expect(cookieNameOf(exchange(auth).cookie).endsWith(`-${boundary}`)).toBe(true)
+  })
+
+  it('reads only the exact name it mints for the same authority and label', async () => {
+    const store = new RecordCredentials()
+    const authority = 'home.xbugs.site'
+    const labelled = await createAuth(store, 30, {}, 'dmh')
+    const { cookie } = exchange(labelled, authority)
+    expect(labelled.isAuthenticated(request('/', authority, { cookie }))).toBe(true)
+
+    // The same signed value under the unlabelled 0.2.15 name is a different cookie.
+    const unlabelledName = RELEASE_0_2_15_NAMES['home.xbugs.site']
+    const value = cookie.slice(cookie.indexOf('=') + 1)
+    expect(labelled.isAuthenticated(request('/', authority, { cookie: `${unlabelledName}=${value}` }))).toBe(false)
+    // A name whose suffix guessed a different label is refused unchanged.
+    const otherName = `${unlabelledName}-home`
+    expect(labelled.isAuthenticated(request('/', authority, { cookie: `${otherName}=${value}` }))).toBe(false)
+    // A neighbouring suffix is not a prefix match either.
+    const prefixName = `${unlabelledName}-dm`
+    expect(labelled.isAuthenticated(request('/', authority, { cookie: `${prefixName}=${value}` }))).toBe(false)
+  })
+
+  it('keeps two instances behind one authority apart in one cookie store', async () => {
+    const authority = 'home.xbugs.site'
+    const store = new RecordCredentials()
+    const home = await createAuth(store, 30, {}, 'home')
+    const dmh = await createAuth(store, 30, {}, 'dmh')
+    const homeLogin = exchange(home, authority)
+    const dmhLogin = exchange(dmh, authority)
+    expect(cookieNameOf(homeLogin.cookie)).not.toBe(cookieNameOf(dmhLogin.cookie))
+
+    // Both identities stay signed in: neither instance reads or replaces the other's cookie.
+    expect(home.isAuthenticated(request('/', authority, { cookie: homeLogin.cookie }))).toBe(true)
+    expect(dmh.isAuthenticated(request('/', authority, { cookie: dmhLogin.cookie }))).toBe(true)
+    expect(home.isAuthenticated(request('/', authority, { cookie: dmhLogin.cookie }))).toBe(false)
+    expect(dmh.isAuthenticated(request('/', authority, { cookie: homeLogin.cookie }))).toBe(false)
+
+    // One browser header carrying both cookies authenticates each instance independently.
+    const both = `${homeLogin.cookie}; ${dmhLogin.cookie}`
+    expect(home.isAuthenticated(request('/', authority, { cookie: both }))).toBe(true)
+    expect(dmh.isAuthenticated(request('/', authority, { cookie: both }))).toBe(true)
+    // The old shared name authenticates neither labelled instance.
+    const legacyValue = homeLogin.cookie.slice(homeLogin.cookie.indexOf('=') + 1)
+    const legacy = `${RELEASE_0_2_15_NAMES['home.xbugs.site']}=${legacyValue}`
+    expect(home.isAuthenticated(request('/', authority, { cookie: legacy }))).toBe(false)
+    expect(dmh.isAuthenticated(request('/', authority, { cookie: legacy }))).toBe(false)
   })
 })

@@ -1,0 +1,31 @@
+- id: agent-default-model
+  name: '@deepseek-ai/dsh-agent-default-model'
+  config:
+    provider: dsh-magpie-connector-codex
+    model: codex/gpt-6.1-sol
+    reasoningEffort: low
+- id: locale
+  name: '@deepseek-ai/dsh-client-locale'
+  config:
+    preference: zh
+- id: web-runtime
+  config:
+    openBrowser: false
+    printUrl: true
+- id: ui-settings-general
+  name: '@deepseek-ai/dsh-client-ui-settings-general'
+  config:
+    welcomeNoticeVersion: 2026-09-28.1
+- insert:
+    - id: nas-session-query-tool
+      name: '@deepseek-ai/dsh-tool-session-query'
+- id: session-query-sqlite
+  config:
+    path: ~/dsh/zzl/harness/session-search.sqlite
+    openAt: first-search
+- id: dsh-task-center
+  config:
+    supervisor:
+      settingsFile: ~/dsh/zzl/harness/supervisor/settings.json
+      statePath: ~/dsh/zzl/harness/supervisor/notifications.json
+      deviceName: NAS

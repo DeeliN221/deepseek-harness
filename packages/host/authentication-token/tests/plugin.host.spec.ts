@@ -13,7 +13,7 @@ import { BrowserAuth } from '../src/browser-auth.ts'
 const roots: Context[] = []
 afterEach(async () => { for (const ctx of roots.splice(0)) await ctx.fiber.dispose() })
 
-async function mounted(secure = false, before?: (ctx: Context) => void) {
+async function mounted(secure = false, before?: (ctx: Context) => void, tokenConfig: Partial<Token.Config> = {}) {
   const ctx = new Context(); roots.push(ctx)
   const providers: AuthenticationProvider[] = []
   const routes: WebRoute[] = []
@@ -55,7 +55,7 @@ async function mounted(secure = false, before?: (ctx: Context) => void) {
         providers.push(provider)
         return () => { providers.splice(providers.indexOf(provider), 1) }
       })
-      await Token.apply(scope, { cookieMaxAgeDays: 30 })
+      await Token.apply(scope, { cookieMaxAgeDays: 30, ...tokenConfig })
     },
   })
   await fiber.await()
@@ -226,4 +226,30 @@ it('contributes its complete login URL only while the provider is mounted', asyn
   const after: WebEntryUrl[] = []
   ctx.emit('webserver/entry-url', 'https://public.test/ui/', after)
   expect(after).toEqual([])
+})
+
+it('mints and reads cookies under the configured instance label', async () => {
+  const { ctx, providers, auth } = await mounted(false, undefined, { instanceLabel: 'home' })
+  const url = new URL(auth.authenticatedUrl('http://localhost:3080/'))
+  const reply = response(); const next = vi.fn(async () => {})
+  await ctx.waterfall('webserver/request', request(url.pathname + url.search), reply.res, next)
+  expect(reply.state.status).toBe(303)
+  const cookie = reply.state.headers?.['set-cookie']?.split(';', 1)[0]
+  if (cookie === undefined) throw new Error('token exchange did not set a cookie')
+  expect(cookie.slice(0, cookie.indexOf('='))).toMatch(/^dsh-auth-[A-Za-z0-9_-]{43}-home$/)
+  expect(providers[0]!.authenticate({ headers: { host: 'localhost:3080', cookie } })).toBeDefined()
+
+  // The same signed value under the unlabelled name is not this instance's cookie.
+  const [name, value] = cookie.split('=') as [string, string]
+  const legacy = `${name.slice(0, name.length - '-home'.length)}=${value}`
+  expect(providers[0]!.authenticate({ headers: { host: 'localhost:3080', cookie: legacy } })).toBeUndefined()
+})
+
+it('validates the instance label through the plugin Config schema', () => {
+  expect(Token.Config({} as never)).toEqual({ cookieMaxAgeDays: 30, instanceLabel: '' })
+  expect(Token.Config({ instanceLabel: 'dmh' } as never)).toEqual({ cookieMaxAgeDays: 30, instanceLabel: 'dmh' })
+  expect(Token.Config({ instanceLabel: '' } as never)).toEqual({ cookieMaxAgeDays: 30, instanceLabel: '' })
+  for (const instanceLabel of ['DMH', 'dmh_2', 'dmh 2', 'a'.repeat(25), 42]) {
+    expect(() => Token.Config({ instanceLabel } as never)).toThrow()
+  }
 })

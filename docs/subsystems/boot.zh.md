@@ -459,6 +459,44 @@ Current profile facts; scheduling and mutation belong to their callers.
 
 Source: [`packages/boot/app-boot/src/profile-context.ts`](../../packages/boot/app-boot/src/profile-context.ts)
 
+<a id="ctxreleaseswitcher--releaseswitcher"></a>
+
+### `ctx.releaseSwitcher` — `ReleaseSwitcher`
+
+Read-only view of this device's release position, plus the three actions a panel needs: queue a switch, apply the queued one, and finish an inherited one.
+
+```ts cordis-catalog
+/**
+ * Record a pending switch to one set.
+ *
+ * The set must already be materialized under the sets root, named after its
+ * own identity. Nothing here restarts the host: the recorded intent is what
+ * the next start acts on, which is what lets the switch survive the restart it
+ * causes.
+ * @param targetSetId - identity of the set to switch to.
+ * @returns the intent that was written.
+ * @throws Error when switching is not configured, or that set is not materialized here.
+ */
+queueSwitch(targetSetId: string): Promise<{ readonly id: string; readonly phase: string }>
+
+/**
+ * Apply the intent this process just queued.
+ *
+ * The caller has already answered the request; the restart is scheduled one
+ * macrotask later so the 202 can leave the socket, and it is the only thing
+ * this method does that a caller cannot see the end of.
+ */
+applyQueued(): void
+
+/**
+ * Derive the status a panel lists, plus the pending switch it must show.
+ * @returns the position, the listings, and the intent a restart will act on.
+ */
+async status(): Promise<ReleaseStatusView>
+```
+
+Source: [`packages/release/release-switcher/src/plugin.ts`](../../packages/release/release-switcher/src/plugin.ts)
+
 <a id="app-boot-events"></a>
 
 ### `app-boot/*` events

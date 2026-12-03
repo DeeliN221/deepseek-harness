@@ -1,6 +1,10 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { Context } from '@deepseek-ai/cordis'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -8,16 +12,17 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import AgentRegistry, { emitAgentEvent } from '@deepseek-ai/dsh-agent'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import { createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import type { MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
+import SessionStore from '@deepseek-ai/dsh-session'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { bindScopeParent, createScope, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { JobAppendOptions, JobHandle, JobHooks, JobOutcome, JobOutputSource, JobSpec, JobView } from '@deepseek-ai/dsh-jobs'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import { publicJob, renderModelDelta, statusLine } from '../src/render.ts'
+import { agentDouble, inboxDouble } from './agent-double.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 declare module '@deepseek-ai/dsh-jobs' {
@@ -49,10 +54,36 @@ function startedId(ctx: Context, legacy: string): JobId {
   return id
 }
 
+const testSessionsByContext = new WeakMap<Context, Map<SessionId, Session>>()
+const persistenceRoots = new Map<Context, string>()
+const persistenceDisposers = new Map<Context, () => Promise<void>>()
+
+async function ensureUnitPersistence(ctx: Context): Promise<void> {
+  if (ctx.get('sessionPersistence') !== undefined) return
+  const root = await mkdtemp(join(tmpdir(), 'dsh-tool-jobs-policy-'))
+  const backend = await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+  persistenceRoots.set(ctx, root)
+  persistenceDisposers.set(ctx, () => backend.dispose())
+}
+
+afterEach(async () => {
+  for (const [ctx, root] of persistenceRoots) {
+    // The policy fixture's producer cancel hooks intentionally do not settle;
+    // close the actual backend handles without waiting for those controlled jobs.
+    await persistenceDisposers.get(ctx)?.()
+    const absolute = resolve(root)
+    if (!absolute.startsWith(join(tmpdir(), 'dsh-tool-jobs-policy-'))) throw new Error('unexpected policy fixture path')
+    await rm(absolute, { recursive: true, force: true })
+  }
+  persistenceRoots.clear()
+  persistenceDisposers.clear()
+})
+
 async function setup(config: ToolJobs.Config = {}, registry: RegistryConfig = {}) {
   const ctx = new Context()
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(NativeToolExecutor)
   const agentsFiber = await ctx.plugin(AgentRegistry)
@@ -60,6 +91,7 @@ async function setup(config: ToolJobs.Config = {}, registry: RegistryConfig = {}
   const toolsFiber = await ctx.plugin(ToolJobs, config)
   const byKind = new Map<string, JobId[]>()
   issuedIds.set(ctx, byKind)
+  testSessionsByContext.set(ctx, new Map())
   ctx.effect(() => ctx.jobs.events.subscribe({ owners: 'all' }, (event) => {
     if (event.type !== 'registered') return
     const ids = byKind.get(event.job.kind) ?? []
@@ -72,6 +104,7 @@ async function setup(config: ToolJobs.Config = {}, registry: RegistryConfig = {}
 /** The delivery surface a completion notice may reach on a fake owner. */
 interface FakeDelivery {
   inject?: (...args: unknown[]) => void
+  /** Observe a driver wake, whether admitted by followup or by resumePending. */
   followup?: (...args: unknown[]) => void
   remove?: (...args: unknown[]) => boolean
   /** Defaults to `running`, the lane that never wakes, so notice-content tests pin one lane. */
@@ -79,24 +112,100 @@ interface FakeDelivery {
 }
 
 /**
- * A fake agent with the shared agent/session identity, registered in
- * `ctx.agents` with a dedicated lifecycle scope.
+ * A test agent backed by a real `SessionStore` Session and real durable inbox
+ * splice events, registered in `ctx.agents` with a dedicated lifecycle scope.
  */
 async function fakeAgent(ctx: Context, sessionId: string, delivery: FakeDelivery = {}): Promise<Agent> {
+  await ensureUnitPersistence(ctx)
   const scopeFiber = ctx.plugin(() => {})
   const id = brandString<SessionId>(sessionId)
-  const agent = {
+  const sessionMap = testSessionsByContext.get(ctx)
+  let session = sessionMap?.get(id)
+  if (session === undefined) {
+    const prepared = ctx.sessions.prepare(id)
+    await ctx.sessionPersistence.create(prepared.header)
+    session = prepared
+    sessionMap?.set(id, prepared)
+    scopeFiber.ctx.effect(function* () {
+      yield ctx.sessions.enter(prepared)
+      ctx.sessions.announce(prepared)
+    })
+    scopeFiber.ctx.effect(() => () => {
+      if (sessionMap?.get(id) === prepared) sessionMap.delete(id)
+    })
+  }
+  const nextStep: UserMessage[] = []
+  const nextTurn: UserMessage[] = []
+  const agent = agentDouble({
     id,
     ctx: scopeFiber.ctx,
-    inject: delivery.inject ?? (() => {}),
-    followup: delivery.followup ?? (() => {}),
+    inject(message: UserMessage) {
+      session.append('agent/inbox/spliced', {
+        target: 'next-step',
+        start: nextStep.length,
+        inserted: [message],
+      })
+      nextStep.push(message)
+      emitAgentEvent(ctx, agent, 'agent/inbox/inserted', { message })
+      delivery.inject?.(message)
+    },
+    send(message: UserMessage, target: 'next-step' | 'next-turn', wakeup: boolean) {
+      if (target === 'next-step') {
+        agent.inject(message)
+        return
+      }
+      session.append('agent/inbox/spliced', {
+        target: 'next-turn',
+        start: nextTurn.length,
+        inserted: [message],
+      })
+      nextTurn.push(message)
+      emitAgentEvent(ctx, agent, 'agent/inbox/inserted', { message })
+      if (wakeup) delivery.followup?.(message)
+    },
+    followup(message: UserMessage) {
+      agent.send(message, 'next-turn', true)
+    },
+    resumePending() {
+      const message = nextTurn.at(-1)
+      if (message !== undefined) delivery.followup?.(message)
+    },
     status: delivery.status ?? 'running',
-    session: { id, header: { version: 0, id, createdAt: 0 } },
-  } as unknown as Agent
-  // Session projections fold the fake Session when a test logs a notice into it.
-  Object.assign(agent.session, { inheritedEventCount: 0, snapshotEvents: () => [] })
-  const nextStep: ReturnType<typeof createUserMessage>[] = []
-  Object.assign(agent, { inbox: { nextStep, nextTurn: [], remove: delivery.remove ?? (() => true) } })
+    session,
+    inbox: inboxDouble({
+      nextStep,
+      nextTurn,
+      remove(messageId: MessageId): boolean {
+        let removed = false
+        const turnIndex = nextTurn.findIndex(m => m.id === messageId)
+        if (turnIndex !== -1) {
+          session.append('agent/inbox/spliced', {
+            target: 'next-turn',
+            start: turnIndex,
+            removedCount: 1,
+            inserted: [],
+            outcome: 'canceled',
+          })
+          nextTurn.splice(turnIndex, 1)
+          removed = true
+        } else {
+          const stepIndex = nextStep.findIndex(m => m.id === messageId)
+          if (stepIndex !== -1) {
+            session.append('agent/inbox/spliced', {
+              target: 'next-step',
+              start: stepIndex,
+              removedCount: 1,
+              inserted: [],
+              outcome: 'canceled',
+            })
+            nextStep.splice(stepIndex, 1)
+            removed = true
+          }
+        }
+        return delivery.remove !== undefined ? delivery.remove(messageId) : removed
+      },
+    }),
+  })
   fakeInboxes.set(agent, nextStep)
   agentRegistryDisposers.set(agent, await ctx.agents.register(agent))
   agentScopeFibers.set(agent, scopeFiber)
@@ -108,6 +217,11 @@ function insertNextStep(ctx: Context, owner: Agent, text: string): void {
   const message = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
   const nextStep = fakeInboxes.get(owner)
   if (nextStep === undefined) throw new Error(`fake agent "${owner.id}" has no next-step inbox`)
+  owner.session.append('agent/inbox/spliced', {
+    target: 'next-step',
+    start: nextStep.length,
+    inserted: [message],
+  })
   nextStep.push(message)
   emitAgentEvent(ctx, owner, 'agent/inbox/inserted', { message })
 }
@@ -117,6 +231,11 @@ function insertNotice(ctx: Context, owner: Agent, text: string): void {
   const message = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'tool-jobs', form: 'notice', summary: text } })
   const nextStep = fakeInboxes.get(owner)
   if (nextStep === undefined) throw new Error(`fake agent "${owner.id}" has no next-step inbox`)
+  owner.session.append('agent/inbox/spliced', {
+    target: 'next-step',
+    start: nextStep.length,
+    inserted: [message],
+  })
   nextStep.push(message)
   emitAgentEvent(ctx, owner, 'agent/inbox/inserted', { message })
 }
@@ -177,7 +296,15 @@ function text(result: { content: { type: string; text?: string }[] }): string {
   return result.content.filter(block => block.type === 'text').map(block => block.text).join('')
 }
 
-const tick = () => new Promise<void>(r => setTimeout(r, 0))
+const tick = async (): Promise<void> => {
+  await new Promise<void>(r => setTimeout(r, 0))
+  for (const ctx of persistenceRoots.keys()) {
+    const jobs = ctx.get('jobs')
+    const agents = ctx.get('agents')
+    if (jobs === undefined || agents === undefined) continue
+    await Promise.all(agents.list().map(owner => jobs.runAgentDeliveryTransaction(owner, async () => {})))
+  }
+}
 
 /** Start and settle `count` owned jobs one at a time, letting each notice land. */
 async function settleTasks(ctx: Context, owner: Agent, count: number): Promise<void> {
@@ -201,6 +328,8 @@ describe('tool-jobs setup', () => {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(NativeToolExecutor)
     await ctx.plugin(LocalJobRegistry)
     await ctx.plugin(ToolJobs)
@@ -217,6 +346,7 @@ describe('tool-jobs setup', () => {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(NativeToolExecutor)
     await ctx.plugin(AgentRegistry)
@@ -225,9 +355,9 @@ describe('tool-jobs setup', () => {
       .rejects.toThrow('waitTimeoutMs (100) exceeds maxWaitTimeoutMs (50)')
   })
 
-  it('defaults delivery to unbounded wakeup and rejects an unknown lane', () => {
+  it('defaults to three waking deliveries and rejects an unknown lane', () => {
     expect(ToolJobs.Config({}).completionDelivery).toBe('wakeup')
-    expect(ToolJobs.Config({}).maxConsecutiveWakes).toBeUndefined()
+    expect(ToolJobs.Config({}).maxConsecutiveWakes).toBe(3)
     expect(() => ToolJobs.Config({ completionDelivery: 'loud' as never })).toThrow()
     expect(() => ToolJobs.Config({ maxConsecutiveWakes: 0 })).toThrow()
   })
@@ -238,6 +368,7 @@ describe('tool-jobs setup', () => {
       const ctx = new Context()
       await ctx.plugin(SystemPrompt)
       await ctx.plugin(ToolRuntime)
+      await ctx.plugin(SessionStore)
       await ctx.plugin(SessionProjectionRegistry)
       await ctx.plugin(NativeToolExecutor)
       await ctx.plugin(AgentRegistry)
@@ -338,11 +469,12 @@ describe('tool-jobs setup', () => {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(NativeToolExecutor)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LocalJobRegistry)
-    ToolJobs.apply(ctx, {})
+    await ToolJobs.apply(ctx, {})
     expect(ctx.tools.get('job_output')).toBeDefined()
     expect(() => ctx.jobs.start(producer().spec)).not.toThrow()
   })
@@ -751,6 +883,31 @@ describe('tool-owned UI presentation (presentCall)', () => {
 })
 
 describe('completion notices across scoped mounts', () => {
+  it('shares model-kill suppression with an overlapping scoped mount', async () => {
+    const { ctx } = await setup()
+    const standing = createScope(ctx, {})
+    await standing.ctx.plugin(ToolJobs)
+    const agentKey = {}
+    const agentScope = createScope(ctx, agentKey)
+    bindScopeParent(agentKey, scopeOf(standing.ctx) as object)
+    const inject = vi.fn()
+    const owner = await fakeAgent(ctx, 'overlapping-kill', { inject })
+    await detachAgent(owner)
+    Object.assign(owner, { ctx: agentScope.ctx })
+    const dispose = await ctx.agents.register(owner)
+    try {
+      const p = producer({ owner: owner.id })
+      const id = ctx.jobs.start(p.spec)
+      await call(ctx, 'job_kill', { job_id: id }, owner)
+      p.settle({ status: 'killed' })
+      await tick()
+      expect(inject).not.toHaveBeenCalled()
+      expect(owner.session.snapshotEvents().some(event => event.type === 'job/callback')).toBe(false)
+    } finally {
+      await dispose()
+    }
+  })
+
   /**
    * Two agent presets mounting `tool-jobs` over ONE host registry: each mount
    * subscribes with `{ owners: 'scope' }`, which the registry files into the
@@ -761,6 +918,7 @@ describe('completion notices across scoped mounts', () => {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(NativeToolExecutor)
     await ctx.plugin(AgentRegistry)
@@ -844,14 +1002,23 @@ describe('completion notice delivery', () => {
     expect(followup).not.toHaveBeenCalled()
   })
 
-  it('wakes an idle owner for every completion when no wake budget is set', async () => {
+  it('caps consecutive idle wakes at 3 by default and degrades the 4th to injection', async () => {
     const { ctx } = await setup()
     const inject = vi.fn()
     const followup = vi.fn()
     const owner = await fakeAgent(ctx, 'sess-1', { inject, followup, status: 'idle' })
 
-    // Four unattended completions in a row must each open a turn; no
-    // user input arrives in between to refill anything.
+    await settleTasks(ctx, owner, 4)
+    expect(followup).toHaveBeenCalledTimes(3)
+    expect(inject).toHaveBeenCalledTimes(1)
+  })
+
+  it('allows more than 3 consecutive wakes when maxConsecutiveWakes is explicitly set', async () => {
+    const { ctx } = await setup({ maxConsecutiveWakes: 5 })
+    const inject = vi.fn()
+    const followup = vi.fn()
+    const owner = await fakeAgent(ctx, 'sess-1', { inject, followup, status: 'idle' })
+
     await settleTasks(ctx, owner, 4)
     expect(followup).toHaveBeenCalledTimes(4)
     expect(inject).not.toHaveBeenCalled()
@@ -879,10 +1046,11 @@ describe('completion notice delivery', () => {
     await settleTasks(ctx, owner, 2)
     expect(followup).toHaveBeenCalledTimes(1)
 
-    emitAgentEvent(ctx, owner, 'agent/inbox/claimed', {
-      message: createUserMessage({ content: [{ type: 'text', text: 'carry on' }], source: { kind: 'user' } }),
-      turn: 1,
-    })
+    const human = createUserMessage({ content: [{ type: 'text', text: 'carry on' }], source: { kind: 'user' } })
+    const at = owner.inbox.nextStep.length
+    owner.session.append('agent/inbox/spliced', { target: 'next-step', start: at, inserted: [human] })
+    owner.session.append('agent/inbox/spliced', { target: 'next-step', start: at, removedCount: 1, inserted: [] })
+    emitAgentEvent(ctx, owner, 'agent/inbox/claimed', { message: human, turn: 1 })
     await settleTasks(ctx, owner, 1)
     expect(followup).toHaveBeenCalledTimes(2)
   })
@@ -974,6 +1142,7 @@ describe('completion notices', () => {
         kind: 'tool-jobs',
         form: 'notice',
         summary: 'bash pnpm test [status: completed, exit code: 0]',
+        jobId: startedId(ctx, 'bash-1'),
       },
     })
   })
@@ -1004,6 +1173,7 @@ describe('completion notices', () => {
           kind: 'tool-jobs',
           form: 'notice',
           summary: `test-task ${'x'.repeat(109)}…`,
+          jobId: startedId(ctx, 'test-task-1'),
         },
       },
     )
@@ -1299,8 +1469,8 @@ describe('completion notice output', () => {
   }
 
   /** Report the notice as logged into the owner's Session, the point it reaches the model. */
-  function logged(ctx: Context, owner: Agent, message: UserMessage): void {
-    ctx.emit('session/event', owner.session, { type: 'user/message', seq: 1, time: 0, data: message } as SessionEvent)
+  function logged(_ctx: Context, owner: Agent, message: UserMessage): void {
+    owner.session.append('user/message', message, { surfaceOp: 'append' })
   }
 
   it('carries unread output that fits, and the read is spent once the notice is logged', async () => {
@@ -1452,7 +1622,7 @@ describe('completion notice output', () => {
     logged(ctx, other, notice(inject))
     logged(ctx, owner, createUserMessage({ content: [{ type: 'text', text: 'x' }], source: { kind: 'tool-jobs', form: 'notice', summary: 'x' } }))
     logged(ctx, owner, createUserMessage({ content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } }))
-    ctx.emit('session/event', owner.session, { type: 'turn/start', seq: 2, time: 0, data: { turn: 1 } } as SessionEvent)
+    owner.session.append('turn/start', { turn: 1 })
     expect(text(await call(ctx, 'job_output', { job_id: id }, owner))).toBe('kept\n[status: completed]')
   })
 
@@ -1525,6 +1695,56 @@ describe('released waits crossed by a settlement', () => {
     return { p, id, pending }
   }
 
+  it('does not deliver a held notice after another read collects the terminal result', async () => {
+    const { ctx, owner, inject } = await releaseSetup()
+    const p = producer({ owner: owner.id })
+    const id = ctx.jobs.start(p.spec)
+    const gate = Promise.withResolvers<undefined>()
+    const registered = Promise.withResolvers<undefined>()
+    const originalWait = ctx.jobs.wait.bind(ctx.jobs)
+    vi.spyOn(ctx.jobs, 'wait').mockImplementation(async (...args) => {
+      registered.resolve(undefined)
+      try { return await originalWait(...args) } catch (error) { await gate.promise; throw error }
+    })
+    const waiting = call(ctx, 'job_output', { job_id: id, wait: true }, owner)
+    await registered.promise
+    insertNextStep(ctx, owner, 'RELEASE_INPUT')
+    p.settle({ status: 'completed', result: 'collected once' })
+    await tick()
+    const other = text(await call(ctx, 'job_output', { job_id: id }, owner))
+    expect(other).toContain('collected once')
+    gate.resolve(undefined)
+    await waiting
+    await tick()
+    expect(inject).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
+  })
+
+  it('shares a released-read claim across overlapping tool-jobs mounts', async () => {
+    const { ctx } = await setup({ completionDelivery: 'quiet' })
+    const standing = createScope(ctx, {})
+    await standing.ctx.plugin(ToolJobs, { completionDelivery: 'quiet' })
+    const agentKey = {}
+    const agentScope = createScope(ctx, agentKey)
+    bindScopeParent(agentKey, scopeOf(standing.ctx) as object)
+    const inject = vi.fn()
+    const owner = await fakeAgent(ctx, 'overlapping-read', { inject })
+    await detachAgent(owner)
+    Object.assign(owner, { ctx: agentScope.ctx })
+    const dispose = await ctx.agents.register(owner)
+    try {
+      const { p, pending } = await awaitingRead(ctx, owner)
+      p.settle({ status: 'completed', result: 'final output' })
+      insertNextStep(ctx, owner, 'RELEASE_INPUT')
+      expect(text(await pending)).toContain('final output')
+      await tick()
+      expect(inject).not.toHaveBeenCalled()
+    } finally {
+      await dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('delivers a settlement through the released read that is about to carry it, with no notice', async () => {
     const { ctx, owner, inject } = await releaseSetup()
     try {
@@ -1538,6 +1758,22 @@ describe('released waits crossed by a settlement', () => {
       // The one read consumed the result; no notice repeats the completion.
       expect(ctx.jobs.read(id, owner.id).result).toBeUndefined()
       expect(inject).not.toHaveBeenCalled()
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('keeps a suppressed settlement recoverable when the collection flush fails', async () => {
+    const { ctx, owner } = await releaseSetup()
+    try {
+      const { p, id, pending } = await awaitingRead(ctx, owner)
+      const flush = vi.spyOn(ctx.sessions, 'flush').mockResolvedValue(false)
+      p.settle({ status: 'completed', result: 'suppressed result' })
+      insertNextStep(ctx, owner, 'RELEASE_INPUT')
+      expect((await pending).isError).toBe(true)
+      flush.mockResolvedValue(true)
+      const recovered = await call(ctx, 'job_output', { job_id: id }, owner)
+      expect(recovered.isError).toBe(false)
+      expect(text(recovered)).toContain('partial')
+      expect(text(recovered)).toContain('suppressed result')
     } finally { await ctx.fiber.dispose() }
   })
 
@@ -1699,4 +1935,130 @@ describe('released waits crossed by a settlement', () => {
       } finally { p.settle({ status: 'completed' }) }
     } finally { await ctx.fiber.dispose() }
   })
+})
+
+
+it('withdraws a delivered notice on manual collection when output was never held', async () => {
+  const { ctx } = await setup()
+  const remove = vi.fn(() => true)
+  const owner = await fakeAgent(ctx, 'large-unheld', { inject: vi.fn(), remove })
+  const p = producer({ owner: owner.id, label: 'large', outputLimitBytes: 5000 })
+  const id = ctx.jobs.start(p.spec)
+  p.append('x'.repeat(3000))
+  p.settle({ status: 'completed' })
+  await tick()
+  const queued = owner.inbox.nextStep[0]!
+  expect(queued).toBeDefined()
+  expect(owner.session.snapshotEvents().filter(event => event.type === 'job/callback-delivered')).toHaveLength(1)
+  expect(text(await call(ctx, 'job_output', { job_id: id }, owner))).toContain('x'.repeat(100))
+  expect(remove).toHaveBeenCalledWith(queued.id)
+  expect(owner.inbox.nextStep).toHaveLength(0)
+})
+
+it('removes held output even after its notice was consumed', async () => {
+  const { ctx } = await setup()
+  const owner = await fakeAgent(ctx, 'consumed-held-removal', { inject: vi.fn() })
+  const p = producer({ owner: owner.id, label: 'bounded', outputLimitBytes: 140 })
+  const id = ctx.jobs.start(p.spec)
+  p.append('x'.repeat(1000))
+  p.settle({ status: 'completed' })
+  await tick()
+  const notice = owner.inbox.nextStep[0]!
+  owner.session.append('agent/inbox/spliced', { target: 'next-step', start: 0, removedCount: 1, inserted: [] })
+  fakeInboxes.get(owner)!.splice(0, 1)
+  owner.session.append('user/message', notice, { surfaceOp: 'append' })
+  await ctx.jobs.removeDurably(id, owner.id)
+  const canceled = owner.session.snapshotEvents().filter(event => event.type === 'job/callback').at(-1)
+  expect(canceled).toMatchObject({ data: { status: 'canceled', reason: 'removed' } })
+  const result = await call(ctx, 'job_output', { job_id: id }, owner)
+  expect(result.isError).toBe(true)
+})
+
+it('does not report output delivered when collection flush fails', async () => {
+  const { ctx } = await setup()
+  const owner = await fakeAgent(ctx, 'collection-flush-failure', { inject: vi.fn() })
+  const p = producer({ owner: owner.id, label: 'bounded', outputLimitBytes: 140 })
+  const id = ctx.jobs.start(p.spec)
+  p.append('x'.repeat(1000))
+  p.settle({ status: 'completed' })
+  await tick()
+  const flush = vi.spyOn(ctx.sessions, 'flush').mockResolvedValue(false)
+  const result = await call(ctx, 'job_output', { job_id: id }, owner)
+  expect(result.isError).toBe(true)
+  expect(text(result)).not.toContain('x'.repeat(10))
+  flush.mockResolvedValue(true)
+  const retry = await call(ctx, 'job_output', { job_id: id }, owner)
+  expect(retry.isError).toBe(false)
+  expect(text(retry)).toContain('x'.repeat(10))
+  expect(Buffer.byteLength(text(retry))).toBeLessThanOrEqual(140)
+  const again = await call(ctx, 'job_output', { job_id: id }, owner)
+  expect(text(again)).not.toContain('x'.repeat(10))
+})
+
+it('retries persisted output after the result pipeline reports an error', async () => {
+  const { ctx } = await setup({ inlineOutputBytes: 0 })
+  const owner = await fakeAgent(ctx, 'collection-result-error', { inject: vi.fn() })
+  const p = producer({ owner: owner.id })
+  const id = ctx.jobs.start(p.spec)
+  p.append('only once')
+  p.settle({ status: 'completed' })
+  await tick()
+  const first = await call(ctx, 'job_output', { job_id: id }, owner)
+  expect(text(first)).toContain('only once')
+  const intent = owner.session.snapshotEvents().find(event => event.type === 'job/callback-collection')
+  if (intent?.type !== 'job/callback-collection') throw new Error('missing collection intent')
+  owner.session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({
+    callId: intent.data.callId, isError: true, content: [{ type: 'text', text: 'policy failed' }],
+  }) }, { surfaceOp: 'append' })
+  const retry = await call(ctx, 'job_output', { job_id: id }, owner)
+  expect(text(retry)).toContain('only once')
+})
+
+it('retries the newer preview after a collection commit conflict', async () => {
+  const { ctx } = await setup({ inlineOutputBytes: 0 })
+  const owner = await fakeAgent(ctx, 'collection-preview-conflict', { inject: vi.fn() })
+  const p = producer({ owner: owner.id })
+  const id = ctx.jobs.start(p.spec)
+  p.append('first')
+  p.settle({ status: 'completed', result: 'the result' })
+  await tick()
+  vi.spyOn(ctx.jobs, 'commitPreviewRead').mockReturnValueOnce(false)
+  expect((await call(ctx, 'job_output', { job_id: id }, owner)).isError).toBe(true)
+  const retry = await call(ctx, 'job_output', { job_id: id }, owner)
+  expect(retry.isError).toBe(false)
+  expect(text(retry)).toContain('first')
+  expect(text(retry)).toContain('the result')
+})
+
+it('collects non-inline held output once without duplicating its receipt or withdrawing consumed input', async () => {
+  const { ctx } = await setup()
+  for (const consumed of [false, true]) {
+    const inject = vi.fn()
+    const remove = vi.fn(() => true)
+    const owner = await fakeAgent(ctx, `non-inline-${consumed}`, { inject, remove })
+    const p = producer({ owner: owner.id, label: 'bounded', outputLimitBytes: 140 })
+    const id = ctx.jobs.start(p.spec)
+    p.append('x'.repeat(1000))
+    p.settle({ status: 'completed' })
+    await tick()
+    expect(owner.inbox.nextStep).toHaveLength(1)
+    const queued = owner.inbox.nextStep[0]!
+    expect(JSON.stringify(queued.content)).toContain('Read its output with job_output')
+    const receiptCount = () => owner.session.snapshotEvents().filter(event => event.type === 'job/callback-delivered').length
+    expect(receiptCount()).toBe(1)
+    if (consumed) {
+      owner.session.append('agent/inbox/spliced', { target: 'next-step', start: 0, removedCount: 1, inserted: [] })
+      fakeInboxes.get(owner)!.splice(0, 1)
+      owner.session.append('user/message', queued, { surfaceOp: 'append' })
+    }
+    const first = text(await call(ctx, 'job_output', { job_id: id }, owner))
+    expect(first).toContain('x'.repeat(12))
+    expect(first).toContain('[status: completed]')
+    if (consumed) expect(remove).not.toHaveBeenCalled()
+    else expect(remove).toHaveBeenCalledWith(queued.id)
+    expect(owner.inbox.nextStep).toHaveLength(0)
+    expect(receiptCount()).toBe(1)
+    expect(text(await call(ctx, 'job_output', { job_id: id }, owner))).toBe('(no new output)\n[status: completed]')
+    expect(remove).toHaveBeenCalledTimes(consumed ? 0 : 1)
+  }
 })

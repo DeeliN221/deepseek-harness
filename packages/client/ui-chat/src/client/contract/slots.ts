@@ -278,6 +278,8 @@ export interface TurnProcessOwnerProps {
   readonly spec: TurnProcessSpec
   readonly foldable: boolean
   readonly open: boolean
+  /** The owning Turn is running or carries interleaved input: its process cannot fold. */
+  readonly locked: boolean
   setOpen(open: boolean): void
 }
 
@@ -308,6 +310,8 @@ export type ChatStore = ReturnType<typeof createChatStore>
 /** In-memory reader position resilient to transcript reflow. */
 export interface ChatScrollPosition {
   readonly anchorKey: string
+  /** A mounted member identifies the correct slice when anchorKey names a group. */
+  readonly windowAnchorKey?: string
   readonly anchorTop: number
   readonly scrollTop: number
 }
@@ -329,6 +333,8 @@ export interface ChatViewInjected {
   /** Dispatch one gesture to the Conversation plugin registry. */
   dispatchInteraction: (gesture: TextInteractionGesture) => string | null
   hooks: {
+    /** Invalidate file addresses when the Session's path base changes; resolution belongs to resolveFilePath. */
+    filePathBase: ObservableSnapshot<unknown>
     /** Live plugin IDs; removed plugins dismiss their active surface. */
     interactionIds: ObservableSnapshot<readonly string[]>
     /** Live presentation policy derived from the accepted work-details mode. */
@@ -349,6 +355,12 @@ export interface ChatViewInjected {
   openFile: (path: string, options?: OpenFileOptions) => Promise<void>
   /** Prepare one older page without publishing it. */
   loadOlder: () => void
+  /** Return the identity of the most recently requested ordinary history page. */
+  historyPageId?: () => number | undefined
+  /** Read the shared Session's latest page synchronously for other open views. */
+  historyPageState?: () => { readonly id: number; readonly result: 'pending' | 'consumed' | 'invalidated' | 'error' } | undefined
+  /** Read the current page state synchronously before its content notifications settle. */
+  historyPageConsumed?: (pageId: number) => boolean
   /** Consume the prepared page synchronously; false when none is ready. */
   consumeOlder: () => boolean
   /** Jump loader: page history back through seq; resolves when the window covers it. */
@@ -372,10 +384,16 @@ export type ChatFlowDataInjected = Pick<ChatViewInjected, 'keyedHooks'> & {
 /** Ordered rows and reconciled local echoes rendered inside one Chat viewport. */
 export interface ChatFlowOwnerProps extends Pick<ChatNodeOwnerProps,
   'cwd' | 'openFile' | 'inspectCall' | 'forkAt' | 'loadImage'> {
+  /** Current bounded transcript projection; the Chat store retains the complete loaded order. */
+  readonly visibleOrder?: readonly string[]
+  /** Node keys admitted to the current transcript projection, including grouped members. */
+  readonly visibleNodeKeys?: ReadonlySet<string>
   readonly entries: readonly RenderEntry[]
   readonly pendingInputs: readonly (PendingSubmission | InboxState['next-step'][number])[]
   readonly lastInputTurn: number | undefined
   readonly deferCollapse: boolean
+  /** Newest loaded Turn: the only Turn whose stop or failure stays open. */
+  readonly latestTurn: number | null
 }
 
 /** Full props of the Chat-owned flow renderer. */

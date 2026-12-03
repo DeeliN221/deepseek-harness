@@ -29,6 +29,7 @@ jobs:
           || vars.DSH_CI_FAILOVER_WINDOWS == 'selfhosted'
           && github.event.pull_request.user.login != 'dependabot[bot]'
           && fromJSON('["self-hosted", "dsh-win-ci", "windows"]')
+          || vars.DSH_CI_FAILOVER_WINDOWS == 'hosted' && 'windows-latest'
           || 'dsh-windows-2025-16core' }}
     defaults:
       run:
@@ -58,6 +59,9 @@ jobs:
 
   # Native builds and process tests block pull requests independently of coverage.
   # Observational checks reuse the successful build and remain non-blocking.
+  # The fork has no `dsh-win-ci` pool: setting DSH_CI_FAILOVER_WINDOWS to
+  # `hosted` sends every Windows lane to GitHub-hosted windows-latest, so a
+  # pull request can actually produce the windows checks verdict.
   # Dependabot PRs are excluded from the self-hosted pool and stay queued for
   # the hosted runner.
   # Blacksmith uses 2 vCPU for file-serial native tests and 16 for coverage
@@ -70,6 +74,7 @@ jobs:
           || vars.DSH_CI_FAILOVER_WINDOWS == 'selfhosted'
           && github.event.pull_request.user.login != 'dependabot[bot]'
           && fromJSON('["self-hosted", "dsh-win-ci", "windows"]')
+          || vars.DSH_CI_FAILOVER_WINDOWS == 'hosted' && 'windows-latest'
           || 'dsh-windows-2025-16core' }}
     name: windows node 24 / build & observational
     timeout-minutes: 60
@@ -159,6 +164,7 @@ jobs:
           || vars.DSH_CI_FAILOVER_WINDOWS == 'selfhosted'
           && github.event.pull_request.user.login != 'dependabot[bot]'
           && fromJSON('["self-hosted", "dsh-win-ci", "windows"]')
+          || vars.DSH_CI_FAILOVER_WINDOWS == 'hosted' && 'windows-latest'
           || 'dsh-windows-2025-16core' }}
     name: windows node 24 / coverage
     timeout-minutes: 120
@@ -237,6 +243,7 @@ jobs:
           || vars.DSH_CI_FAILOVER_WINDOWS == 'selfhosted'
           && github.event.pull_request.user.login != 'dependabot[bot]'
           && fromJSON('["self-hosted", "dsh-win-ci", "windows"]')
+          || vars.DSH_CI_FAILOVER_WINDOWS == 'hosted' && 'windows-latest'
           || 'dsh-windows-2025-16core' }}
     name: windows node 24 / native tests
     timeout-minutes: 60

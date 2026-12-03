@@ -18,6 +18,8 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionMap {
     /** Eligible latest failed turn/end for an empty prompt, or null. */
     conversationContinuation: SessionSeq | null
+    /** Complete-history unattended recovery eligibility; admission rechecks the exact log cut. */
+    automaticRecovery: RecoveryState
     /** Persisted facts used to summarize a Session without activating it. */
     sessionListMetadata: SessionListMetadata
     /**
@@ -89,6 +91,10 @@ export type PromptContentPart =
 
 /** Complete model selection for one Session. */
 export interface ModelSelection {
+  /** Full-Agent execution, omitted for historical native LLM selections. */
+  readonly execution?: 'llm' | 'acp'
+  /** Confirmed external model caption, separate from its route id. */
+  readonly displayName?: string
   readonly provider: string
   readonly model: string
   readonly reasoningEffort?: string
@@ -291,6 +297,8 @@ export interface SessionSelectModelRequest extends ModelSelection {
 
 /** Accepted model selection after Host resolution. */
 export interface SessionSelectModelValue {
+  /** New fixed-engine Session created for a cross-engine selection. */
+  readonly sessionId?: SessionId
   readonly selected: ModelSelection
 }
 
@@ -320,6 +328,24 @@ export interface SessionForkValue {
   readonly sessionId: SessionId
 }
 
+declare module '@deepseek-ai/dsh-session/types' {
+  interface SessionEventMap {
+    /** Explicit operator stop revokes unattended recovery, including while the Agent is idle. */
+    'recovery/revoked': { readonly reason: 'user' }
+    /** Accepted wake of existing durable input; no synthetic message is inserted. */
+    'recovery/queued': { readonly requestId: SessionRequestId; readonly endingSeq: number }
+  }
+}
+
+/** Durable facts used to admit unattended empty continuation. */
+export interface RecoveryState {
+  readonly candidate: { readonly endingSeq: number; readonly time: number; readonly kind: 'interrupted' | 'transport' } | null
+  readonly admitted: boolean
+  readonly protected: boolean
+  readonly goalBlocked: boolean
+  readonly humanSeq: number
+}
+
 /** Session prompt request. */
 export interface SessionPromptRequest {
   /** Client-minted identity persisted on the accepted inbox input, including empty continuation. */
@@ -329,6 +355,13 @@ export interface SessionPromptRequest {
   /** Non-whitespace text or attachments; an empty array continues an eligible failed idle Session. */
   readonly content: readonly PromptContentPart[]
   readonly clientTimeZone?: string
+  /** Orchestration preference captured by this submission; omitted means off. */
+  readonly asyncDispatch?: boolean
+  /** Unattended empty continuation, conditional on an unchanged log and eligible interruption. */
+  readonly recovery?: {
+    readonly endingSeq: number
+    readonly throughSeq: number
+  }
 }
 
 /** Receipt after one prompt enters the target Agent inbox. */
@@ -365,6 +398,8 @@ export interface SessionUpdateQueueValue {
 /** Active-turn cancellation request. */
 export interface SessionCancelRequest {
   readonly sessionId: SessionId
+  /** Also cancel this Session's jobs and interrupt every subagent descendant. */
+  readonly cascade?: boolean
 }
 
 /** Receipt after cancellation is admitted to the live Agent. */
@@ -397,7 +432,7 @@ declare module '@deepseek-ai/dsh-llm' {
      * caller that submitted the prompt. `principal` is written only for a
      * caller other than the owner, so an absent `principal` means the owner.
      */
-    'user-rpc': { kind: 'user'; rpcId: SessionRequestId; clientTimeZone?: string; principal?: Principal }
+    'user-rpc': { kind: 'user'; rpcId: SessionRequestId; clientTimeZone?: string; principal?: Principal; asyncDispatch?: boolean }
     /** Empty retry user message with browser prompt correlation and caller metadata. */
     'retry-rpc': { kind: 'retry'; rpcId: SessionRequestId; clientTimeZone?: string; principal?: Principal }
   }
@@ -469,7 +504,34 @@ export interface SessionWireEvent {
   readonly surfaceOp?: JsonValue
 }
 
-/** One message-aligned backwards-history request. */
+/** Default and maximum durable event counts returned by one history page. */
+export const DEFAULT_MAX_HISTORY_EVENTS = 2_000
+export const MAX_HISTORY_PAGE_EVENTS = 5_000
+
+/**
+ * Opening history window a `session.follow` request gets when it omits the
+ * window fields. It is deliberately much smaller than a paging request: first
+ * paint only needs the tail the Client renders, while `loadOlder` keeps the
+ * full 2000-event page. The Host deployment policy may replace these numbers
+ * through `historyOpeningWindow` without rebuilding the Client.
+ */
+export const DEFAULT_FOLLOW_WINDOW = {
+  maxEvents: 500,
+  maxMessages: 200,
+  turnWindow: { minMessages: 20, minTurns: 1 },
+} as const
+
+/** Opening history window after Host configuration resolution. */
+export interface SessionFollowWindow {
+  readonly maxEvents: number
+  readonly maxMessages: number
+  readonly turnWindow: {
+    readonly minMessages: number
+    readonly minTurns: number
+  }
+}
+
+/** One event-bounded backwards-history request. */
 export interface SessionPageRequest {
   readonly address: SessionAddress
   /**
@@ -478,8 +540,10 @@ export interface SessionPageRequest {
    */
   readonly throughSeq?: number
   readonly beforeSeq?: number
+  /** Hard maximum number of durable events in this page; bounded by MAX_HISTORY_PAGE_EVENTS. */
+  readonly maxEvents?: number
   readonly maxMessages?: number
-  /** Stop at a Turn start after both minima, unless maxMessages or history exhaustion wins. */
+  /** Stop at the first Turn start after both minima; if history ends first, use the message-minimum tail cut unless a page limit wins. */
   readonly turnWindow?: {
     /** Minimum append-origin user/assistant messages; must not exceed maxMessages. */
     readonly minMessages: number
@@ -489,12 +553,20 @@ export interface SessionPageRequest {
 }
 
 /** One live event request for a durable Session address. */
-export interface SessionFollowRequest extends Pick<SessionPageRequest, 'maxMessages' | 'turnWindow'> {
+export interface SessionFollowRequest extends Pick<SessionPageRequest, 'maxEvents' | 'maxMessages' | 'turnWindow'> {
   readonly address: SessionAddress
   /** Request background activation; omission leaves the read passive. */
   readonly activate?: boolean
   /** Include process-local assistant presentation frames for the Web client. */
   readonly assistantStream?: true
+  /**
+   * Highest event seq the caller already applied. A Host that can prove the log
+   * tail from here is replayable answers with those events only and marks the
+   * snapshot `resumed`; otherwise it answers a bounded full window marked
+   * `reset`. A cursor ahead of the log is rejected as `gateway/bad-request`.
+   * Omission keeps the plain full-window opening.
+   */
+  readonly afterSeq?: number
 }
 
 /** One active assistant attempt in a reconnect opening snapshot. */
@@ -565,6 +637,10 @@ export type SessionFollowFrame =
     readonly hasMore: boolean
     readonly projections: SessionProjectionBaseline
     readonly assistantStream?: SessionAssistantStreamBaseline
+    /** Present only when `records` are exactly the events strictly after the request's `afterSeq`. */
+    readonly resumed?: true
+    /** Present only when a resume was requested but could not be honoured, so `records` is a fresh window. */
+    readonly reset?: true
   }
   | SessionEventEntry
   | { readonly type: 'assistant-stream'; readonly frame: SessionAssistantStreamFrame }

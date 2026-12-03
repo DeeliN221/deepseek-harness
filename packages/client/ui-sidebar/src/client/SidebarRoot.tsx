@@ -5,13 +5,16 @@
  * while the sliding column (AppFrame grid tracks) clips it — nothing reflows
  * mid-slide. At settle the wide-only content unmounts and the upper
  * controls enter the 56px rail from the same horizontal offset (one icon each,
- * same top-down order) on one fade that ends with the slide. The bottom-pinned
- * settings control only fades. The workspace/session browsing region between
- * global panel rows and the foot is the `sidebar.workspaces` registrant's,
- * and the foot holds `sidebar.settings` plus `sidebar.footer.action`; the shell
- * hands them the wide flag (plus an expand request callback for the browser).
- * Through the browser's hookContext, the shell also hands it the scroller hook
- * that continues wheel scrolling over the sidebar viewport into its list.
+ * same top-down order) on one fade that ends with the slide. Settings and
+ * footer actions stay mounted off-screen (parkedSeats) while the strip's
+ * resident tools drive their triggers, so their own providers keep their
+ * dialog, account and achievement state. The workspace/session browsing region
+ * between the global panel row and the foot is the `sidebar.workspaces`
+ * registrant's — and, on the 智能体团队 view, the `sidebar.teams` registrant's;
+ * the shell hands both the wide flag (plus an expand request callback for the
+ * browser). Through the browser's hookContext, the shell also hands it the
+ * scroller hook that continues wheel scrolling over the sidebar viewport into
+ * its list.
  *
  * The column also owns whether the scroll regions nested in it draw a
  * scrollbar at all: the shell tracks the pointer and rebinds ui-theme's
@@ -21,16 +24,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import {
-  FishLogo, IconAppsAddOutlineRegular, IconNewChatOutlineMedium, IconNewChatOutlineRegular,
-  IconPanelLeftOutlineRegular, IconPinFillRegular, focusWithoutRing, isBehindModal, isDarwinDesktop, Menu, ShortcutKeys, Toast,
-  Tooltip, useModalLayer, writeClipboard,
+  focusWithoutRing, IconPanelLeftOutlineRegular,
+  isBehindModal, isDarwinDesktop, Tooltip, useModalLayer,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsRenderFactories, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
-  SidebarPanelActionsOwnerProps, SidebarPanelMetadata, SidebarRootComponentProps, SidebarRootInjected, SidebarSectionHookContext,
-  SidebarSectionOwnerProps,
+  SidebarPanelMetadata, SidebarRootComponentProps, SidebarSectionHookContext,
 } from './contract/slots.ts'
 import { FIXED_PANEL_ID } from './panel-pins.ts'
+import { splitToolPanels } from './panel-order.ts'
+import { NavGlyph } from './nav-icons.tsx'
 import { createScrollHandoff } from './scroll-handoff.ts'
 import css from './SidebarRoot.module.css'
 
@@ -45,104 +47,6 @@ const COLLAPSE_SETTLE_MS = 150
  */
 const SCROLLBAR_LINGER_MS = 2000
 
-/** Format complete-build metadata for the local brand badge. */
-function localBuildVersion(): string | undefined {
-  const version = process.env.DSH_CLIENT_VERSION
-  if (version === undefined) return undefined
-  const commit = process.env.DSH_CLIENT_COMMIT_HASH
-  return version
-    + (commit === undefined ? '' : `-${commit}`)
-    + (process.env.DSH_CLIENT_GIT_DIRTY === 'true' ? '-dirty' : '')
-}
-
-type PanelRowProps =
-  Pick<SidebarPanelMetadata, 'id' | 'label'>
-  & Pick<SidebarSectionOwnerProps, 'wide'>
-  & Pick<PropsRuntime<'sidebar'>, 'usePanelInfo'>
-  & Pick<InjectFace<SidebarRootInjected>, 'selectPanel' | 'trackEntryClick' | 'setPinned'>
-  & { readonly unpinLabel: string; readonly unpinTooltip: string; readonly canUnpin: boolean }
-  & PropsRenderFactories
-
-/** Analytics category of an official panel; other panels are never reported. */
-function officialEntry(id: string): 'plugin' | 'cron' | undefined {
-  if (id === 'plugins') return 'plugin'
-  return id === 'schedules' ? 'cron' : undefined
-}
-
-/** Each panel row subscribes only to its own selection state. */
-function PanelRow({
-  id, label, wide, unpinLabel, unpinTooltip, canUnpin, usePanelInfo, selectPanel, setPinned, trackEntryClick, renderFactorySlot,
-}: PanelRowProps) {
-  const active = usePanelInfo(info => info.activePanelId === id)
-  return (
-    <div className={clsx(css.panelEntry, wide && css.panelEntryWide, active && css.panelEntryActive)}>
-      <Tooltip label={label} delayMs={500} disabled={wide}>
-        <button
-          type="button"
-          className={css.panelRow}
-          aria-label={label}
-          aria-current={active ? 'page' : undefined}
-          onClick={() => {
-            const entry = officialEntry(id)
-            if (entry !== undefined) trackEntryClick({ menu_name: entry, position: 'sidebar' })
-            selectPanel(id)
-          }}
-        >
-          <span className={css.panelGlyph} aria-hidden="true">
-            {renderFactorySlot('sidebar.panel.icon', { id, size: wide ? 16 : 18, active })}
-          </span>
-          {wide && (
-            <span className={clsx(css.panelTitle, css.wide)}>
-              {label}
-            </span>
-          )}
-        </button>
-      </Tooltip>
-      {wide && canUnpin && <Tooltip label={unpinTooltip} side="bottom" align="end" delayMs={500} portal>
-        <button type="button" className={css.panelUnpin} aria-label={unpinLabel} onClick={(event) => {
-          // Unpin is rendered only while this navigation also renders More.
-          const navigation = event.currentTarget.closest('nav') as HTMLElement
-          const more = navigation.querySelector('button[aria-haspopup="menu"]') as HTMLButtonElement
-          focusWithoutRing(more)
-          setPinned(id, false)
-        }}>
-          <IconPinFillRegular size={14} />
-        </button>
-      </Tooltip>}
-    </div>
-  )
-}
-
-type PanelMoreMenuProps =
-  Pick<SidebarSectionOwnerProps, 'wide'>
-  & Omit<SidebarPanelActionsOwnerProps, 'onDismiss'>
-  & PropsRenderSlots<'sidebar.panellist.actions'>
-  & Pick<InjectFace<SidebarRootInjected>, 'trackEntryClick'>
-  & { readonly label: string }
-
-/** The panel list's More launcher: a panel-row button whose menu rows come from `sidebar.panellist.actions`. */
-function PanelMoreMenu({ wide, label, entries, onOpen, onPinnedChange, trackEntryClick, renderSlot }: PanelMoreMenuProps) {
-  const [open, setOpen] = useState(false)
-  const onDismiss = (): void => { setOpen(false) }
-  return (
-    <Menu open={open} onClose={onDismiss} portal autoFocus className={css.moreAnchor} listClassName={css.moreMenu}
-      anchor={(
-        <Tooltip label={label} delayMs={500} disabled={wide}>
-          <button type="button" className={css.panelRow} aria-label={label} aria-haspopup="menu" aria-expanded={open}
-            onClick={() => {
-              trackEntryClick({ menu_name: 'more', position: 'sidebar' })
-              setOpen(value => !value)
-            }}>
-            <span className={css.panelGlyph} aria-hidden="true"><IconAppsAddOutlineRegular size={wide ? 16 : 18} /></span>
-            {wide && <span className={clsx(css.panelTitle, css.wide)}>{label}</span>}
-          </button>
-        </Tooltip>
-      )}>
-      {renderSlot('sidebar.panellist.actions', { entries, onOpen, onPinnedChange, onDismiss })}
-    </Menu>
-  )
-}
-
 /**
  * Render the sidebar column shell.
  * @param props - composed slot props (runtime share + injected callbacks, contract/slots.ts).
@@ -152,15 +56,14 @@ export function SidebarRoot({
   collapsed,
   width,
   drawer,
-  startSession,
   toggleSidebar,
   selectPanel,
-  setPinned,
   trackEntryClick,
   useRemoteAccess,
   usePanels,
-  useEntryPins,
-  useEntryActions,
+  useSettingsSeats,
+  useFooterActions,
+  useWorkspacesSeats,
   useShortcuts,
   usePanelInfo,
   t,
@@ -168,13 +71,46 @@ export function SidebarRoot({
   renderFactorySlot,
 }: SidebarRootComponentProps) {
   const panels = usePanels(snapshot => snapshot)
-  const unpinned = useEntryPins(ids => ids)
   const activePanelId = usePanelInfo(info => info.activePanelId)
-  const hasEntryActions = useEntryActions(registered => registered)
+  const pluginsPanel = panels.find(({ id }) => id === FIXED_PANEL_ID)
+  // Logo row, left to right: 「成就」→「上下文洞察」→ 插件 tab → 工具行 → 折叠按钮.
+  // 前两个是常驻入口（不随工具行滚动），排在插件 tab 左侧；工具行只放其余
+  // 面板入口，按注册顺序跟在插件 tab 后面。「成就」不是面板而是 parked 的
+  // 页脚动作代理（hasFooterAction），所以它不出现在 splitToolPanels 里。
+  const { lead: leadPanels, rest: restPanels } = splitToolPanels(panels)
+  // 设置/成就的常驻入口只在座位真有注册者时才渲染（槽订阅的布尔快照），
+  // 设置还额外跟随访问快照——工具行绝不出现点不到东西的图标。
+  const canSettings = useRemoteAccess('settings/describe')
+  const hasSettingsSeat = useSettingsSeats(occupied => occupied)
+  const hasFooterAction = useFooterActions(occupied => occupied)
+  // 宽栏时设置齿轮交给工作区段头（段头就在它旁边，顶部行因此少一枚入口），
+  // 段头不存在时仍留在工具行。
+  const hasWorkspacesSeat = useWorkspacesSeats(occupied => occupied)
+  const toolsRef = useRef<HTMLElement | null>(null)
+  const [toolsOverflow, setToolsOverflow] = useState<'none' | 'start' | 'end' | 'both'>('none')
+  useEffect(() => {
+    const node = toolsRef.current
+    if (node === null || typeof ResizeObserver === 'undefined') return
+    const update = (): void => {
+      const vertical = node.getAttribute('data-wide') === 'false'
+      const start = vertical ? node.scrollTop : node.scrollLeft
+      const size = vertical ? node.clientHeight : node.clientWidth
+      const total = vertical ? node.scrollHeight : node.scrollWidth
+      const before = start > 1
+      const after = start + size < total - 1
+      setToolsOverflow(before && after ? 'both' : before ? 'start' : after ? 'end' : 'none')
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(node)
+    for (const child of Array.from(node.children)) observer.observe(child)
+    node.addEventListener('scroll', update, { passive: true })
+    return () => {
+      observer.disconnect()
+      node.removeEventListener('scroll', update)
+    }
+  }, [canSettings, hasFooterAction, hasSettingsSeat, panels, width])
   const shortcut = useShortcuts(rows => rows.find(row => row.id === 'sidebar.left.toggle'))
-  const newShortcut = useShortcuts(rows => rows.find(row => row.id === 'session.new'))
-  // A page whose access snapshot excludes starting a Session offers no New Session affordance.
-  const canStartSession = useRemoteAccess('session/create')
   const toggleLabel = collapsed ? t('toggle.open') : t('toggle.collapse')
   // Wide content stays mounted while the collapse animates (fading via
   // .collapsed .wide), unmounts at settle, and remounts right away on expand.
@@ -191,11 +127,6 @@ export function SidebarRoot({
   const sectionHookContext = useMemo<SidebarSectionHookContext>(
     () => ({ useSectionScroller: scrollHandoff.useSectionScroller }), [scrollHandoff],
   )
-  // The Windows titlebar hosts the New Session controls while the sidebar is collapsed.
-  const openNewSession = (): void => {
-    trackEntryClick({ menu_name: 'new_session', position: windowsTitlebar && collapsed ? 'titlebar' : 'sidebar' })
-    startSession()
-  }
   // The Windows caption menus occupy the strip to the right of these controls
   // (that is what --dsh-windows-menu-start reserves), so a right-side bubble
   // lands under their text. Below the caption is the only clear side.
@@ -216,7 +147,17 @@ export function SidebarRoot({
   // hide rather than restarting from a hidden bar.
   const column = useRef<HTMLDivElement>(null)
   const sidebarFocus = useRef<Element | null>(null)
-  useModalLayer(column, drawer && !collapsed, toggleSidebar)
+  const [coveredBySettings, setCoveredBySettings] = useState(false)
+  useLayoutEffect(() => {
+    const document = column.current?.ownerDocument
+    if (document === undefined) return
+    const update = (): void => { setCoveredBySettings(document.querySelector('[data-shortcut-modal="settings"][role="dialog"][aria-modal="true"]') !== null) }
+    update()
+    const observer = new MutationObserver(update)
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['role', 'aria-modal', 'data-shortcut-modal'] })
+    return () => { observer.disconnect() }
+  }, [])
+  useModalLayer(column, drawer && !collapsed && !coveredBySettings, toggleSidebar)
   useLayoutEffect(() => {
     if (!collapsed) return
     const controlled = sidebarFocus.current?.getAttribute('aria-controls')?.split(/\s+/) ?? []
@@ -265,18 +206,6 @@ export function SidebarRoot({
     }
   }, [pointerInside])
 
-  const buildVersion = localBuildVersion()
-  // The local-build fallbacks copy the badge text; the brand button below
-  // skips New Session for clicks inside them. The click still bubbles, so
-  // document-level outside-click listeners see it.
-  // Each successful copy bumps the key so a repeated copy replays the toast.
-  const [copiedToast, setCopiedToast] = useState<number | null>(null)
-  const copyVersion = (version: string) => (): void => {
-    void writeClipboard(version).then((ok) => {
-      if (ok) setCopiedToast(seq => (seq ?? 0) + 1)
-    })
-  }
-
   const darwinDesktop = isDarwinDesktop()
   // Rail resting state is the whale mark; hovering swaps in the panel icon
   // (the expand affordance, figma sidebar-hover flow). Expanded it is a plain
@@ -292,16 +221,196 @@ export function SidebarRoot({
         aria-keyshortcuts={shortcut?.aria}
         onClick={() => { toggleSidebar() }}
       >
-        {!wide && !windowsTitlebar && (
-          <span className={css.railMark} aria-hidden="true">
-            {renderSlot('sidebar.brand.mark', { size: 24 }, { fallback: <FishLogo size={24} /> })}
-          </span>
-        )}
         {/* Rail icons render at 18 (figma rail spec); expanded keeps the glyph-native sizes. */}
         <IconPanelLeftOutlineRegular className={css.panelIcon} size={wide || windowsTitlebar ? 16 : 18} />
         {!wide && renderSlot('sidebar.toggle.badge', {})}
       </button>
     </Tooltip>
+  )
+
+  // Ambient glyph motion pauses while the page is hidden, and a pointerdown
+  // (mouse, pen or touch) tags the pressed button for one full feedback run —
+  // touch has no hover, so `:active` alone would cut the gesture short.
+  useEffect(() => {
+    const onVisibility = (): void => {
+      column.current?.classList.toggle('nav-idle-paused', document.hidden)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    onVisibility()
+    return () => { document.removeEventListener('visibilitychange', onVisibility) }
+  }, [])
+  useEffect(() => {
+    const timers = new Set<number>()
+    const onPointerDown = (event: PointerEvent): void => {
+      const button = (event.target as Element | null)?.closest('button[aria-label]')
+      if (button === null || button === undefined) return
+      button.setAttribute('data-nav-tap', '')
+      const timer = window.setTimeout(() => {
+        button.removeAttribute('data-nav-tap')
+        timers.delete(timer)
+      }, 700)
+      timers.add(timer)
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      for (const timer of timers) window.clearTimeout(timer)
+    }
+  }, [])
+
+  // 设置与成就的座位保持挂载但移出可视流（parkedSeats）：SettingsRoot 的
+  // 对话框、AccountMenu 的登录态与成就浮层都由它们自己持有，工具行只代理
+  // 点一下它们的触发按钮，绝不为了「看起来常驻」把座位搬到工具行里重挂载。
+  const parked = useRef<HTMLDivElement>(null)
+  /**
+   * Click the trigger of one parked seat.
+   * @param seat - slot key of the parked seat.
+   * @param labels - candidate names for a list seat; a single-seat hole needs none.
+   */
+  const clickParked = (seat: 'sidebar.settings' | 'sidebar.footer.action', labels: readonly string[]): void => {
+    const scope = parked.current?.querySelector<HTMLElement>(`[data-slot="${seat}"]`)
+    const buttons = [...(scope?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+    const named = buttons.find((button) => {
+      const name = button.getAttribute('aria-label') || button.textContent || ''
+      return labels.some(label => name.toLocaleLowerCase().includes(label.toLocaleLowerCase()))
+    })
+    // 单座槽（设置）只有一个触发器；列表槽（页脚动作）可能有多个，按名字定位，
+    // 仅当只剩一个时才回退到它，避免点开别人的动作。
+    const target = named ?? (buttons.length === 1 ? buttons[0] : undefined)
+    target?.click()
+  }
+
+  /**
+   * One global-panel entry. The same markup serves the resident lead group and
+   * the scrollable strip, so selection state, keyboard order and the focus
+   * reveal cannot drift between the two rows.
+   * @param panel - registered panel identity and its resolved label.
+   * @returns the panel's launcher button.
+   */
+  const panelButton = ({ id, label }: SidebarPanelMetadata) => (
+    <button
+      key={id}
+      type="button"
+      className={clsx('dshsn-icon', activePanelId === id && 'dshsn-iconOn')}
+      aria-label={label}
+      aria-current={activePanelId === id ? 'page' : undefined}
+      data-dshsn-panel={id}
+      onFocus={(event) => { event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }}
+      onClick={() => { selectPanel(id) }}
+    >
+      <span className="dshsn-glyph" aria-hidden="true">
+        {renderFactorySlot('sidebar.panel.icon', { id, size: 16, active: activePanelId === id })}
+      </span>
+    </button>
+  )
+
+  // 插件 tab 左侧的两个常驻入口：成就（parked 页脚动作代理）+ 上下文洞察。
+  // 两者都不进下面的滚动画廊，窄屏时也不会被插件 tab 挤走。
+  const leadTools = (hasFooterAction || leadPanels.length > 0) && (
+    <div className="dshsn-lead">
+      {hasFooterAction && (
+        <Tooltip label={t('tools.achievements')} delayMs={400} side="bottom">
+          <button
+            type="button"
+            className="dshsn-icon"
+            aria-label={t('tools.achievements')}
+            data-dshsn-tool="achievements"
+            onFocus={(event) => { event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }}
+            onClick={() => { clickParked('sidebar.footer.action', [t('tools.achievements'), '成就']) }}
+          >
+            <span className="dshsn-glyph" aria-hidden="true">
+              <NavGlyph name="achievements" size={16} />
+            </span>
+          </button>
+        </Tooltip>
+      )}
+      {leadPanels.map(panelButton)}
+    </div>
+  )
+
+  // 工作区 / 智能体团队: one segmented control where the section header used to
+  // be. The choice drives both the main view and the region below, and it
+  // survives a reload through localStorage.
+  const VIEW_KEY = 'dsh-sidebar-view'
+  const [sidebarView, setSidebarView] = useState<'workspace' | 'team'>(() => {
+    try { return window.localStorage.getItem(VIEW_KEY) === 'team' ? 'team' : 'workspace' } catch { return 'workspace' }
+  })
+  useEffect(() => {
+    try { window.localStorage.setItem(VIEW_KEY, sidebarView) } catch { /* private mode: keep the session state */ }
+  }, [sidebarView])
+  // 智能体团队是侧栏自己的区域视图（`sidebar.teams`），不再把 bot-team 面板
+  // 塞进主区域：切过去时主区域保持当前会话；切回工作区才退回会话视图。
+  const chooseView = (next: 'workspace' | 'team'): void => {
+    setSidebarView(next)
+    if (next === 'workspace' && activePanelId != null) selectPanel(null)
+  }
+  // 设置齿轮：座位永远停在 parkedSeats 里（对话框与账号状态跟着它），这里只做代理。
+  // 宽栏且工作区段头在场时把它交给段头渲染，否则留在工具行（折叠 rail、团队视图、
+  // 以及没有段头承载的部署）。
+  const settingsTool = canSettings && hasSettingsSeat
+    ? (
+      <Tooltip label={t('tools.settings')} delayMs={400} side="bottom">
+        <button
+          type="button"
+          className="dshsn-icon"
+          aria-label={t('tools.settings')}
+          data-dshsn-tool="settings"
+          onClick={() => { clickParked('sidebar.settings', []) }}
+        >
+          <span className="dshsn-glyph" aria-hidden="true">
+            <NavGlyph name="settings" size={16} />
+          </span>
+        </button>
+      </Tooltip>
+    )
+    : null
+  const settingsInSectionHeader = settingsTool !== null && wide
+    && sidebarView === 'workspace' && hasWorkspacesSeat
+
+  // The scrollable strip behind the Plugins launcher: the remaining tools, plus
+  // the settings gear while its section-header seat is not carrying it. The tab
+  // row is built separately (below).
+  const toolsNav = (
+    <div
+      className="dshsn-toolsWrap"
+      data-overflow={toolsOverflow}
+      data-wide={wide ? 'true' : 'false'}
+    >
+      <nav
+        ref={toolsRef}
+        className="dshsn-tools"
+        aria-label={t('panels.label')}
+        data-wide={wide ? 'true' : 'false'}
+      >
+        {restPanels.map(panelButton)}
+        {settingsInSectionHeader ? null : settingsTool}
+      </nav>
+    </div>
+  )
+
+  const viewSwitch = (
+    <div className="dshsn-switch" role="tablist" aria-label={t('tabs.label')}>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={sidebarView === 'workspace'}
+        className={clsx('dshsn-switchOption', sidebarView === 'workspace' && 'dshsn-switchOn')}
+        data-dshsn-view="workspace"
+        onClick={() => { chooseView('workspace') }}
+      >
+        {t('tabs.workspace')}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={sidebarView === 'team'}
+        className={clsx('dshsn-switchOption', sidebarView === 'team' && 'dshsn-switchOn')}
+        data-dshsn-view="team"
+        onClick={() => { chooseView('team') }}
+      >
+        {t('tabs.team')}
+      </button>
+    </div>
   )
 
   return (
@@ -324,88 +433,63 @@ export function SidebarRoot({
       }}
       onPointerLeave={() => { armLinger() }}
     >
-      {/* macOS hiddenInset titlebar: the strip shares the row with the
-          traffic lights and keeps the toggle at the sidebar's top-right. */}
-      {darwinDesktop && <div className={css.topStrip} data-window-drag>{toggle}</div>}
-      <div className={css.logoRow} data-window-drag>
-        {/* Expanded, the brand doubles as a New Session shortcut while the
-            access snapshot allows `session/create` — except on
-            macOS, where it stays part of the logo row's window-drag surface
-            (the drag-row controls rule would subtract a button);
-            the collapsed rail's logo is the expand toggle below instead.
-            Mouse clicks on the local-build fallbacks copy the version instead. */}
-        {wide && (() => {
-          const identity = (
-            <span className={css.brandIdentity} aria-hidden="true">
-              <span className={css.brandMark}>
-                {renderSlot('sidebar.brand.mark', { size: 24 }, {
-                  fallback: buildVersion === undefined
-                    ? <FishLogo size={24} />
-                    : <span className={css.copyVersion} data-copy-version onClick={copyVersion(buildVersion)}><FishLogo size={24} /></span>,
-                })}
-              </span>
-              <span className={css.brandName}>
-                {renderSlot('sidebar.brand.name', {}, {
-                  fallback: buildVersion === undefined
-                    ? <span className={css.fallbackBrandName}>{t('brand.localBuild')}</span>
-                    : (
-                      <span className={clsx(css.localBuildBrand, css.copyVersion)} data-copy-version onClick={copyVersion(buildVersion)}>
-                        <span className={css.localBuildTitle}>{t('brand.localBuild')}</span>
-                        <span className={css.buildVersion}>{buildVersion}</span>
-                      </span>
-                    ),
-                })}
-              </span>
-            </span>
+      {/* macOS hiddenInset titlebar: retain traffic-light clearance and the collapsed toggle. */}
+      {darwinDesktop && <div className={css.topStrip} data-window-drag>{!wide && toggle}</div>}
+      {/* Logo row order (2026-11-30): 成就 → 上下文洞察 → 插件 tab → 工具行 → 折叠。
+          The arrow-key walk spans the whole row (not just the strip) so the
+          resident lead buttons stay reachable from the keyboard. */}
+      <div
+        className={css.logoRow}
+        data-window-drag
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+          const buttons = Array.from(
+            event.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-dshsn-panel]'),
           )
-          return darwinDesktop || !canStartSession
-            ? <span className={clsx(css.brand, css.wide)}>{identity}</span>
-            : (
-              <button
-                type="button"
-                className={clsx(css.brand, css.wide)}
-                aria-label={t('session.new.label')}
-                aria-keyshortcuts={newShortcut?.aria}
-                onClick={(event) => {
-                  if ((event.target as Element).closest('[data-copy-version]') !== null) return
-                  openNewSession()
-                }}
-              >
-                {identity}
-              </button>
-            )
-        })()}
-        {!darwinDesktop && toggle}
+          const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+          if (index < 0) return
+          const next = event.key === 'ArrowRight' ? index + 1 : index - 1
+          if (next < 0 || next >= buttons.length) return
+          event.preventDefault()
+          buttons[next]?.focus()
+        }}
+      >
+        {leadTools}
+        {pluginsPanel !== undefined && (
+          <Tooltip label={pluginsPanel.label} delayMs={500} side="bottom" portal>
+            <button
+              type="button"
+              className={clsx(css.iconButton, css.pluginsButton)}
+              data-dshsn-plugins="true"
+              aria-label={pluginsPanel.label}
+              aria-current={activePanelId === pluginsPanel.id ? 'page' : undefined}
+              onClick={() => {
+                trackEntryClick({ menu_name: 'plugin', position: 'sidebar' })
+                selectPanel(pluginsPanel.id)
+              }}
+            >
+              <span className={css.panelGlyph} aria-hidden="true">
+                {renderFactorySlot('sidebar.panel.icon', { id: pluginsPanel.id, size: 16, active: activePanelId === pluginsPanel.id })}
+              </span>
+            </button>
+          </Tooltip>
+        )}
+        {toolsNav}
+        {(!darwinDesktop || wide) && toggle}
       </div>
 
+      {/* Second row: 工作区 / Bot Team only. */}
+      {viewSwitch}
+
       {/* The label fades before the hover/focus shortcut, including on translucent backgrounds. */}
-      {canStartSession && (
-        <div className={css.newSessionRow}>
-          {renderSlot('sidebar.session.action', { wide }, {
-            children: (
-              <Tooltip label={t('session.new.label')} shortcutKeys={newShortcut?.keys} delayMs={500} side={captionTooltipSide} disabled={wide}>
-                <button
-                  type="button"
-                  className={css.newSession}
-                  aria-label={t('session.new.label')}
-                  aria-keyshortcuts={newShortcut?.aria}
-                  onClick={openNewSession}
-                >
-                  <span className={css.newSessionLabelMask}><span className={css.newSessionContent}>
-                    {wide
-                      ? <IconNewChatOutlineMedium size={14} />
-                      : <IconNewChatOutlineRegular size={windowsTitlebar ? 16 : 18} />}
-                    {wide && <span className={clsx(css.newSessionLabel, css.wide)}>{t('session.new')}</span>}
-                  </span></span>
-                  {wide && newShortcut !== undefined && newShortcut.keys.length > 0 && <span className={css.newSessionShortcut} aria-hidden="true">
-                    <ShortcutKeys keys={newShortcut.keys} />
-                  </span>}
-                </button>
-              </Tooltip>
-            ),
-          })}
-        </div>
-      )}
+
+      {/* Settings and footer actions (achievements) stay mounted in their own
+          column context, out of flow; the strip's resident tools open them
+          through their own triggers. */}
+      <div ref={parked} className={css.parkedSeats} aria-hidden="true">
+        {renderSlot('sidebar.settings', { wide })}
+        {renderSlot('sidebar.footer.action', { wide })}
+      </div>
 
       <div className={css.scrollRegion}>
         <div
@@ -413,66 +497,27 @@ export function SidebarRoot({
           className={css.scrollArea}
           data-sidebar-scrollport={wide ? '' : undefined}
         >
-          {panels.length > 0 && (
-            <nav className={css.panelList} aria-label={t('panels.label')}>
-              {panels.filter(({ id }) => id === FIXED_PANEL_ID || !hasEntryActions || !unpinned.includes(id)).map(({ id, label }) => (
-                <PanelRow
-                  key={id}
-                  id={id}
-                  label={label}
-                  wide={wide}
-                  unpinLabel={t('panels.unpin', { name: label })}
-                  unpinTooltip={t('panels.unpinTooltip')}
-                  canUnpin={hasEntryActions && id !== FIXED_PANEL_ID}
-                  setPinned={setPinned}
-                  usePanelInfo={usePanelInfo}
-                  selectPanel={selectPanel}
-                  trackEntryClick={trackEntryClick}
-                  renderFactorySlot={renderFactorySlot}
-                />
-              ))}
-              {hasEntryActions && (
-                <PanelMoreMenu
-                  wide={wide}
-                  label={t('panels.more')}
-                  entries={panels.filter(({ id }) => id !== FIXED_PANEL_ID)
-                    .map(({ id, label }) => ({ id, label, pinned: !unpinned.includes(id), active: id === activePanelId }))}
-                  onOpen={(id) => {
-                    const entry = officialEntry(id)
-                    if (entry !== undefined) trackEntryClick({ menu_name: entry, position: 'sidebar_more' })
-                    const panel = panels.find(candidate => candidate.id === id)
-                    if (panel !== undefined) selectPanel(panel.id)
-                  }}
-                  onPinnedChange={setPinned}
-                  trackEntryClick={trackEntryClick}
-                  renderSlot={renderSlot}
-                />
-              )}
-            </nav>
-          )}
-          <div className={css.regionArea}>
-            {renderSlot('sidebar.workspaces', {
-              wide,
-              expandSidebar: () => { if (collapsed) toggleSidebar() },
-            }, { hookContext: sectionHookContext })}
+          <div
+            className={clsx(css.regionArea, sidebarView === 'team' && css.regionAreaTeam)}
+            data-sidebar-view={sidebarView}
+          >
+            {sidebarView === 'workspace'
+              ? renderSlot('sidebar.workspaces', {
+                wide,
+                expandSidebar: () => { if (collapsed) toggleSidebar() },
+                // Spreading only when carried keeps the optional owner fact
+                // absent (exactOptionalPropertyTypes) instead of `undefined`.
+                ...(settingsInSectionHeader ? { headerLeading: () => settingsTool } : {}),
+              }, { hookContext: sectionHookContext })
+              : renderSlot('sidebar.teams', {
+                wide,
+                expandSidebar: () => { if (collapsed) toggleSidebar() },
+              })}
           </div>
         </div>
         <span className={css.scrollFade} aria-hidden="true" />
       </div>
 
-      {copiedToast !== null && (
-        <Toast key={copiedToast} tone="success" text={t('version.copied')} onDone={() => { setCopiedToast(null) }} />
-      )}
-
-      {/* Footer actions stack above Settings in both sidebar widths. */}
-      <div className={css.footArea}>
-        <div className={css.footerActions}>
-          {renderSlot('sidebar.footer.action', { wide })}
-        </div>
-        <div className={css.settingsArea}>
-          {renderSlot('sidebar.settings', { wide })}
-        </div>
-      </div>
     </div>
   )
 }

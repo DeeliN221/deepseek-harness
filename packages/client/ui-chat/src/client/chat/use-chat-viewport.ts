@@ -26,6 +26,8 @@ interface ViewportEvents {
   interact: () => void
   /** Any reading gesture, before paging ownership is consulted. */
   intent?: () => void
+  /** Explicit forward reading after any previous paging anchor has been released. */
+  forward?: () => void
   /** Recheck a prepared history page after an input or transition settles. */
   history?: () => void
 }
@@ -83,9 +85,6 @@ export class ChatViewport {
   private paging: PagingPosition | null = null
   private historyPrepend: PagingPosition | null = null
   private reader: FoldReader | null = null
-  private historyEdge: HTMLElement | null = null
-  private historyHeight = 0
-  private historyScrolling = new Set<EventTarget>()
   private historyPointer = false
   private historyTouch = false
   /** Rows measured before an instant close; see {@link ChatViewport.keepAboveClosing}. */
@@ -122,7 +121,6 @@ export class ChatViewport {
     const elements = { list, column, scroller, composer, spacer }
     this.elements = elements
     if (spacer !== null) spacer.style.height = ''
-    scroller.addEventListener('scroll', this.onHistoryScroll, { passive: true, capture: true })
     scroller.addEventListener('pointerdown', this.onHistoryPointerDown, { passive: true, capture: true })
     scroller.addEventListener('touchstart', this.onHistoryTouch, { passive: true, capture: true })
     for (const type of ['pointerup', 'pointercancel', 'touchend', 'touchcancel', 'transitionend', 'transitioncancel']) {
@@ -132,16 +130,14 @@ export class ChatViewport {
     scroller.addEventListener('scrollend', this.onScrollEnd, { passive: true, capture: true })
     for (const type of READING_INTENTS) scroller.addEventListener(type, this.onIntent, { passive: true, capture: true })
     if (typeof ResizeObserver !== 'undefined') {
-      this.observer = new ResizeObserver((entries) => {
+      this.observer = new ResizeObserver(() => {
         if (this.elements !== elements) return
         // Read while layout is still clean, before this callback writes room or scroll positions. Those writes
         // leave the content height unchanged, so it is also the content this frame paints.
-        if (entries.some(entry => entry.target === elements.scroller)) this.historyHeight = elements.scroller.clientHeight
         this.settledContent = elements.scroller.scrollHeight - this.spacerHeight()
         this.keepAboveClosing()
         this.reclaimBelow()
         this.invalidate()
-        this.pruneHistoryScrolling()
         this.events?.resize()
       })
       this.observer.observe(column)
@@ -158,14 +154,11 @@ export class ChatViewport {
     if (this.elements !== null) this.elements.scroller.style.overflowAnchor = ''
     this.dropClosing()
     const scroller = this.elements?.scroller
-    scroller?.removeEventListener('scroll', this.onHistoryScroll, true)
     scroller?.removeEventListener('pointerdown', this.onHistoryPointerDown, true)
     scroller?.removeEventListener('touchstart', this.onHistoryTouch, true)
     for (const type of ['pointerup', 'pointercancel', 'touchend', 'touchcancel', 'transitionend', 'transitioncancel']) {
       scroller?.ownerDocument.removeEventListener(type, this.onHistoryRelease, true)
     }
-    this.historyHeight = 0
-    this.historyScrolling.clear()
     this.historyPointer = false
     this.historyTouch = false
     this.elements?.scroller.removeEventListener('scroll', this.onScroll)
@@ -718,8 +711,11 @@ export class ChatViewport {
       anchor = row !== undefined && row.getBoundingClientRect().top < bottom ? row : rows[0] ?? null
     }
     const key = anchor?.dataset.chatAnchorKey
+    const windowAnchorKey = anchor?.dataset.chatGroupKey === undefined ? undefined
+      : anchor.querySelector<HTMLElement>('[data-chat-node-key]')?.dataset.chatNodeKey
     return anchor === null || key === undefined ? null : {
       anchorKey: key,
+      ...(windowAnchorKey === undefined ? {} : { windowAnchorKey }),
       anchorTop: anchor.getBoundingClientRect().top - viewport.top,
       scrollTop: scroller.scrollTop,
     }
@@ -792,7 +788,7 @@ export class ChatViewport {
    */
   restore(position: ChatScrollPosition): ViewportLanding | null {
     const row = this.anchor(position.anchorKey)
-    if (row !== null) return this.align(row, position.anchorTop, null)
+    if (row !== null) return this.align(row, position.anchorTop, null, position.windowAnchorKey)
     const metrics = this.metrics()
     return metrics === null ? null : this.write(position.scrollTop, metrics, null)
   }
@@ -852,8 +848,14 @@ export class ChatViewport {
   }
 
   private retain(row: HTMLElement, position?: ChatScrollPosition): PagingPosition | null {
-    const paging = this.measurePaging(row, position)
-    if (paging === null) return null
+    // The retained screen offset is measured now: a stored reading position can trail the reader by
+    // one sampling interval, and holding such an offset still would pull the transcript back to it.
+    // Only the semantic identity of the stored memory is adopted.
+    const measured = this.measurePaging(row)
+    if (measured === null) return null
+    const windowAnchorKey = position?.windowAnchorKey
+    const paging = windowAnchorKey === undefined ? measured
+      : { ...measured, position: { ...measured.position, windowAnchorKey } }
     this.retainPaging(paging)
     return paging
   }
@@ -876,6 +878,14 @@ export class ChatViewport {
    * @returns whether a paging row is retained for subsequent layout changes.
    */
   get preserving(): boolean { return this.paging !== null }
+
+  /**
+   * Read the anchor captured by the selected history consumption mode.
+   * @returns the retained position, or null when no anchor is captured.
+   */
+  historyPosition(): ChatScrollPosition | null {
+    return this.historyPrepend?.position ?? this.paging?.position ?? null
+  }
 
   /**
    * Compensate inner scrolling first, then the outer scrollport, within their actual scroll ranges.
@@ -927,7 +937,7 @@ export class ChatViewport {
     if (metrics === null) return null
     const top = row.getBoundingClientRect().top - elements.scroller.getBoundingClientRect().top
     const target = metrics.top + top - position.anchorTop
-    return this.write(target, metrics, null, { key: position.anchorKey, top })
+    return this.write(target, metrics, null, { key: position.anchorKey, top, windowAnchorKey: position.windowAnchorKey })
   }
 
   /**
@@ -951,16 +961,16 @@ export class ChatViewport {
     return landing
   }
 
-  private align(row: HTMLElement, offset: number, turn: number | null): ViewportLanding | null {
+  private align(row: HTMLElement, offset: number, turn: number | null, windowAnchorKey?: string): ViewportLanding | null {
     const metrics = this.metrics()
     if (metrics === null || this.elements === null) return null
     const top = row.getBoundingClientRect().top - this.elements.scroller.getBoundingClientRect().top
-    return this.write(metrics.top + top - offset, metrics, turn, { key: row.dataset.chatAnchorKey, top })
+    return this.write(metrics.top + top - offset, metrics, turn, { key: row.dataset.chatAnchorKey, top, windowAnchorKey })
   }
 
   private write(
     target: number, metrics: ViewportMetrics, turn: number | null,
-    anchor?: { key: string | undefined; top: number },
+    anchor?: { key: string | undefined; top: number; windowAnchorKey?: string | undefined },
   ): ViewportLanding | null {
     if (this.elements === null) return null
     const top = Math.max(0, Math.min(metrics.floor, target))
@@ -971,6 +981,7 @@ export class ChatViewport {
       turn,
       position: anchor?.key === undefined ? null : {
         anchorKey: anchor.key,
+        ...(anchor.windowAnchorKey === undefined ? {} : { windowAnchorKey: anchor.windowAnchorKey }),
         anchorTop: anchor.top - (actual - metrics.top),
         scrollTop: actual,
       },
@@ -980,54 +991,10 @@ export class ChatViewport {
   }
 
   /**
-   * Track the history control for request-distance checks.
-   * @param element - stable history control, or null when its view unmounts.
-   */
-  readonly setHistoryEdge = (element: HTMLDivElement | null): void => {
-    this.historyEdge = element
-  }
-
-  private pruneHistoryScrolling(): void {
-    for (const target of this.historyScrolling) {
-      if (!(target instanceof HTMLElement) || this.elements?.scroller.contains(target) !== true) {
-        this.historyScrolling.delete(target)
-      }
-    }
-  }
-
-  /**
-   * Confirm the actual history distance immediately before an automatic request.
-   * @returns whether the control is within two viewport heights.
-   */
-  confirmHistoryStart(): boolean {
-    const scroller = this.elements?.scroller
-    if (scroller === undefined || this.historyEdge === null || this.historyHeight <= 0) return false
-    const distance = scroller.getBoundingClientRect().top - this.historyEdge.getBoundingClientRect().bottom
-    return distance <= this.historyHeight * 2
-  }
-
-  /**
    * Expose held input to history status copy.
    * @returns whether a touch or pointer remains down.
    */
   get historyInputHeld(): boolean { return this.historyTouch || this.historyPointer }
-
-  /**
-   * Select consumption behavior from current input and motion state.
-   * @returns the blocker or positioning path for a prepared page.
-   */
-  historyConsumption(): 'motion' | 'touch' | 'pointer' | 'inner-scroll' | 'unavailable' | 'native' | 'preserve' | 'prepend' {
-    const elements = this.elements
-    if (elements === null) return 'unavailable'
-    if (this.historyTouch) return 'touch'
-    if (this.historyScrolling.size > 0
-      && (this.historyScrolling.size !== 1 || !this.historyScrolling.has(elements.scroller))) return 'inner-scroll'
-    if (this.motion.active() || this.reader?.follow.animating) return 'motion'
-    if (this.historyPointer) return 'pointer'
-    if (this.historyScrolling.size === 0) return elements.scroller.scrollTop <= 0.5 ? 'prepend' : 'preserve'
-    if (this.preserving || typeof CSS === 'undefined' || !CSS.supports('overflow-anchor', 'auto')) return 'unavailable'
-    return elements.scroller.scrollTop <= 0.5 ? 'prepend' : 'native'
-  }
 
   /**
    * Capture one top-edge prepend anchor without acquiring continuous scroll ownership.
@@ -1053,13 +1020,6 @@ export class ChatViewport {
     return paging === null ? null : this.applyPaging(paging)
   }
 
-  private readonly onHistoryScroll = (event: Event): void => {
-    if (event.target === this.elements?.scroller || event.target instanceof HTMLElement
-      && event.target.hasAttribute('data-step-process-body')) {
-      this.historyScrolling.add(event.target)
-    }
-  }
-
   private readonly onHistoryPointerDown = (): void => {
     this.historyPointer = true
     this.events?.history?.()
@@ -1080,7 +1040,20 @@ export class ChatViewport {
     if (this.elements === null || event.target !== this.elements.scroller) return
     if (this.observation.landing !== null && this.elements.scroller.scrollTop === this.observation.top) return
     this.invalidate()
+    // A one-shot prepend anchor captured before the page commits drifts with the reader as well:
+    // its correction must compensate the mounted page, not the distance the reader covered while
+    // waiting for it.
+    const rebasedPrepend = this.rebaseAnchor(this.historyPrepend)
+    if (rebasedPrepend !== null) this.historyPrepend = rebasedPrepend
     if (this.paging !== null) {
+      // A delivered offset this view did not write re-bases the retained anchor onto the reader's
+      // position: its own writes are recognised by the acknowledged observation, while every other
+      // delivery — the reader's scroll or the browser's own scroll anchoring — is the offset the
+      // reader actually sees. The compensation of a later size observation then starts there
+      // instead of writing back the offset captured before the movement. Re-basing happens only on
+      // delivery, so a size observation that runs before the movement is delivered still
+      // compensates it.
+      this.rebasePaging()
       this.events?.resize()
       return
     }
@@ -1088,8 +1061,38 @@ export class ChatViewport {
     if (scroll !== null) this.events?.scroll(scroll)
   }
 
+  /**
+   * Move a retained paging anchor onto the position the reader moved it to.
+   * The anchored row keeps the screen offset it has now; content growth and later layout changes
+   * then compensate from that offset, so the reader is never pulled back to a stale one.
+   */
+  private rebasePaging(): void {
+    const rebased = this.rebaseAnchor(this.paging)
+    if (rebased !== null) this.paging = rebased
+  }
+
+  /**
+   * Re-base one anchor onto its row's current screen offset, keeping both container offsets.
+   * @param paging - retained anchor whose stored offset is stale.
+   * @returns the anchor measured now, or null when its row left this view.
+   */
+  private rebaseAnchor(paging: PagingPosition | null): PagingPosition | null {
+    const elements = this.elements
+    if (elements === null || paging === null || !elements.list.contains(paging.row)) return null
+    const top = paging.row.getBoundingClientRect().top
+    const group = paging.group
+    return {
+      row: paging.row,
+      group: group === null ? null : { ...group, top: top - group.body.getBoundingClientRect().top },
+      position: {
+        ...paging.position,
+        anchorTop: top - elements.scroller.getBoundingClientRect().top,
+        scrollTop: elements.scroller.scrollTop,
+      },
+    }
+  }
+
   private readonly onScrollEnd = (event: Event): void => {
-    if (event.target !== null) this.historyScrolling.delete(event.target)
     this.events?.history?.()
     if (event.target === this.elements?.scroller) {
       this.events?.scrollEnd(true)
@@ -1103,9 +1106,17 @@ export class ChatViewport {
       if (event.type === 'keydown' && (!(event instanceof KeyboardEvent) || !SCROLL_KEYS.has(event.key))) return
     }
     this.events?.intent?.()
-    if (this.paging === null) return
-    this.stopPreserving()
-    this.events?.interact()
+    if (this.paging !== null) {
+      this.stopPreserving()
+      this.events?.interact()
+    }
+    const forward = event instanceof WheelEvent ? event.deltaY > 0 && !event.ctrlKey
+      : event instanceof KeyboardEvent && (['ArrowDown', 'PageDown', 'End'].includes(event.key)
+        || (event.key === ' ' && !event.shiftKey))
+    if (!forward) return
+    const body = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-step-process-body]') : null
+    if (body !== null && body.scrollTop < body.scrollHeight - body.clientHeight - 1) return
+    this.events?.forward?.()
   }
 }
 

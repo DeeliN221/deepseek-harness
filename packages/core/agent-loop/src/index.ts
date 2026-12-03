@@ -13,6 +13,8 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type {
   Agent,
   AgentFactory,
+  AgentDriver,
+  AgentExecution,
   AgentHandle,
   AgentOptions,
   AgentSetup,
@@ -23,7 +25,8 @@ import type {
   ModelSelectionProjectionState,
   InboxState,
 } from '@deepseek-ai/dsh-agent'
-import { modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
+import { agentEvents, modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
+import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
 import { errorChain, type ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { interruptedTurnClosers, SessionLogOffset, SessionPreparation } from '@deepseek-ai/dsh-session'
 import type { Session, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
@@ -296,6 +299,7 @@ export class AgentLoop extends Service implements AgentFactory {
     agents: z.array(z.object({
       id: z.string().required(),
       sessionId: z.string().min(1),
+      execution: z.union(['llm', 'acp']),
       provider: z.string(),
       model: z.string(),
       reasoningEffort: z.string().min(1) as z<ReasoningEffortId>,
@@ -481,7 +485,13 @@ export class AgentLoop extends Service implements AgentFactory {
     callerSignal?.addEventListener('abort', onCallerAbort, { once: true })
     this.ownership.signal.addEventListener('abort', onFactoryTeardown, { once: true })
 
-    let machine: ReactLoopAgent | undefined
+    let machine: AgentDriver | undefined
+    // Scopes a provider minted while constructing; a constructor that throws leaves them to this factory.
+    const mintedScopes: Scope[] = []
+    let releaseDriverListener: (() => void) | undefined
+    let bindExecution: AgentExecution | undefined
+    // Plain snapshot taken once when the constructor returns; later driver mutation is ignored.
+    let hostTools = false
     let detachSession: (() => void) | undefined
     let detachAgent: (() => void) | undefined
     let disposing: Promise<void> | undefined
@@ -540,6 +550,7 @@ export class AgentLoop extends Service implements AgentFactory {
         detachAgent?.()
         detachSession?.()
       } finally {
+        releaseDriverListener?.()
         untrack()
       }
       throwCollectedFailures(failures, `agent "${id}" disposal failed`)
@@ -565,17 +576,37 @@ export class AgentLoop extends Service implements AgentFactory {
           ? callerSignal.reason
           : new Error(`agent "${id}" creation aborted`, { cause: callerSignal.reason })
       }
+      const binding = loopCtx.agents.executionOf(session)
+      const execution = binding ?? (source === 'resume' ? 'llm' : agentOptions.execution ?? 'llm')
+      if (agentOptions.execution !== undefined && agentOptions.execution !== execution) {
+        throw new Error(`agent "${id}" execution conflicts with durable binding "${execution}"`)
+      }
+      const lease = execution === 'acp' ? loopCtx.agents.acquireDriver('acp') : undefined
+      releaseDriverListener = lease?.onDispose(dispose)
+      if (binding === undefined && execution === 'acp') bindExecution = execution
       const lastTurn = loopCtx.agents.turnBoundaryOf(session).lastTurn
       const projections = {
         modelSelection: this.modelProjectionHandle.readerFor(session),
         inbox: this.inboxProjectionHandle.readerFor(session),
       }
       unfollowOwner = ownerCtx.effect(function* () {
-        const created = machine = new ReactLoopAgent(
-          loopCtx, id, agentOptions, session,
-          projections,
-          lastTurn, abort.signal,
-        )
+        const created = lease === undefined
+          ? new ReactLoopAgent(loopCtx, id, agentOptions, session, projections, lastTurn, abort.signal)
+          : lease.create({
+            ctx: loopCtx,
+            runtime: {
+              createScope: (key) => {
+                const minted = createScope(loopCtx, key)
+                mintedScopes.push(minted)
+                return minted
+              },
+              agentEvents: agent => agentEvents(loopCtx, agent),
+            },
+            id, options: agentOptions, session, projections, lastTurn,
+          })
+        hostTools = created.capabilities?.hostTools === true
+        // Adopted only after construction and capability capture succeed, so a throw above leaves minted scopes to the rollback.
+        machine = created
         machineReady.resolve()
         // Adopt the scope on its original fiber so it cannot unload before teardown.
         // A loop already unloading during minting owns the provisional scope itself.
@@ -596,9 +627,15 @@ export class AgentLoop extends Service implements AgentFactory {
       }, `agentLoop.lifecycle(${id})`)
     } catch (error: unknown) {
       machineReady.resolve()
+      releaseDriverListener?.()
       untrack()
       callerSignal?.removeEventListener('abort', onCallerAbort)
       this.ownership.signal.removeEventListener('abort', onFactoryTeardown)
+      // A scope minted by a driver whose construction failed has no teardown owner yet.
+      if (machine === undefined) {
+        // allSettled waits for every scope; construction failure stays primary afterwards.
+        await Promise.allSettled(mintedScopes.map(minted => minted.dispose()))
+      }
       await stored?.handle.close().catch((_closeError: unknown) => {
         // Initialization failure remains primary when releasing the acquired handle fails.
       })
@@ -628,13 +665,15 @@ export class AgentLoop extends Service implements AgentFactory {
           detachSession = agent.ctx.sessions.enter(session)
           agent.ctx.sessions.announce(session)
           assertLive()
+          if (bindExecution !== undefined) session.append('execution/bound', { execution: bindExecution })
+          assertLive()
           const setupCommit = await raceAbort(setup?.(agent.ctx, agent), abort.signal, id)
           assertLive()
           setupCommit?.commit()
           assertLive()
           // The mounted backend routes announced live events into the active
           // write handle by session id; the loop only owns the handle itself.
-          detachAgent = loopCtx.agents.enter(agent)
+          detachAgent = loopCtx.agents.enter(agent, { hostTools })
           await loopCtx.agents.announce(agent, source, abort.signal)
           assertLive()
           ready = true

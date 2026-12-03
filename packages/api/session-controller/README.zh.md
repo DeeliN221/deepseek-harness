@@ -27,7 +27,13 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+可选 `externalAgents` 服务贡献完整 Agent 的模型组、已确认选择和内容准入，不注册 LLM 适配器。跨引擎选择返回新 `sessionId`，两个模型选择入口均在确认后打开该会话。外部执行限定 owner，保留普通提示幂等性、Session 历史与取消；外部会话恢复跳过原生预设组合。`external-agents/catalog-updated` 通过既有 Remote 事件载体刷新共享目录。
+
 提示重试按首次已提交入队记录中的请求标识去重，消息被领取或删除后仍然有效。异步附件准备结束后再次检查，因此并发重试只接受一条输入。接受确认入队，不代表执行或完成。
+
+带 `recovery: { endingSeq, throughSeq }` 的空排队提示请求无人工授权的自动续跑。准入要求日志仍处于观测切点、结尾明确属于崩溃或传输/超时中断、没有待处理交互或运行中的自有后台任务且会话未归档。已有持久化输入通过原生驱动器恢复，不追加重试消息；持久化的 `recovery/queued` 回执对唤醒去重，并保留各输入的身份与异步派发策略。人工取消即使发生在空闲期也会持久撤销恢复资格。工具结果未知、审批或问询活动、非活动目标、无效请求和终结状态均不符合条件。[单次巡检脚本](../../../scripts/session-recovery/README.zh.md) 通过已有脚本调度器提供持久去重与有限退避；接受入队仍区别于观测到执行。
+
+`bootRecovery` 策略让 Host 自己完成同样的续跑，不再依赖运维巡检脚本。每个进程只跑一次，且只重开由 Host 自己结束的最后一个回合：崩溃遗留的开放回合，或原因为 `disposed` 的 `aborted` 结算。它走普通恢复路径，投递一条 `source.kind: 'boot-recovery'` 的`user/message`，其 `humanSeq` 记录它重开的人类请求。同一请求可以被重开多次——同一请求期内第二、三次重启也会继续——上限由 `maxPerRequest` 控制（默认 3，0 表示关闭续跑）；第一次之后的每次重开都要求上一轮在其续跑消息之后留下过真实的模型工作步骤（`step/start`、`assistant/message` 或 `tool/call`），在那之前就被 Host 杀掉的续跑会记 `no-progress` 并停下，不再浪费下一次模型请求。这个上限属于人类请求本身，因此新的人类消息会重新开始计数。已完成、被阻塞、被取消、被截断、因分叉或因失败结束的回合永不重开；待审批或待问询、工具结果未知、恢复已被撤销、会话已归档、绑定外部执行引擎，或目标处于暂停/阻塞状态时，会话保持空闲。只有人类排队的消息才算竞争工作：同一停止时刻由 Host 自动化排入的提示不算，因为恢复后的空闲 Agent 不会自行启动它，恢复提示会排在它后面。探针只读日志尾部，因此即使窗口从回合中间开始（包括之后某次恢复追加了 `session/end-seed` 的日志），Host 写下的 `turn/end` 仍能被识别。每趟都会在启动日志里留下一行 `boot recovery: scanned=… eligible=… continued=… skipped={reason:count}` 摘要，其中 `max-per-request` 与 `no-progress` 分别对应续跑上限与进度守卫。该趟在宽限期后启动，受时间窗与会话预算约束，并在会话之间让出事件循环；带目标的会话同样被重开，但目标在重启后保持 disarmed，由 goal-round driver 负责。
 
 控制器通过可选服务方法 `agentPresets.presetForSession(session)` 读取 Session 已记录的预设。null 结果表示未记录预设；服务缺席表示控制器无法获知预设身份。
 
@@ -72,7 +78,7 @@ Fork 将 `atSeq` 选定的含边界事件前缀（包括开放轮次内的截点
 
 `loadThrough(seq)` 在共享目标被覆盖或加载结束前私下保留较早页面，随后把成功取得的页面按顺序作为一次前插发布。历史加载期间实时事件仍然可见。后续页面失败时保留已成功取得的部分；历史窗口被替换时丢弃被替换窗口的暂存页面。普通 `loadOlder()` 准备并消费 Host 选取的一页；传入 `{ deferConsumption: true }` 时保留这一页，直到 `consumeOlder()` 同步发布。暂存页阻止重复普通请求，但不阻止实时事件。`historyLoadStatus` 区分 `idle`、`loading`、`pendingConsumption` 和 `error`；`loadingOlder` 从 `loading` 派生，包含 Turn 跳转。失败和无进展页面允许明确重试，不伪装成历史耗尽。`historyWasPartial` 在客户端 Session 生命周期内记住可见窗口曾不完整，重连保留，但不持久化呈现状态。
 
-Client 的首次 `follow`、重连首屏与 `loadOlder()` 至少请求 50 条以 append 方式追加的 `user/message` 和 `assistant/message` 事件，并向前跨过至少两个 `turn/start`，其中包含已加载窗口开头尚未补齐的轮次。Host 在首次同时满足两个下限的轮次开头停止；若先达到 500 条计数消息或历史已耗尽，则立即返回。Steering 不增加轮次分界。区间内的其他事件随页返回，但不计入消息预算。分页和 follow 请求可选的 `turnWindow` 在 `maxMessages` 上限内指定这两个下限。`loadThrough()` 复用相同规则，仅将每页消息数下限设为 200；500 条上限不限制整次跳转。不带 `turnWindow` 的请求保留按消息对齐的分页方式。
+Client 的首次 `follow` 不携带窗口字段：Host 使用 `historyOpeningWindow`（默认 500 条事件、200 条消息，以及至少 20 条消息并跨 1 个轮次；请求可逐字段覆盖），因此首屏不会重读 2,000 条的分页预算。`loadOlder()` 保留较大的分页窗口：至少 50 条以 append 方式追加的 `user/message` 和 `assistant/message` 事件，并向前跨过至少两个 `turn/start`，其中包含已加载窗口开头尚未补齐的轮次。Host 在首次同时满足两个下限的轮次开头停止。若历史中没有足够轮次，Host 从达到 `minMessages` 的消息对齐尾部截点返回；仍有更早事件时 `hasMore` 保持为 true。消息预算或硬性事件上限可以更早截断页面。Steering 不增加轮次分界。区间内的其他事件随页返回，但不计入消息预算。分页请求另带有硬性 `maxEvents` 上限：`loadOlder()` 请求 2,000 条持久事件，Host 接受的显式上限最高为 5,000 条。重连首屏携带 `afterSeq`，即 Client 已应用的最后一个事件序号：Host 只返回其后的事件并把快照标记为 `resumed`；若尾部包含表层替换、引用更早来源或超出首屏上限，则返回完整窗口并标记 `reset`。超前于日志的游标会以 `gateway/bad-request` 拒绝，以保持 Gateway 重连不能倒退游标的规则。事件上限会约束轮次、消息和来源对齐的截断位置；必要时页面可能从轮次或来源组中间开始，以确保不超过上限。`turnWindow` 在 `maxMessages` 上限内指定最小值；`loadThrough()` 每页仍以 200 条消息为下限、500 条为上限，事件上限独立应用于每一页。事件上限也约束向前回溯的页面选择扫描；但它不约束完整冷 Session 的读取与解码、单条事件载荷、Chat 节点后代、投影工作量或保留的实时状态。
 
 队列编辑仅允许用非空文本替换待处理内容。
 
@@ -105,6 +111,8 @@ GUI 模型选择要求确切提供方／模型对出现在可用目录中；不�
 |---|---:|---|
 | `nativeOpen` | 平台探测 | 是否能把 Session 工作区路径交给原生桌面打开器 |
 | `listWorkSliceMs` | `16` | 列表工作时间片，单位为毫秒，取正整数；在完整条目之间检查 |
+| `historyOpeningWindow` | `{ maxEvents: 500, maxMessages: 200, turnWindow: { minMessages: 20, minTurns: 1 } }` | 请求未指定窗口字段时 `session.follow` 使用的首屏历史窗口；请求可逐字段覆盖，翻页保留自己的更大预算 |
+| `bootRecovery` | `{ enabled: true, delayMs: 5000, windowMs: 1800000, maxSessions: 10, maxPerRequest: 3 }` | Host 停止所中断回合的自动续跑：`windowMs` 限定中断年龄，`maxSessions` 限定单趟会话数，`maxPerRequest` 限定每个人类请求的续跑次数，第一次之后每次都需要上一轮确实有进展 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-api-session-controller)是所有受支持字段及其 JSDoc 的完整来源。
 

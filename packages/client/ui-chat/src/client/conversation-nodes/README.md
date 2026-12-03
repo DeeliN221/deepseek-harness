@@ -87,7 +87,7 @@ Trigger titles and icons use the recorded `source.kind`: `schedule`, `tool-jobs`
 | Turn condition | Current behavior |
 |---|---|
 | Not closed | Keep process content open; whole-Turn collapse is unavailable. Secondary groups still follow the mode table. |
-| Stopped or failed | Keep process content open; whole-Turn collapse is unavailable. |
+| Stopped or failed | Keep process content open while the Turn is the newest loaded Turn; once a later Turn starts the process folds and the Turn control reopens it. |
 | Visible input after the first process evidence | Whole-Turn collapse is unavailable. Preserve process segments, intermediate replies, and input order; group disclosures remain available. Consecutive opening inputs do not qualify. |
 | Other closed Turn with loaded process content | Initially collapse the process; allow manual opening and closing. Neither the Turn start nor the rest of Session history must already be loaded. |
 | Closed Turn with no final answer | Collapse all process rows when otherwise eligible. |
@@ -148,7 +148,7 @@ Verbose retains its flat process rows under either timing. Failed, stopped, and 
 <a id="folded-replies"></a>
 ### Replies after collapse
 
-Settings → General → Replies after collapse appears directly below Collapse work details and chooses which Assistant replies stay visible when a Turn's process folds. All replies is the default: every reply stays visible and only reasoning, tool calls, and step groups fold; a Turn whose range holds only replies offers no collapse action. Final answer only folds intermediate replies with the process and keeps only the final answer visible. The choice is saved as `ui-chat.foldedReplies` through the same Host profile settings and applies immediately to already rendered Turns without remounting their rows. Verbose never folds a Turn, so the setting is hidden while Verbose is selected.
+Settings → General → Replies after collapse appears directly below Collapse work details and chooses which Assistant replies stay visible when a Turn's process folds. All replies is the default: every reply stays visible and only reasoning, tool calls, and step groups fold; a Turn whose range holds only replies offers no collapse action. All replies applies to every provider, including OpenAI-format output: earlier answers, explicit corrections, and additions stay visible even when a later Step emits a short closing message. Provider metadata does not override this selection. Live and unbounded Turns (no reliable final-answer boundary) stay open and cannot fold; a stopped or failed Turn stays open only while it is the newest loaded Turn, and folds like any completed Turn once a later Turn starts. Final answer only folds intermediate replies with the process for every eligible Turn and keeps only the final answer visible. The choice is saved as `ui-chat.foldedReplies` through the same Host profile settings and applies immediately to already rendered Turns without remounting their rows. Verbose never folds a Turn, so the setting is hidden while Verbose is selected.
 
 ### Group-title rules
 

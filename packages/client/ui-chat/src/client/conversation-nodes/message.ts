@@ -144,6 +144,10 @@ export const messageDefinition: ConversationNodeDefinition<MessageNode> = {
     const waking = context.state.kind === 'context'
       && context.start?.event.type === 'user/message'
       && context.state.waking === true
+    // The goal-round driver's self-check prompt is internal scheduling, not a
+    // Turn trigger the reader acted on: build its durable Node hidden so the
+    // silent round leaves no "request received" card behind.
+    const silent = (context.state.source as { readonly kind?: unknown }).kind === 'turn-guard'
     // Human input claimed for Step 1 opens an exchange; Notice-woken Turns and
     // later steering stay in the current exchange, so they never fold earlier Turns.
     const human = context.state.kind === 'user' || context.state.kind === 'steering'
@@ -153,7 +157,11 @@ export const messageDefinition: ConversationNodeDefinition<MessageNode> = {
       waking ? 'turn-trigger' : context.state.kind,
       context.state.seq,
       context.state,
-      { location, groupTree: opensExchange ? 'exchange' : (human || waking) ? 'input' : undefined },
+      {
+        location,
+        groupTree: opensExchange ? 'exchange' : (human || waking) ? 'input' : undefined,
+        ...silent ? { visibility: 'hidden' as const } : {},
+      },
     )
   },
 }

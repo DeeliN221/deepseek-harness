@@ -118,6 +118,10 @@ export interface TreeView {
   expandedGroups: readonly string[]
   /** Browser-local order for Sessions without a backing Workspace account. */
   ungroupedOrder?: readonly string[]
+  /** Daily-tree Workspaces tucked away by the user; their rows and Sessions stay intact. */
+  hiddenWorkspaceIds?: readonly string[]
+  /** Reveal tucked-away Workspaces (restore path) instead of filtering them out. */
+  showHiddenWorkspaces?: boolean
 }
 
 interface Group {
@@ -333,6 +337,7 @@ function groupByWorkspace(
   archived: ReadonlySet<SessionId>,
   archivedFilter: ArchivedFilter,
   ungroupedOrder: readonly string[] | undefined,
+  requiredGroups: ReadonlySet<string> = new Set(),
 ): Group[] {
   const current = mainSessionId(list)
   const groups: Group[] = []
@@ -348,7 +353,7 @@ function groupByWorkspace(
     }
     // The archived-only view lists archives, not the Workspace inventory, so
     // a Workspace without archived Sessions contributes no group.
-    if (archivedFilter === 'only' && members.length === 0) continue
+    if (archivedFilter === 'only' && members.length === 0 && !requiredGroups.has(workspace.workspaceId)) continue
     groups.push(buildGroup(
       workspace.workspaceId, workspace.workspaceId, workspace.path,
       Date.parse(workspace.createdAt), workspace.title, members,
@@ -446,19 +451,32 @@ export function deriveGroups(
     ? undefined
     : owningGroupKey(workspaces, current)
   const groups: GroupNode[] = []
-  for (const g of groupByWorkspace(list, workspaces, archived, rowState.archivedFilter, view.ungroupedOrder)) {
-    const expanded = expandedGroups.has(g.key)
+  const hidden = hiddenWorkspaceKeys(workspaces, view)
+  const currentWorkspace = workspaces.find(workspace => workspace.workspaceId === currentGroup)
+  const requiredGroups = new Set<string>()
+  if (currentWorkspace !== undefined && hidden.has(currentWorkspace.workspaceId)) {
+    for (const workspace of workspaces) {
+      if (workspace.workspaceId === currentWorkspace.workspaceId
+        || folderContains(workspace.path, currentWorkspace.path)) requiredGroups.add(workspace.workspaceId)
+    }
+  }
+  for (const g of groupByWorkspace(list, workspaces, archived, rowState.archivedFilter, view.ungroupedOrder, requiredGroups)) {
+    if (g.workspaceId !== undefined && hidden.has(g.key) && !requiredGroups.has(g.key)) continue
+    const members = hidden.has(g.key)
+      ? g.sessions.filter(session => g.key === currentGroup && session.id === current)
+      : g.sessions
+    const expanded = expandedGroups.has(g.key) || requiredGroups.has(g.key)
     groups.push({
       key: g.key,
       workspaceId: g.workspaceId,
       cwd: g.cwd,
       createdAt: g.createdAt,
       label: g.label,
-      sessionCount: g.sessions.length,
+      sessionCount: members.length,
       expanded,
       containsCurrent: g.key === currentGroup,
       sessions: expanded
-        ? sectionMembers(g.sessions, pinned, archived)
+        ? sectionMembers(members, pinned, archived)
           .map(session => sessionNode(session, list, statuses, pinned, archived))
         : [],
     })
@@ -509,15 +527,25 @@ export function deriveFlat(
   sessionIds: readonly SessionId[],
   rowState: SessionRowState,
   statuses: SessionStatuses,
+  workspaces: readonly WorkspaceView[] = [],
+  view: Pick<TreeView, 'hiddenWorkspaceIds' | 'showHiddenWorkspaces'> = {},
 ): SessionNode[] {
   const archived = new Set(rowState.archivedSessionIds)
   const pinned = new Set(rowState.pinnedSessionIds)
   const current = mainSessionId(list)
+  const hidden = hiddenWorkspaceKeys(workspaces, view)
+  const owners = new Map<SessionId, string>()
+  for (const workspace of workspaces) {
+    for (const id of workspace.sessionIds) {
+      if (!owners.has(id)) owners.set(id, workspace.workspaceId)
+    }
+  }
   const members = sessionIds.flatMap((id) => {
     const session = list.byId[id]
-    return session !== undefined && sessionVisible(session, current, archived, rowState.archivedFilter)
-      ? [session]
-      : []
+    if (session === undefined) return []
+    const tucked = hidden.has(owners.get(id) ?? UNGROUPED_KEY)
+    if (tucked && id !== current) return []
+    return sessionVisible(session, current, archived, rowState.archivedFilter) ? [session] : []
   })
   return sectionMembers(members, pinned, archived)
     .map(session => sessionNode(session, list, statuses, pinned, archived))
@@ -645,6 +673,29 @@ function folderPath(path: string): string {
   return (windows ? path.replaceAll('\\', '/') : path).replace(/\/+$/, '')
 }
 
+/** Compare directory boundaries, preserving the root directory as an ancestor. */
+function folderContains(parent: string, child: string): boolean {
+  if (parent === '' || child === '') return false
+  const root = folderPath(parent)
+  const path = folderPath(child)
+  return root !== path && path.startsWith(`${root}/`)
+}
+
+/** Resolve persisted Workspace ids to all registered paths below those roots. */
+function hiddenWorkspaceKeys(
+  workspaces: readonly WorkspaceView[],
+  view: Pick<TreeView, 'hiddenWorkspaceIds' | 'showHiddenWorkspaces'>,
+): Set<string> {
+  if (view.showHiddenWorkspaces === true) return new Set()
+  const stored = new Set(view.hiddenWorkspaceIds ?? [])
+  const roots = workspaces.filter(workspace => stored.has(workspace.workspaceId))
+  return new Set(workspaces.filter(workspace => roots.some(root =>
+    root.workspaceId === workspace.workspaceId
+      || (root.path !== '' && workspace.path !== '' && folderPath(root.path) === folderPath(workspace.path))
+      || folderContains(root.path, workspace.path),
+  )).map(workspace => workspace.workspaceId))
+}
+
 /**
  * Find the nearest registered ancestor, excluding the Workspace directory itself.
  * Paths use Host spelling; matching is case-sensitive, like Workspace identity.
@@ -664,4 +715,76 @@ export function owningParentFolder(path: string, parents: readonly string[]): st
     }
   }
   return owner
+}
+
+/**
+ * Deepest node common to every ancestry chain. Each chain runs from the node
+ * itself to its component root, so the first shared node is the deepest one.
+ * @param chains - non-empty ancestry chains of one containment component.
+ * @returns the deepest common Workspace identity.
+ */
+function deepestCommonAncestor(chains: readonly (readonly string[])[]): string {
+  /* v8 ignore next -- a component is always built from at least one session-bearing Workspace. */
+  const head = chains[0] ?? []
+  for (const node of head) {
+    if (chains.every(chain => chain.includes(node))) return node
+  }
+  /* v8 ignore next -- a component shares its own root, so the head chain always yields the anchor. */
+  throw new Error('containment component without a common ancestor')
+}
+
+/**
+ * Flatten grouped views to the session-bearing root of every containment
+ * component.
+ *
+ * A component's **anchor** is the deepest registered Workspace that contains —
+ * as ancestor or self — every Workspace of the component holding at least one
+ * Session. That anchor is the directory work actually happens in; the path
+ * ancestors above it are registration noise, so grouped views stop rendering
+ * them. When the anchor has registered children it is dropped too: those
+ * children take over the top level and the anchor's own Sessions lose their
+ * account, which is what rolls them into the browser's Ungrouped bucket. An
+ * anchor without children is kept, because hiding it would empty the tree
+ * instead of flattening it; only its ancestors go away.
+ *
+ * Components are independent, so unrelated roots (directories with no common
+ * ancestor) flatten side by side rather than being forced under one another,
+ * and a tree without any session-bearing Workspace is left untouched.
+ * @param workspaces - registered Workspaces in Host order.
+ * @returns the Workspaces grouped views still account for, in the supplied order.
+ */
+export function flattenWorkspaceRoots(workspaces: readonly WorkspaceView[]): WorkspaceView[] {
+  const idByPath = new Map(workspaces.map(workspace => [workspace.path, workspace.workspaceId]))
+  const paths = workspaces.map(workspace => workspace.path)
+  const parentOf = new Map<string, string | undefined>()
+  const withChildren = new Set<string>()
+  for (const workspace of workspaces) {
+    const parentPath = owningParentFolder(workspace.path, paths)
+    const parentId = parentPath === undefined ? undefined : idByPath.get(parentPath)
+    parentOf.set(workspace.workspaceId, parentId)
+    if (parentId !== undefined) withChildren.add(parentId)
+  }
+  /** Self-to-root ancestry; containment cannot cycle, so the walk always ends. */
+  const ancestry = (id: string): string[] => {
+    const chain = [id]
+    for (let parent = parentOf.get(id); parent !== undefined; parent = parentOf.get(parent)) chain.push(parent)
+    return chain
+  }
+  const components = new Map<string, string[]>()
+  for (const workspace of workspaces) {
+    if (workspace.sessionIds.length === 0) continue
+    const chain = ancestry(workspace.workspaceId)
+    // A chain starts at the Workspace itself, so its last node is this component's root.
+    const root = chain[chain.length - 1] as string
+    const members = components.get(root)
+    if (members === undefined) components.set(root, [workspace.workspaceId])
+    else members.push(workspace.workspaceId)
+  }
+  const hidden = new Set<string>()
+  for (const members of components.values()) {
+    const anchor = deepestCommonAncestor(members.map(id => ancestry(id)))
+    const chain = ancestry(anchor)
+    for (const node of withChildren.has(anchor) ? chain : chain.slice(1)) hidden.add(node)
+  }
+  return workspaces.filter(workspace => !hidden.has(workspace.workspaceId))
 }

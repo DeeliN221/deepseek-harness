@@ -11,6 +11,7 @@ import type { ProcessActivity, RunningProcessActivity } from '../contract/proces
 import type { ChatStoreState } from '../contract/store.ts'
 import type { ChatFlowSlotProps } from '../contract/slots.ts'
 import { turnProcessOpen } from '../stores.ts'
+import { isStoppedReason } from '../contract/turn-process.ts'
 import { ChatNodeSeat } from './ChatNodeSeat.tsx'
 import { hiddenOrCollapsing } from './flow-motion.ts'
 import { chatRenderKey } from './render-entry.ts'
@@ -22,6 +23,7 @@ import css from './ChatGroupSeat.module.css'
 type SeatProps = Omit<ComponentProps<typeof ChatNodeSeat>, 'nodeKey' | 'groupPart'>
 type ChatGroupSeatProps = SeatProps & {
   readonly groupKey: GroupKey
+  readonly visibleNodeKeys?: ReadonlySet<string>
   readonly useChatGroup: ChatFlowSlotProps['useChatGroup']
   readonly useGroupHeaderAction: ChatFlowSlotProps['useGroupHeaderAction']
 }
@@ -130,13 +132,16 @@ const ProcessGroupHeader = memo(function ProcessGroupHeader({ groupKey, useChatG
 })
 
 /** Render a process group with local disclosure and the existing outer-Turn visibility. */
-export const ChatGroupSeat = memo(function ChatGroupSeat({ groupKey, useChatGroup, useGroupHeaderAction, ...props }: ChatGroupSeatProps) {
+export const ChatGroupSeat = memo(function ChatGroupSeat({
+  groupKey, visibleNodeKeys, useChatGroup, useGroupHeaderAction, ...props
+}: ChatGroupSeatProps) {
   const members = useChatGroup(groupKey, group => group?.members)
+  const visibleMembers = members?.filter(member => visibleNodeKeys === undefined || visibleNodeKeys.has(member.key)) ?? []
   const turn = useChatGroup(groupKey, group => group?.data.turn)
   const closed = useChatGroup(groupKey, group => group?.data.closed)
   const foldCompleted = props.usePresentation(policy => policy.foldCompletedTurns)
   const { expanded: open, setExpanded: setOpen } = useDisclosure()
-  const firstKey = members?.[0]?.key ?? ''
+  const firstKey = visibleMembers[0]?.key ?? ''
   const bottom = props.useChatNodeBottom(firstKey)
   const deferCollapse = bottom === true && props.deferCollapse
   const presentation = props.useChatNodeProcess(firstKey)
@@ -148,17 +153,24 @@ export const ChatGroupSeat = memo(function ChatGroupSeat({ groupKey, useChatGrou
   const grouped = props.usePresentation(policy => policy.stepGrouping === 'collapsed'
     || (policy.stepGrouping === 'history' && turnLocation?.status !== 'open' && !deferCollapse))
   const reason = turnLocation?.end?.data.reason.kind
-  const alwaysOpen = presentation?.turnClosed === false || presentation?.hasInterleavedInput === true
-    || reason === 'aborted' || reason === 'interrupted' || reason === 'error'
   const spec = presentation?.spec
+  // A running group, or one with interleaved input, cannot fold. A stopped, failed, or unbounded
+  // Turn is flat and open only while it is the latest exchange; as history it groups and folds, and
+  // its header stays clickable so the reader can still open it.
+  const isLatestTurn = turn !== undefined && props.latestTurn !== null && turn === props.latestTurn
+  const unbounded = spec?.openaiFormat === true && spec.answerAnchorSeq === null && !isStoppedReason(reason)
+  const lockedOpen = presentation?.turnClosed === false || presentation?.hasInterleavedInput === true
+    || unbounded || (isLatestTurn && isStoppedReason(reason))
+  const forcedOpen = isLatestTurn && (isStoppedReason(reason) || unbounded)
   const selectOpen = useCallback((state: Readonly<ChatStoreState>) => spec !== undefined
-    && turnProcessOpen(state, spec, deferCollapse), [spec, deferCollapse])
+    && turnProcessOpen(state, spec, deferCollapse || forcedOpen), [spec, deferCollapse, forcedOpen])
   const storedOpen = props.useStore(selectOpen)
+  const groupOpen = lockedOpen || storedOpen
   const outerHidden = foldCompleted && presentation?.turnClosed === true && spec !== undefined
-    && !alwaysOpen && !storedOpen
+    && !groupOpen
   const revealOuter = useCallback(() => {
-    if (spec !== undefined && !alwaysOpen) props.actions.setTurnProcessOpen(spec.turn, spec.answerStep ?? 0, true)
-  }, [props.actions, spec, alwaysOpen])
+    if (spec !== undefined && !lockedOpen) props.actions.setTurnProcessOpen(spec.turn, spec.answerStep ?? 0, true)
+  }, [props.actions, spec, lockedOpen])
   const rootRef = props.useGroupAction(outerHidden, revealOuter)
   // The header appears when a flat latest Turn becomes historical; it grows on the fold clock while the
   // body closes. A group whose whole Turn is folding never shows one in the frame it starts closing.
@@ -183,7 +195,7 @@ export const ChatGroupSeat = memo(function ChatGroupSeat({ groupKey, useChatGrou
   const shownCap = !grouped ? false : open ? true : undefined
   const [closingCap, setClosingCap] = useState(shownCap ?? true)
   if (shownCap !== undefined && shownCap !== closingCap) setClosingCap(shownCap)
-  if (members === undefined) return null
+  if (members === undefined || visibleMembers.length === 0) return null
   const capped = grouped && (!deferCompletedTurns || (shownCap ?? closingCap))
   const classes = [css.body, !capped ? css.expandedBody : '',
     capped && edges.canScrollUp ? css.fadeTop : '', capped && edges.canScrollDown ? css.fadeBottom : '']
@@ -200,7 +212,7 @@ export const ChatGroupSeat = memo(function ChatGroupSeat({ groupKey, useChatGrou
         data-scroll-up={edges.canScrollUp || undefined} data-scroll-down={edges.canScrollDown || undefined}
         {...events}>
         <div ref={contentRef} className={css.content} data-step-process-content data-chat-flow="">
-          <GroupMembers {...props} members={members} />
+          <GroupMembers {...props} members={visibleMembers} />
         </div>
       </div>
     </div>
