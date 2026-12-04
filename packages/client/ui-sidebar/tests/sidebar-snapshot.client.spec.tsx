@@ -57,8 +57,9 @@ describe('sidebar shell snapshots', () => {
   it('renders the expanded column in the default locale (zh, no setLocale)', async () => {
     const { runtime } = await bench()
     const slot = runtime.renderSlot('sidebar', { collapsed: false, width: 300, drawer: false, animating: false })
-    // Wordmark + capsule both start a session in the expanded state.
-    expect(slot.view.getAllByRole('button', { name: '新建会话' })).toHaveLength(2)
+    // The fork shell leads with its own panel strip and the Workspace/Agents switch.
+    expect(slot.view.getByRole('tablist').getAttribute('aria-label')).toBe('导航视图')
+    expect(slot.view.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['工作区', '智能体团队'])
     expect(slot.container).toMatchSnapshot()
     await runtime.dispose()
   })
@@ -66,21 +67,19 @@ describe('sidebar shell snapshots', () => {
   it('renders the expanded column (wordmark, capsule, empty holes)', async () => {
     const { runtime } = await bench({ locale: 'en' })
     const slot = runtime.renderSlot('sidebar', { collapsed: false, width: 300, drawer: false, animating: false })
-    // Wordmark + capsule both start a session in the expanded state.
-    expect(slot.view.getAllByRole('button', { name: 'New session' })).toHaveLength(2)
+    expect(slot.view.getByRole('tablist').getAttribute('aria-label')).toBe('Navigation views')
+    expect(slot.view.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Workspace', 'Agents'])
     expect(slot.container).toMatchSnapshot()
     await runtime.dispose()
   })
 
-  it('renders the New-session content through the unoccupied session-action HOC layer', async () => {
+  it('keeps the session-action hole unrendered now that the shell draws no New-session row', async () => {
     const { runtime } = await bench({ locale: 'en' })
-    const slot = runtime.renderSlot('sidebar', { collapsed: false, width: 300, drawer: false, animating: false })
-    const layer = slot.container.querySelector('[data-slot="sidebar.session.action"]')
-    // With no occupant the layer renders the owner's content unchanged, so the
-    // capsule keeps its box and no wrapper element joins the row.
-    expect(layer?.children).toHaveLength(1)
-    expect(layer?.firstElementChild?.getAttribute('aria-label')).toBe('New session')
-    expect(layer?.firstElementChild?.tagName).toBe('BUTTON')
+    const slot = runtime.renderSlot('sidebar', { collapsed: false, width: 300, drawer: false } as never)
+    // The hole stays declared for third-party registrants, but the shell has no
+    // render site for it: no layer element and no New-session control appear.
+    expect(slot.container.querySelector('[data-slot="sidebar.session.action"]')).toBeNull()
+    expect(slot.view.queryByRole('button', { name: 'New session' })).toBeNull()
     await runtime.dispose()
   })
 
@@ -89,11 +88,8 @@ describe('sidebar shell snapshots', () => {
     const slot = runtime.renderSlot('sidebar', { collapsed: false, width: 300, drawer: false, animating: false })
     const shell = slot.container.firstElementChild
     slot.update({ collapsed: true, width: 56, drawer: false, animating: false })
-    // The wide content (wordmark shortcut) unmounts at the 150ms settle;
-    // only the rail's capsule remains a New-session button.
-    await waitFor(() => {
-      expect(slot.view.getAllByRole('button', { name: 'New session' })).toHaveLength(1)
-    })
+    // The wide content unmounts at the settle; the shell root takes the rail width.
+    await waitFor(() => { expect(slot.view.getByRole('button', { name: 'Open sidebar' })).toBeTruthy() })
     expect(slot.container).toMatchSnapshot()
     // Same tree position: the owner flip re-rendered the shell in place.
     expect(slot.container.firstElementChild).toBe(shell)
@@ -103,11 +99,10 @@ describe('sidebar shell snapshots', () => {
   it('a locale switch refreshes mounted copy without re-registration', async () => {
     const { runtime, locale } = await bench()
     const slot = runtime.renderSlot('sidebar', { collapsed: false, width: 300, drawer: false, animating: false })
-    expect(slot.view.getAllByRole('button', { name: '新建会话' })).toHaveLength(2)
+    expect(slot.view.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['工作区', '智能体团队'])
     // Same fiber, same registration: setLocale alone re-renders the outlet.
     act(() => { locale.setLocale('en') })
-    expect(slot.view.getAllByRole('button', { name: 'New session' })).toHaveLength(2)
-    expect(slot.view.queryByRole('button', { name: '新建会话' })).toBeNull()
+    expect(slot.view.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Workspace', 'Agents'])
     await runtime.dispose()
   })
 
@@ -118,7 +113,7 @@ describe('sidebar shell snapshots', () => {
       const slot = runtime.renderSlot('sidebar', { collapsed: false, width: 300, drawer: false, animating: false })
       expect(slot.container).toMatchSnapshot('windows expanded')
       slot.update({ collapsed: true, width: 0, drawer: false, animating: false })
-      expect(slot.view.getAllByRole('button', { name: 'New session' })).toHaveLength(1)
+      await waitFor(() => { expect(slot.view.getByRole('button', { name: 'Open sidebar' })).toBeTruthy() })
       expect(slot.container).toMatchSnapshot('windows collapsed')
     } finally {
       await runtime.dispose()
