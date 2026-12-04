@@ -1,13 +1,14 @@
 /**
  * Sidebar slot contract: the registrant-side props composition for the
  * layout-owned `sidebar` slot, plus the holes this shell declares. The shell
- * owns column geometry, the brand row, New Session, and global panel rows;
- * everything between the workspace section header and the list bottom is the
- * `sidebar.workspaces` registrant's (ui-workspace), and the foot is the
- * `sidebar.settings` registrant's (ui-settings), followed by optional footer
- * actions in `sidebar.footer.action`.
+ * owns column geometry, the brand row, the resident global-panel strip and the
+ * parked settings/footer seats; the browsing region is the `sidebar.workspaces`
+ * registrant's (ui-workspace) and, on the 智能体团队 view, the `sidebar.teams`
+ * registrant's (the bot-team plugin). The parked seats are the
+ * `sidebar.settings` registrant's (ui-settings) and the optional actions in
+ * `sidebar.footer.action`.
  */
-import type { RefCallback } from 'react'
+import type { ReactNode, RefCallback } from 'react'
 import type {
   InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, SlotHookFactory,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -77,6 +78,19 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       inject: SidebarSectionInjected
     }
     /**
+     * The 智能体团队 region that replaces the browser on the team view: the
+     * agent roster the user manages inline. Declared by this package's
+     * 'sidebar' entry; the bot-team plugin registers it. It renders inside the
+     * sidebar viewport (the same size container the browser renders in) and
+     * receives only the column state, so an empty region is the expected state
+     * while no registrant claims the hole.
+     */
+    'sidebar.teams': {
+      kind: 'single'
+      scope: 'root'
+      owner: SidebarSectionOwnerProps
+    }
+    /**
      * The settings seat at the sidebar foot. Declared by this package's
      * 'sidebar' entry; ui-settings registers its trigger row + modal panel.
      * The sidebar passes only its column state — it holds no settings state.
@@ -91,10 +105,13 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      * HOC layer around the inner content of the New-session row — the Tooltip
      * and button the shell passes as `children`, rendered only while the Peer
      * may create Sessions. Each occupant can render `children` with its own
-     * controls. Forwarded content sits in `[data-slot-children="sidebar.session.action"]`.
-     * An occupant that adds nothing must return `children`; with no occupant
-     * the content renders directly in the slot anchor.
-     * Declared by this package's 'sidebar' entry.
+     * controls, and forwarded content sits in
+     * `[data-slot-children="sidebar.session.action"]`. An occupant that adds
+     * nothing must return `children`; with no occupant the content renders
+     * directly in the slot anchor.
+     * Declared by this package's 'sidebar' entry. This shell renders no
+     * New-session row today, so the hole currently has no render site: the
+     * declaration is kept for third-party registrants only.
      */
     'sidebar.session.action': { kind: 'hoc'; scope: 'root'; owner: SidebarSessionActionOwnerProps }
   }
@@ -178,6 +195,18 @@ export interface SidebarSectionOwnerProps {
   wide: boolean
   /** Ensure the sidebar is visible; safe to call while already expanded. */
   expandSidebar: () => void
+  /**
+   * Shell-owned controls the occupant renders at the leading edge of its own
+   * section header, immediately before the search control — the settings gear
+   * rides here instead of the logo row, which cannot fit a seventh launcher in
+   * a phone-width drawer. The shell supplies the renderer rather than the nodes
+   * because the gear lives and dies with the column: it opens the parked
+   * `sidebar.settings` seat through the shell's own ref, so the occupant must
+   * not hold the returned element across renders. Absent while the sidebar
+   * renders its 56px rail, on the 智能体团队 view, and while this hole has no
+   * occupant; the shell keeps the gear in its tool strip in those states.
+   */
+  headerLeading?: () => ReactNode
 }
 
 /** Sidebar viewport capability handed to the `sidebar.workspaces` occupant. */
@@ -240,8 +269,11 @@ export type SidebarRootInjected = {
   startSession: (workspaceId?: WorkspaceId) => void
   /** Toggle the sidebar column through the layout service. */
   toggleSidebar: () => void
-  /** Select the global panel addressed by a sidebar row. */
-  selectPanel: (id: MainPanelId) => void
+  /**
+   * Select the global panel addressed by a sidebar row, or `null` for the
+   * Conversation returned by the Workspace tab.
+   */
+  selectPanel: (id: MainPanelId | null) => void
   /**
    * Show or unpin one panel launcher; Plugins is ignored.
    * @param id - Panel id.
@@ -258,6 +290,15 @@ export type SidebarRootInjected = {
     entryPins: ObservableSnapshot<readonly string[]>
     /** Whether `sidebar.panellist.actions` has registrations. */
     entryActions: ObservableSnapshot<boolean>
+    /** Whether `sidebar.settings` has an occupant (the strip's settings gear). */
+    settingsSeats: ObservableSnapshot<boolean>
+    /** Whether `sidebar.footer.action` has registrations (the strip's achievements gear). */
+    footerActions: ObservableSnapshot<boolean>
+    /**
+     * Whether `sidebar.workspaces` has an occupant — the region whose section
+     * header can carry the settings gear while the sidebar is wide.
+     */
+    workspacesSeats: ObservableSnapshot<boolean>
   }
 }
 
@@ -274,6 +315,7 @@ export type SidebarRootComponentProps =
     | 'sidebar.toggle.badge'
     | 'sidebar.panellist.actions'
     | 'sidebar.workspaces'
+    | 'sidebar.teams'
     | 'sidebar.settings'
     | 'sidebar.footer.action'
     | 'sidebar.session.action'

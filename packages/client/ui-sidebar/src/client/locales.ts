@@ -11,6 +11,12 @@ export const zh = {
   'panels.label': '全局面板',
   'navigation.label': '导航',
   'panels.more': '更多',
+  'tools.settings': '设置',
+  'tools.achievements': '成就',
+  'tabs.label': '导航视图',
+  'tabs.workspace': '工作区',
+  'tabs.botTeam': 'Bot Team',
+  'tabs.team': '智能体团队',
   'version.copied': '版本号复制成功',
 } satisfies Record<string, string>
 
@@ -28,6 +34,12 @@ export const en = {
   'panels.label': 'Global panels',
   'navigation.label': 'Navigation',
   'panels.more': 'More',
+  'tools.settings': 'Settings',
+  'tools.achievements': 'Achievements',
+  'tabs.label': 'Navigation views',
+  'tabs.workspace': 'Workspace',
+  'tabs.botTeam': 'Bot Team',
+  'tabs.team': 'Agents',
   'version.copied': 'Version copied',
 } satisfies Record<SidebarKey, string>
 
@@ -42,6 +54,12 @@ export const ja = {
   'panels.label': 'グローバルパネル',
   'navigation.label': 'ナビゲーション',
   'panels.more': 'その他',
+  'tools.settings': '設定',
+  'tools.achievements': '実績',
+  'tabs.label': 'ナビゲーション',
+  'tabs.workspace': 'ワークスペース',
+  'tabs.botTeam': 'Bot Team',
+  'tabs.team': 'エージェント',
   'version.copied': 'バージョンをコピーしました',
 } satisfies Record<keyof typeof en, string>
 
@@ -56,6 +74,12 @@ export const es = {
   'panels.label': 'Paneles globales',
   'navigation.label': 'Navegación',
   'panels.more': 'Más',
+  'tools.settings': 'Ajustes',
+  'tools.achievements': 'Logros',
+  'tabs.label': 'Vistas de navegación',
+  'tabs.workspace': 'Espacio de trabajo',
+  'tabs.botTeam': 'Bot Team',
+  'tabs.team': 'Agentes',
   'version.copied': 'Versión copiada',
 } satisfies Record<keyof typeof en, string>
 
@@ -70,6 +94,12 @@ export const fr = {
   'panels.label': 'Panneaux globaux',
   'navigation.label': 'Navigation',
   'panels.more': 'Plus',
+  'tools.settings': 'Paramètres',
+  'tools.achievements': 'Succès',
+  'tabs.label': 'Vues de navigation',
+  'tabs.workspace': 'Espace de travail',
+  'tabs.botTeam': 'Bot Team',
+  'tabs.team': 'Agents',
   'version.copied': 'Version copiée',
 } satisfies Record<keyof typeof en, string>
 
@@ -84,6 +114,12 @@ export const de = {
   'panels.label': 'Globale Bereiche',
   'navigation.label': 'Navigation',
   'panels.more': 'Mehr',
+  'tools.settings': 'Einstellungen',
+  'tools.achievements': 'Erfolge',
+  'tabs.label': 'Navigationsansichten',
+  'tabs.workspace': 'Arbeitsbereich',
+  'tabs.botTeam': 'Bot Team',
+  'tabs.team': 'Agenten',
   'version.copied': 'Version kopiert',
 } satisfies Record<keyof typeof en, string>
 
@@ -98,6 +134,12 @@ export const ru = {
   'panels.label': 'Глобальные панели',
   'navigation.label': 'Навигация',
   'panels.more': 'Ещё',
+  'tools.settings': 'Настройки',
+  'tools.achievements': 'Достижения',
+  'tabs.label': 'Режимы навигации',
+  'tabs.workspace': 'Рабочая область',
+  'tabs.botTeam': 'Bot Team',
+  'tabs.team': 'Агенты',
   'version.copied': 'Версия скопирована',
 } satisfies Record<keyof typeof en, string>
 
@@ -112,5 +154,11 @@ export const pt = {
   'panels.label': 'Painéis globais',
   'navigation.label': 'Navegação',
   'panels.more': 'Mais',
+  'tools.settings': 'Configurações',
+  'tools.achievements': 'Conquistas',
+  'tabs.label': 'Visões de navegação',
+  'tabs.workspace': 'Área de trabalho',
+  'tabs.botTeam': 'Bot Team',
+  'tabs.team': 'Agentes',
   'version.copied': 'Versão copiada',
 } satisfies Record<keyof typeof en, string>

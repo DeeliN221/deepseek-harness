@@ -1,0 +1,487 @@
+/* dsh-sidebar-nav (single-row) — 顶部工具并入原有 logo 行，第二行只放
+ * 「工作区 / Bot Team」页签。
+ *
+ * 设置座位继续渲染官方 `sidebar.settings`（AccountMenu 保持挂载，登录状态
+ * 提示、打开设置时刷新账号、登录/退出对话框的生命周期不变），按钮形态由
+ * settings-account 侧补丁改为设置齿轮：`[data-dshsn-settings]`。
+ * 全部使用不带哈希的 .dshsn-* 类名与 data 属性，避免依赖上游 CSS Module 哈希。 */
+
+/* ── 顶部工具组（位于 logo 行内） ───────────────────────────────────────
+ * 工具组渲染**全部已注册面板**（注册/注销即时生效），排除 Bot Team（专属页签）
+ * 与插件入口（logo 行已有固定按钮）的重复。空间不足时横向滚动，用两侧渐隐
+ * 提示还有隐藏入口；设置座位固定在滚动区之外，始终可直接点到。 */
+.dshsn-toolsWrap {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 2px;
+  min-width: 0;
+  -webkit-app-region: no-drag;
+}
+
+.dshsn-toolsWrap[data-wide="false"] {
+  flex: none;
+  flex-direction: column;
+  width: 100%;
+  justify-content: flex-start;
+}
+
+/* 折叠 rail：工具组仍挂载在同一 logo 行内（不换父节点），用换行把它排到第二行，
+ * 避免 SettingsRoot / AccountMenu 因卸载重挂载而丢通知与对话框状态。 */
+[data-window-drag]:has(> .dshsn-toolsWrap[data-wide="false"]) {
+  flex-direction: column;
+  height: auto;
+  align-items: center;
+}
+
+[data-window-drag] > .dshsn-toolsWrap[data-wide="false"] .dshsn-tools {
+  max-height: min(50vh, 360px);
+}
+
+.dshsn-toolsWrap[data-wide="false"] {
+  flex: 0 0 100%;
+  order: 20;
+  margin-top: 6px;
+}
+
+[data-window-drag]:has(> .dshsn-toolsWrap[data-wide="false"]) [data-dshsn-plugins] {
+  width: 36px;
+  height: 36px;
+}
+
+/* 可发现的溢出提示：只在被隐藏的那一侧显示渐隐。 */
+.dshsn-toolsWrap::before,
+.dshsn-toolsWrap::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 18px;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
+  transition: opacity 150ms ease;
+}
+
+.dshsn-toolsWrap::before {
+  left: 0;
+  background: linear-gradient(to right, var(--dsw-alias-bg-base, Canvas), transparent);
+}
+
+.dshsn-toolsWrap::after {
+  right: 0;
+  background: linear-gradient(to left, var(--dsw-alias-bg-base, Canvas), transparent);
+}
+
+.dshsn-toolsWrap[data-overflow="start"]::before,
+.dshsn-toolsWrap[data-overflow="both"]::before,
+.dshsn-toolsWrap[data-overflow="end"]::after,
+.dshsn-toolsWrap[data-overflow="both"]::after {
+  opacity: 1;
+}
+
+.dshsn-toolsWrap[data-wide="false"]::before,
+.dshsn-toolsWrap[data-wide="false"]::after {
+  left: 0;
+  right: 0;
+  width: auto;
+  height: 14px;
+}
+
+.dshsn-toolsWrap[data-wide="false"]::before {
+  top: 0;
+  bottom: auto;
+  background: linear-gradient(to bottom, var(--dsw-alias-bg-base, Canvas), transparent);
+}
+
+.dshsn-toolsWrap[data-wide="false"]::after {
+  top: auto;
+  bottom: 0;
+  background: linear-gradient(to top, var(--dsw-alias-bg-base, Canvas), transparent);
+}
+
+.dshsn-tools {
+  display: flex;
+  /* 占满 logo 行剩余宽度，但至少留出一个入口，避免被固定控件挤成 0 宽。 */
+  flex: 1 1 auto;
+  min-width: 48px;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+  /* logo 行是桌面客户端的窗口拖拽区，按钮必须显式退出拖拽区才可点击。 */
+  -webkit-app-region: no-drag;
+}
+
+.dshsn-tools::-webkit-scrollbar {
+  display: none;
+}
+
+/* 折叠成 56px rail 时作为 logo 行下方的纵向列；入口多于一屏时纵向滚动。 */
+.dshsn-tools[data-wide="false"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-height: 100%;
+  padding: 0 0 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.dshsn-icon {
+  display: inline-flex;
+  flex: none;
+  -webkit-app-region: no-drag;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.dshsn-icon:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.dshsn-icon[aria-current="page"] {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.dshsn-icon:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-focus, currentColor);
+  outline-offset: 2px;
+}
+
+.dshsn-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 插件 tab 左侧的两个常驻入口（2026-11-30）：成就（parked 页脚动作代理）+
+ * 上下文洞察。整组固定在 logo 行里，不参与工具行的横向滚动，所以窄屏时
+ * 也不会被插件 tab 或滚动区挤走。 */
+.dshsn-lead {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  -webkit-app-region: no-drag;
+}
+
+/* 设置固定在工具组末端，用一条细线与面板入口分隔。 */
+.dshsn-settings {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-width: 0;
+  margin-left: 2px;
+  padding-left: 4px;
+  border-left: 1px solid var(--dsw-alias-border-l3);
+}
+
+.dshsn-toolsWrap[data-wide="false"] .dshsn-settings {
+  margin-left: 0;
+  padding-left: 0;
+  border-left: none;
+}
+
+.dshsn-settings > * {
+  flex: none;
+  min-width: 0;
+}
+
+/* settings-account 补丁后，座位内的触发器是设置齿轮按钮：
+ * 点击直接打开设置对话框，不再弹出「设置/意见反馈/登录」菜单。 */
+.dshsn-toolsWrap .dshsn-settings [data-dshsn-settings] {
+  display: inline-flex;
+  -webkit-app-region: no-drag;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.dshsn-toolsWrap .dshsn-settings [data-dshsn-settings]:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.dshsn-toolsWrap .dshsn-settings [data-dshsn-settings][aria-expanded="true"] {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.dshsn-toolsWrap .dshsn-settings [data-dshsn-settings]:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-focus, currentColor);
+  outline-offset: 2px;
+}
+
+.dshsn-tools[data-wide="false"] .dshsn-icon,
+.dshsn-toolsWrap[data-wide="false"] .dshsn-settings [data-dshsn-settings] {
+  width: 36px;
+  height: 36px;
+}
+
+/* rail：常驻入口与工具行保持同一档点击尺寸（工具行此时也是 36px）。 */
+[data-window-drag]:has(> .dshsn-toolsWrap[data-wide="false"]) .dshsn-lead .dshsn-icon {
+  width: 36px;
+  height: 36px;
+}
+
+/* 触摸设备：30px 目标 + 紧凑间距，保证 280px 抽屉里 6 个入口与折叠按钮同排。 */
+@media (pointer: coarse) {
+  .dshsn-tools {
+    gap: 2px;
+  }
+
+  .dshsn-icon,
+  .dshsn-toolsWrap .dshsn-settings [data-dshsn-settings] {
+    width: 28px;
+    height: 28px;
+  }
+
+  .dshsn-settings {
+    padding-left: 1px;
+  }
+}
+
+/* ── 第二行：只有 工作区 / Bot Team 两枚页签 ─────────────────────────── */
+.dshsn-tabs {
+  display: flex;
+  flex: none;
+  -webkit-app-region: no-drag;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  margin: 0 0 8px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.dshsn-tab {
+  display: inline-flex;
+  flex: 1 1 0;
+  -webkit-app-region: no-drag;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  overflow: hidden;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.dshsn-tab:hover {
+  color: var(--dsw-alias-label-primary);
+}
+
+.dshsn-tabOn {
+  background: var(--dsw-alias-bg-base, Canvas);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+.dshsn-tab:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-focus, currentColor);
+  outline-offset: 1px;
+}
+
+@media (pointer: coarse) {
+  .dshsn-tab {
+    height: 32px;
+    font-size: 12.5px;
+  }
+}
+
+@media (max-width: 400px) {
+  .dshsn-tab {
+    padding: 0 6px;
+    font-size: 11.5px;
+  }
+}
+
+/* 仅当 logo 行直接承载本任务工具组时，才抬高品牌按钮的最小命中区；
+ * 用 :has() 精确限定当前侧栏，避免影响其他 dockkit / 会话页签的拖拽行。 */
+[data-window-drag]:has(> .dshsn-toolsWrap) > :first-child {
+  min-width: 24px;
+}
+
+/* 320px 级窄屏：再收一档，避免品牌标记被挤压。 */
+@media (max-width: 340px) and (pointer: coarse) {
+  .dshsn-icon,
+  .dshsn-toolsWrap .dshsn-settings [data-dshsn-settings] {
+    width: 26px;
+    height: 26px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dshsn-icon,
+  .dshsn-settings [data-dshsn-settings],
+  .dshsn-tab {
+    transition: none;
+  }
+}
+
+/* ── rail (0.2.9): one horizontal strip, scrolled sideways ───────────────
+   Master reflows the tool row into a vertical block once the column is the
+   56px rail. The navigation must stay a single row there too, so the whole
+   logo row becomes the scroller and the tools keep their inline flow. */
+html[data-sidebar-collapsed='true'] .logoRow {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+html[data-sidebar-collapsed='true'] .logoRow::-webkit-scrollbar {
+  display: none;
+}
+
+html[data-sidebar-collapsed='true'] .dshsn-toolsWrap,
+html[data-sidebar-collapsed='true'] .dshsn-toolsWrap[data-wide='false'] {
+  flex: 0 0 auto;
+  order: 0;
+  margin-top: 0;
+  max-height: none;
+}
+
+/* rail 只有 56px：0.2.14 新加的「成就 + 上下文洞察」整组是横向 inline-flex，
+   放进 rail 会把这行撑宽，把折叠按钮挤出可视区（折叠后点不回去）。rail 下隐藏该组，
+   展开后自动恢复；折叠态仍保留插件入口与工具行本来的一组。 */
+html[data-sidebar-collapsed='true'] .dshsn-lead {
+  display: none;
+}
+
+/* 第二行的「工作区 / 智能体团队」分段开关在 56px rail 里会把中文竖排成两列，
+   既占地方又不可读；折叠态直接收起，展开后恢复。 */
+html[data-sidebar-collapsed='true'] .dshsn-switch {
+  display: none;
+}
+
+html[data-sidebar-collapsed='true'] .dshsn-tools {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  overflow: visible;
+  max-height: none;
+}
+
+/* ── 工作区 / 智能体团队 segmented switch (0.2.12) ───────────────────────── */
+.dshsn-switch {
+  display: flex;
+  gap: 2px;
+  margin: 2px 4px 6px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.dshsn-switchOption {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.dshsn-switchOption:hover {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.dshsn-switchOption[aria-selected='true'] {
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+
+.dshsn-switchOption:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-selected);
+  outline-offset: 1px;
+}
+
+/* ── 顶部一行永远排得下（2026-12-01） ────────────────────────────────────
+ * 手机抽屉里首枚图标被左边缘削掉一半：外部插件给这一行注入过一段「单行合并」
+ * 外观补丁，把 .dshsn-lead / .dshsn-toolsWrap / .dshsn-tools 摊成 display:
+ * contents，于是工具行不再是滚动容器，logo 行的 justify-content: flex-end
+ * 在入口变多时向左侧溢出，被 .logoRow 的 overflow: hidden 裁切。
+ *
+ * 这一行的布局属于侧栏自己：把包装层还原成弹性容器（选择器权重高于那段补丁），
+ * 溢出交给工具行自己的横向滚动与两侧渐隐提示；再给窄屏两档收口，保证
+ * 「抽屉宽度 - 常驻入口」始终留着至少一枚入口的位置。 */
+[data-window-drag]:has(> .dshsn-toolsWrap[data-wide='true']) > .dshsn-lead.dshsn-lead,
+[data-window-drag]:has(> .dshsn-toolsWrap[data-wide='true']) > .dshsn-toolsWrap.dshsn-toolsWrap,
+[data-window-drag]:has(> .dshsn-toolsWrap[data-wide='true']) .dshsn-tools.dshsn-tools {
+  display: flex;
+}
+
+[data-window-drag]:has(> .dshsn-toolsWrap[data-wide='true']) > .dshsn-lead.dshsn-lead {
+  display: inline-flex;
+}
+
+/* 窄屏收口第一档：抽屉只有 280px，常驻入口与折叠按钮之间的间距按 4px 走，
+   工具行保底一枚 28px 入口，其余靠自己横向滚动。 */
+@media (width <= 380px) {
+  [data-window-drag]:has(> .dshsn-toolsWrap) {
+    gap: 4px;
+  }
+
+  .dshsn-lead {
+    gap: 2px;
+  }
+
+  .dshsn-toolsWrap,
+  .dshsn-tools {
+    min-width: 28px;
+  }
+}
+
+/* 窄屏收口第二档：320px 级手机的抽屉只剩 ~230px，插件入口与折叠按钮
+   收到 36px（与 rail 同档，仍是好点的大小），行内 4px 间距。 */
+@media (width <= 340px) and (pointer: coarse) {
+  [data-window-drag]:has(> .dshsn-toolsWrap) > [data-dshsn-plugins],
+  [data-window-drag]:has(> .dshsn-toolsWrap) > [data-sidebar-toggle] {
+    inline-size: 36px;
+    block-size: 36px;
+  }
+}
