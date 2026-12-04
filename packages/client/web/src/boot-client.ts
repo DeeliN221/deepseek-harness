@@ -44,14 +44,22 @@ export interface ClientBootOptions {
   readonly manifest: BootManifest
   /** Per-entry state reporting (the boot page); omitted when no one renders progress. */
   readonly onEntryState?: (name: string, state: EntryStateLabel) => void
+  /** Optional-entry diagnostics, delivered only after the audit accepts startup. */
+  readonly onOptionalFailures?: (failures: readonly { name: string; reason: string }[]) => void
 }
 
 /**
  * Compose the client: `ctx.plugin(Loader)`, `loader.internal = modules`, one
- * `loader.create({ name })` per manifest row, `loader.await()`, then
+ * `loader.create({ name })` per eager manifest row, `loader.await()`, then
  * {@link assertEntriesActive}. A row whose module cannot be imported is marked
  * failed; the Loader logs its import error, the module system records it, and
  * the audit reports that error text per entry.
+ *
+ * Deferred rows (`lazy`) get no Loader entry here: their bundles are in no
+ * initial batch, so creating entries for them would fetch exactly the bytes
+ * the deferral exists to avoid. The page materializes them later through
+ * `modules.activateDeferred`, and the audit covers only what boot awaited —
+ * eager entry activation order and failure semantics are unchanged.
  * @param options - context, module system, manifest, optional progress sink.
  * @returns resolves after the audit accepts the tree, including after optional-entry warnings;
  * rejects with the audit report when a required entry is inactive.
@@ -68,7 +76,7 @@ export async function bootClient(options: ClientBootOptions): Promise<void> {
     onEntryState?.(entry.options.name, STATE_LABELS[entry.fiber.state])
   })
 
-  const rows = manifest.plugins.map(row => row.id)
+  const rows = manifest.plugins.filter(row => !row.lazy).map(row => row.id)
   for (const name of rows) onEntryState?.(name, 'loading')
   await options.modules.entries.start(loader, manifest)
   for (const entry of loader.entries()) {
@@ -76,7 +84,7 @@ export async function bootClient(options: ClientBootOptions): Promise<void> {
   }
 
   await loader.await()
-  await assertEntriesActive(ctx, options.modules)
+  await assertEntriesActive(ctx, options.modules, undefined, options.onOptionalFailures)
 }
 
 /**
@@ -91,6 +99,7 @@ export async function bootClient(options: ClientBootOptions): Promise<void> {
  *   failed to import or was rejected at creation (its module exports no plugin); like the
  *   Host audit's `failed to import`, both are reported as an import failure.
  * @param warn - sink for the optional-entry warning.
+ * @param onOptionalFailures - optional presentation sink for the accepted audit diagnostics.
  * @returns resolves after any optional-entry warning.
  * @throws {Error} rejects when a required entry is inactive, listing every non-active entry with its
  *   reason and marking the required ones; no warning is written in that case.
@@ -99,6 +108,7 @@ export async function assertEntriesActive(
   ctx: Context,
   modules: Pick<ClientModuleLoader, 'importError'>,
   warn: (message: string) => void = (message) => { console.warn(message) },
+  onOptionalFailures?: ClientBootOptions['onOptionalFailures'],
 ): Promise<void> {
   const failures: { name: string; reason: string }[] = []
   for (const entry of ctx.loader.entries()) {
@@ -133,6 +143,7 @@ export async function assertEntriesActive(
   }
   const lines = failures.map(({ name, reason }) => `${name}: ${reason}`)
   warn(`web boot: warning: ${String(failures.length)} ${entryNoun(failures.length)} did not activate\n${lines.join('\n')}`)
+  onOptionalFailures?.(failures)
 }
 
 /** Singular or plural noun for an entry count in audit reports. */

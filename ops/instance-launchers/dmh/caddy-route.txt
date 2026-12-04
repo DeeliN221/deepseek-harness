@@ -1,0 +1,16 @@
+# Insert in the existing hermes-agent host, after import authelia_auth.
+@zzl_dsh_entry {
+  path /dsh/entry
+  header_regexp Remote-User ^(?:xbugs|zzl)$
+}
+handle @zzl_dsh_entry {
+  rewrite * /entry
+  reverse_proxy nas-dsh-zzl:3086 {
+    header_up -Authorization
+    header_up -Cookie
+  }
+}
+@dsh_denied path /dsh /dsh/*
+handle @dsh_denied {
+  respond "DSH user is not mapped" 403
+}

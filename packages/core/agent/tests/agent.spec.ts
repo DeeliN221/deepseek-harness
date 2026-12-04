@@ -119,6 +119,28 @@ describe('AgentRegistry', () => {
     expect(lifecycle).toEqual(['created:a1', 'disposed:a1'])
   })
 
+  it('reports Host-tool support only for the exact live entry that declared it', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(AgentRegistry)
+    const declared = stubAgent('host-tools')
+    const undeclared = stubAgent('no-host-tools')
+    expect(ctx.agents.supportsHostTools(declared)).toBe(false)
+    const detach = ctx.agents.enter(declared, { hostTools: true })
+    ctx.agents.enter(undeclared)
+    expect(ctx.agents.supportsHostTools(declared)).toBe(true)
+    expect(ctx.agents.supportsHostTools(undeclared)).toBe(false)
+    expect(ctx.agents.supportsHostTools(stubAgent('host-tools', { session: declared.session }))).toBe(false)
+    detach()
+    expect(ctx.agents.supportsHostTools(declared)).toBe(false)
+    const replacement = stubAgent('host-tools')
+    const detachReplacement = ctx.agents.enter(replacement, { hostTools: true })
+    expect(ctx.agents.supportsHostTools(declared)).toBe(false)
+    expect(ctx.agents.supportsHostTools(replacement)).toBe(true)
+    detachReplacement()
+  })
+
   it('rejects an agent whose registry and session identities differ', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionProjectionRegistry)

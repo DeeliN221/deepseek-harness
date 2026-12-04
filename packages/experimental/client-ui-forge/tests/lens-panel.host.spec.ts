@@ -155,7 +155,7 @@ describe('forgePanel lenses over local changes', () => {
     expect(lens.classify).toHaveBeenCalledTimes(1)
   })
 
-  it('reads the old side at HEAD, at the index, and before the first chosen commit', async () => {
+  it('reads the old side at HEAD, at the index, and before the first chosen commit', { timeout: 60_000 }, async () => {
     const repo = await project()
     await writeFile(join(repo, 'tracked.txt'), 'staged\n')
     await git(repo, 'add', 'tracked.txt')

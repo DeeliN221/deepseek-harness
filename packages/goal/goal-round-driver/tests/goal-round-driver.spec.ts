@@ -100,7 +100,7 @@ async function harness(script: ScriptEntry[]): Promise<Harness> {
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(GoalService)
-  const driver = await ctx.plugin(goalSession)
+  const driver = await ctx.plugin(goalSession, { turnGuardEnabled: false })
   await ctx.plugin(AgentLoop, { agents: [] })
   const adapter = new ScriptedAdapter(script)
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -237,7 +237,7 @@ describe('same-session goal driving', () => {
     const agent = await ctx.agentLoop.create(brandString<SessionId>('goal-session-hot-load'), { provider: 'mock', model: 'mock' })
     const created = ctx.goals.create(agent, { objective: 'wait for a human', maxGoalRounds: 1 })
 
-    await ctx.plugin(goalSession)
+    await ctx.plugin(goalSession, { turnGuardEnabled: false })
     await Promise.resolve()
     expect(ctx.goals.get(agent)).toMatchObject({ phase: 'active', activation: 'disarmed', revision: 1 })
     expect(adapter.requests).toHaveLength(0)
@@ -250,7 +250,6 @@ describe('same-session goal driving', () => {
   it.each([
     ['rate limit', new LlmError('slow down', 'RATE_LIMIT')],
     ['request error', new Error('provider broke')],
-    ['max tokens', maxTokensResponse('unfinished')],
   ] as const)('disarms automatic continuation after a %s', async (_label, response) => {
     const test = await harness([response])
     test.ctx.goals.create(test.agent, { objective: 'stop safely', maxGoalRounds: 8 })
@@ -260,6 +259,35 @@ describe('same-session goal driving', () => {
 
     expect(goal).toMatchObject({ roundsStarted: 1, activation: 'disarmed' })
     expect(test.adapter.requests).toHaveLength(1)
+  })
+
+  // A truncated output is a size limit, not a failure: the driver admits another
+  // round while the consecutive-truncation budget lasts (fork behavior).
+  it('keeps continuing after a truncated output instead of disarming', async () => {
+    const test = await harness([maxTokensResponse('cut'), 'hang'])
+    test.ctx.goals.create(test.agent, { objective: 'survive truncation', maxGoalRounds: 8 })
+
+    await vi.waitFor(() => {
+      expect(test.adapter.requests.length).toBeGreaterThanOrEqual(2)
+    })
+    const goal = test.ctx.goals.get(test.agent)
+    expect(goal?.phase).toBe('active')
+    expect(goal?.activation).toBe('armed')
+    expect(goal?.roundsStarted).toBeGreaterThanOrEqual(2)
+  })
+
+  it('blocks after three consecutive truncated outputs', async () => {
+    const test = await harness([
+      maxTokensResponse('a'),
+      maxTokensResponse('b'),
+      maxTokensResponse('c'),
+    ])
+    test.ctx.goals.create(test.agent, { objective: 'stop after truncations', maxGoalRounds: 8 })
+
+    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+
+    expect(goal?.blockedReason?.code).toBe('max-tokens')
+    expect(test.adapter.requests).toHaveLength(3)
   })
 
   it('maps a downstream step rejection to blocked without entering the round', async () => {

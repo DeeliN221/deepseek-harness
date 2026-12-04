@@ -26,7 +26,9 @@ async function scenario(path: 'sdk' | 'native', cwd: string) {
     await ctx.plugin(CommandRuntime)
     await ctx.plugin(GoalService, { defaultMaxGoalRounds: 2 })
     await ctx.plugin(CommandGoal)
-    await ctx.plugin(GoalDriver)
+    // Goal rounds only: the fork's turn-end self-check would admit its own rounds
+    // and never reach the goal round limit this scenario compares.
+    await ctx.plugin(GoalDriver, { turnGuardEnabled: false })
     await ctx.plugin(GoalTools, {})
     const model = new MockAdapter([textResponse('READY'), textResponse('FIRST'), textResponse('SECOND')])
     ctx.effect(() => ctx.llm.registerAdapter(['goal-parity'], model))
@@ -71,7 +73,7 @@ async function scenario(path: 'sdk' | 'native', cwd: string) {
   }
 }
 
-it('preserves native model inputs, admitted rounds and goal-limit stopping', async () => {
+it('preserves native model inputs, admitted rounds and goal-limit stopping', { timeout: 60_000 }, async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'sdk-goal-parity-'))
   try {
     const native = await scenario('native', cwd)

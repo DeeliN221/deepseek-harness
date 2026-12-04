@@ -50,6 +50,8 @@ interface AgentHandle {
 
 `AgentFactory` is the creation interface behind the registry: the loop registers its factory via `ctx.agents.setFactory()`, so consumers use `ctx.agents` without depending on the concrete loop package. The registry passes creation options and the caller Context to the factory; the caller Context owns the returned handle's lifetime. The exact `create`/`resume` signatures and rollback contracts are in the [generated section](#ctxagents--agentregistry) below.
 
+An external `AgentDriverProvider` receives `AgentDriverInput.runtime`, the Host-owned `AgentDriverRuntime` capability. `createScope(driver)` mints the driver's `Scope`; `agentEvents(driver)` creates its scoped event dispatcher. Drivers use these operations instead of importing their own scope or event factories. The AgentFactory drains scopes minted during a failed constructor before rejecting creation; a published driver's returned scope follows normal factory teardown. The [AgentDriverInput declaration](../../packages/core/agent/src/runtime-types.ts) owns the complete input contract.
+
 ## The agent handle
 
 `Agent` is the surface every plugin (UI, hooks, orchestrators) programs against; `ctx.agents.get(id)` returns it, and the [initiator scope](#initiating-agent) carries it. The concrete implementation is package-internal to dsh-agent-loop; nothing outside the loop depends on it. The unified `send` method exposes target and wakeup routing directly; `followup`, `steer`, and `inject` are fixed-preset aliases.
@@ -122,6 +124,14 @@ interface Agent {
    * @param message - identified prompt content and the source that supplied it.
    */
   followup(message: UserMessage): void
+
+  /**
+     * Wake already-persisted inbox work without inserting or reclassifying input.
+     * A maintenance owner latches this wake until its reservation settles.
+     * Providers without this capability cannot recover an existing inbox.
+     * @throws when a live driver already owns the Agent.
+     */
+  resumePending?(): void
 
   /**
    * Submit steering for the nearest step. An idle driver starts a turn;
@@ -202,6 +212,11 @@ type AssistantStreamFrame =
  * Persona belongs to system-prompt sections.
  */
 interface AgentOptions {
+  /**
+   * Execution engine for creation; resume must agree with durable ownership.
+   * Omission uses the recorded engine, or LLM for legacy sessions.
+   */
+  execution?: AgentExecution
   /** Provider route (must have a registered adapter at call time). */
   provider?: string
   /** Model id interpreted by the selected provider adapter. */
@@ -244,6 +259,10 @@ interface Model {
 ```ts type-equiv
 /** Complete provider, model, and optional reasoning effort chosen for one Session's model steps. */
 interface ModelSelection {
+  /** Execution engine; omission denotes the native LLM driver. */
+  execution?: AgentExecution
+  /** Provider-confirmed user-facing model name; not part of route identity. */
+  displayName?: string
   /** Registered provider route. */
   provider: string
   /** Provider-owned model id. */
@@ -260,9 +279,9 @@ interface ModelSelection {
  * default again instead of pinning it as a choice.
  */
 interface ModelSelectionProjectionState {
-  /** Selection used by the latest recorded model request. */
+  /** Selection used by the latest native request or confirmed by the external driver. */
   readonly lastUsed: ModelSelection | null
-  /** Later recorded selection not yet used by a matching model request. */
+  /** Later selection not yet used by a matching request or external confirmation. */
   readonly pending: ModelSelection | null
 }
 ```
@@ -270,7 +289,7 @@ interface ModelSelectionProjectionState {
 ```ts type-equiv
 /** Client view of the durable model-selection fold. */
 interface ModelSelectionProjection {
-  /** Selection used by the latest recorded model request. */
+  /** Selection used by the latest native request or confirmed by the external driver. */
   readonly lastUsed: ModelSelection | null
   /** Selection the next model step uses; null while the Agent's initial options supply the route. */
   readonly next: ModelSelection | null
@@ -697,6 +716,28 @@ Initiator methods provide same-process causal attribution only. Ambient presence
 turnBoundaryOf(session: Session): TurnBoundaryProjection
 
 /**
+ * Read durable execution ownership without loading history or choosing a default.
+ * @param session - prepared Session to inspect.
+ * @returns the bound engine, or undefined for unbound native and legacy Sessions.
+ */
+executionOf(session: Session): AgentExecution | undefined
+
+/**
+ * Register an external driver for the calling fiber's lifetime.
+ * @param execution - external execution engine.
+ * @param provider - synchronous idle-driver constructor.
+ * @returns the Cordis effect disposer; fiber disposal awaits all leased lifecycles.
+ */
+registerDriver(execution: 'acp', provider: AgentDriverProvider): () => void
+
+/**
+ * Capture one active provider without exposing its registry slot.
+ * @param execution - external execution engine to acquire.
+ * @returns a lease whose listeners are drained on provider unload.
+ */
+acquireDriver(execution: 'acp'): AgentDriverLease
+
+/**
  * Read the Agent that initiated the inherited asynchronous driver chain.
  * Use this optional form for logging, tracing, metrics, or host attribution
  * that also supports agentless calls. When a parent creates a child, setup
@@ -807,12 +848,14 @@ register(agent: Agent): ReturnType<Context['effect']>
  * returned detach closure into its pre-installed composite teardown before
  * calling {@link announce}. Ordinary callers use {@link register}.
  * @param agent - the prepared, unpublished agent.
+ * @param metadata - registration facts captured by the caller; omitted
+ *   `hostTools` means the agent does not support Host tools.
  * @returns an idempotent closure that removes this exact entry and emits
  *   `agent/disposed` with listener failures contained. When called from a
  *   `agent/created` listener, removal and disposal wait until the serial
  *   creation dispatch settles.
  */
-enter(agent: Agent): () => void
+enter(agent: Agent, metadata: { readonly hostTools?: boolean } = {}): () => void
 
 /**
  * Announce an agent previously inserted with {@link enter}.
@@ -832,6 +875,14 @@ async announce(agent: Agent, source: SessionStartSource, signal?: AbortSignal): 
  * @returns the agent, or undefined when no live agent has that id.
  */
 get(id: SessionId): Agent | undefined
+
+/**
+ * Whether a live agent was registered with Host-tool support.
+ * @param agent - the exact agent to check.
+ * @returns true only when `agent` is the live entry and its registration
+ *   declared Host-tool support; unregistered, stale or undeclared agents are false.
+ */
+supportsHostTools(agent: Agent): boolean
 
 /**
  * All live agents, in registration order.

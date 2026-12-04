@@ -71,7 +71,8 @@
     "clsx": "^2.1.1",
     "@deepseek-ai/dsh-client-product-analytics": "workspace:*",
     "@deepseek-ai/dsh-util-text-search": "workspace:*",
-    "@deepseek-ai/dsh-client-ui-responsive": "workspace:*"
+    "@deepseek-ai/dsh-client-ui-responsive": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-workspace": "workspace:*"
   },
   "files": [
     "locale/*.json",

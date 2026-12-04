@@ -45,6 +45,8 @@ const CHILD_NAMES = Object.keys(CHILD_SPECS) as Array<keyof typeof CHILD_SPECS>
  * adding a section changes this list.
  */
 const PRODUCT_SECTIONS: readonly string[] = ['general', 'models', 'plugins', 'agent-presets', 'remote-connection']
+/** The fork registers Account for the whole account/watch lifetime, so it leads both states. */
+const SECTIONS_WITH_ACCOUNT: readonly string[] = ['account', ...PRODUCT_SECTIONS]
 /** Onboarding steps the web-app roster registers, in coordinator order; both come from ui-settings-models. */
 const PRODUCT_ONBOARDING: readonly { id: string; order: number }[] = [
   { id: 'welcome-notice', order: -100 },
@@ -98,7 +100,7 @@ describe('ui-settings-general shell', () => {
     const c = await start()
     const { sections } = injectedOf(c).hooks
     const product = sections.getSnapshot()
-    expect(product.map(row => row.id)).toEqual(PRODUCT_SECTIONS)
+    expect(product.map(row => row.id)).toEqual(SECTIONS_WITH_ACCOUNT)
     c.ctx.slots.register({ name: 'settings.section', id: 'z', order: 1_000, label: 'Z' } as never, () => null)
     // No order and no label: both projection defaults apply, and order 0 sorts among the product rows.
     c.ctx.slots.register({ name: 'settings.section', id: 'a' } as never, () => null)
@@ -117,19 +119,19 @@ describe('ui-settings-general shell', () => {
     off()
   })
 
-  it('shows Account first only while signed in and removes it on sign-out', async ({ start }) => {
+  it('keeps Account first for the whole account/watch lifetime', async ({ start }) => {
     const c = await start()
     const { sections } = injectedOf(c).hooks
     await c.mock.streams.opened('account/watch', 1)
-    expect(sections.getSnapshot().map(row => row.id)).toEqual(PRODUCT_SECTIONS)
+    expect(sections.getSnapshot().map(row => row.id)).toEqual(SECTIONS_WITH_ACCOUNT)
     c.mock.streams.push('account/watch', { type: 'snapshot', state: { status: 'credential-stored', attempt: null } })
     await vi.waitFor(() => {
-      expect(sections.getSnapshot().map(row => row.id)).toEqual(['account', ...PRODUCT_SECTIONS])
+      expect(sections.getSnapshot().map(row => row.id)).toEqual(SECTIONS_WITH_ACCOUNT)
     })
     c.mock.streams.push('account/watch', { type: 'snapshot', state: { status: 'credential-stored', attempt: null } })
     await vi.waitFor(() => { expect(sections.getSnapshot().filter(row => row.id === 'account')).toHaveLength(1) })
     c.mock.streams.push('account/watch', { type: 'snapshot', state: { status: 'signed-out', attempt: null } })
-    await vi.waitFor(() => { expect(sections.getSnapshot().map(row => row.id)).toEqual(PRODUCT_SECTIONS) })
+    await vi.waitFor(() => { expect(sections.getSnapshot().map(row => row.id)).toEqual(SECTIONS_WITH_ACCOUNT) })
   })
 
   it('projects the roster Connection control without copying its state; reconnect opens a new $events generation', async ({ start }) => {

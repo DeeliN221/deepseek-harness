@@ -226,11 +226,15 @@ describe('ClientAssistantStream', () => {
   })
 
   it('rebaselines committed outcomes without one exact staged settlement', () => {
+    // A settlement inside the replacement window for the still-open attempt is
+    // staged rather than published, so the End frame settles it.
     const published = new ClientAssistantStream()
     published.replace([attemptEvent(2)], baseline(0))
     expect(published.acceptFrame(end(0, {
       kind: 'committed', eventType: 'assistant/attempt', seq: 2,
-    }))).toBeUndefined()
+    }))).toEqual({
+      type: 'settlement', attemptId: ATTEMPT, entry: attemptEvent(2),
+    })
 
     const missing = opened()
     expect(missing.acceptFrame(end(0, {

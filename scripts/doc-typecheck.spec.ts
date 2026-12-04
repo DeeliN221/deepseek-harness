@@ -6,7 +6,9 @@ import { expect, it } from 'vitest'
 import { compileBlocks, extractBlocks } from './doc-typecheck.ts'
 import { removeFixtureSafely } from './test-fixture-cleanup.ts'
 
-it('checks Client examples against their JSX project and rejects invalid props without mixing Host types', () => {
+// Two real TypeScript projects are created and compiled in-process; the
+// default five-second budget ends before `tsc` finishes its second pass.
+it('checks Client examples against their JSX project and rejects invalid props without mixing Host types', { timeout: 120_000 }, () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-doc-faces-'))
   try {
     for (const face of ['host', 'client'] as const) {

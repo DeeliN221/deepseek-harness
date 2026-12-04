@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Run an isolated DSH and a narrowly gated SSO bootstrap handoff."""
+import http.server
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import socket
+import subprocess
+import threading
+import time
+import urllib.parse
+from backup import backup
+from seed_profile import seed_profile
+
+DATA = Path('/data/dsh')
+PUBLIC_URL = os.environ.get('DSH_PUBLIC_URL', 'https://dsh.nas.xbugs.site/')
+BIND = socket.gethostbyname(socket.gethostname())
+BOOTSTRAP = DATA / 'bootstrap-url.txt'
+GATEWAY = os.environ.get('DSH_GATEWAY_IP', '192.168.32.5')
+stopping = threading.Event()
+process = None
+
+
+class Entry(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        if self.path == '/health':
+            alive = process is not None and process.poll() is None and BOOTSTRAP.exists()
+            self.send_response(200 if alive else 503)
+            self.end_headers()
+            self.wfile.write(json.dumps({'ready': alive}).encode())
+            return
+        # This listener is not published. Only the authenticated Caddy route
+        # may exchange the current launch token on behalf of the owner.
+        if (self.path != '/entry' or self.client_address[0] != GATEWAY
+                or self.headers.get('Remote-User') not in ('zzl', 'xbugs')):
+            self.send_error(403)
+            return
+        if not BOOTSTRAP.exists() or process is None or process.poll() is not None:
+            self.send_error(503, 'DSH is starting')
+            return
+        target = urllib.parse.urlsplit(BOOTSTRAP.read_text().strip())
+        expected = urllib.parse.urlsplit(PUBLIC_URL)
+        if (target.scheme, target.netloc, target.path) != (expected.scheme, expected.netloc, expected.path):
+            self.send_error(503)
+            return
+        self.send_response(303)
+        self.send_header('Location', target.geturl())
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        self.end_headers()
+
+
+def shutdown(*_):
+    stopping.set()
+    if process is not None and process.poll() is None:
+        process.terminate()
+
+
+def daily_backup():
+    while not stopping.wait(86400):
+        try:
+            result = backup()
+            print('DSH backup saved: ' + result['archive'], flush=True)
+        except Exception as error:
+            print('DSH backup failed: ' + type(error).__name__, flush=True)
+
+
+def main():
+    global process
+    os.umask(0o077)
+    DATA.mkdir(parents=True, exist_ok=True)
+    seed_profile()
+    credentials = DATA / '.credentials.yaml'
+    if credentials.exists():
+        credentials.chmod(0o600)
+    BOOTSTRAP.unlink(missing_ok=True)
+    env = os.environ.copy()
+    key = Path('/run/secrets/magpie-key').read_text().strip()
+    if not key:
+        raise SystemExit('Magpie credential is empty')
+    env['MAGPIE_LINE_00000001_API_KEY'] = key
+    host = urllib.parse.urlsplit(PUBLIC_URL).netloc
+    command = ['node', '/app/runtime/node_modules/@deepseek-ai/dsh/lib/bin.js',
+               'web', '--no-open', '--host', BIND, '--port', '3085',
+               '--public-url', PUBLIC_URL, '--trusted-host', host]
+    signal.signal(signal.SIGTERM, shutdown)
+    signal.signal(signal.SIGINT, shutdown)
+    process = subprocess.Popen(command, env=env, cwd='/data/workspace',
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    server = http.server.ThreadingHTTPServer((BIND, 3086), Entry)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=daily_backup, daemon=True).start()
+    for line in process.stdout:
+        clean = re.sub(r'\x1b\[[0-9;]*m', '', line)
+        match = re.search(r'https?://[^\s]+[?&]token=[^\s]+', clean)
+        if match:
+            value = match.group(0)
+            if value.startswith(PUBLIC_URL + '?token='):
+                temporary = BOOTSTRAP.with_suffix('.tmp')
+                temporary.write_text(value + '\n')
+                temporary.chmod(0o600)
+                temporary.replace(BOOTSTRAP)
+        clean = re.sub(r'([?&]token=)[^\s&]+', r'\1[redacted]', clean)
+        print(clean, end='', flush=True)
+    code = process.wait()
+    server.shutdown()
+    BOOTSTRAP.unlink(missing_ok=True)
+    raise SystemExit(code)
+
+
+if __name__ == '__main__':
+    main()

@@ -178,6 +178,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   workspaceChanges: 'deliverables.md',
   terminalController: 'workspace.md',
   directoryPickerController: 'workspace.md',
+  releaseSwitcher: 'boot.md',
 }
 
 /**
@@ -253,6 +254,7 @@ export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   forgeChanges: 'client-side changes view face for other plugins — docs/subsystems/forge.md#extension-api owns the API',
   documentPreviews: 'client-side document renderer registry — docs/subsystems/sidebar-right.md owns the API',
   frameForwarding: 'experimental Desktop service whose package README is its only documentation until it stabilizes — packages/experimental/frame-forwarding/README.md owns the API',
+  externalAgents: 'optional ACP full-Agent directory and confirmed-selection service — packages/api/session-controller/README.md owns the API',
 }
 
 /**
@@ -334,6 +336,7 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
   'slash/input-insert-text': 'client-face slash-input protocol — packages/client/ui-input-trigger/README.md owns the API',
   'slots/changed': 'client-face slot invalidation signal — packages/client/ui-renderer/README.md owns the API',
   'theme/change': 'client-face theme switch signal — packages/client/ui-theme/README.md owns the API',
+  'external-agents/catalog-updated': 'client-face catalog refresh through the Remote event carrier — packages/api/session-controller/README.md owns the API',
 }
 
 /**
@@ -1358,6 +1361,14 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   AgentTerminalRequest: 'Agent terminal allocation fields are owned by packages/api/terminal-controller/README.md',
   TerminalScreenRequest: 'Browser terminal screen reads are owned by packages/api/terminal-controller/README.md',
   TerminalScreenPage: 'Browser terminal screen reads are owned by packages/api/terminal-controller/README.md',
+  AgentExecution: 'Agent execution handoff contract is owned by packages/core/agent/README.md',
+  AgentDriverProvider: 'Agent driver provider contract is owned by packages/core/agent/README.md',
+  AgentDriverLease: 'Agent driver lease contract is owned by packages/core/agent/README.md',
+  BootRecoveryReport: 'boot recovery report is owned by packages/api/session-controller/src/boot-recovery.ts',
+  OwnerDirectoryListing: 'Owner browsing contract is owned by packages/api/workspace-files/README.md',
+  OwnerFileText: 'Owner browsing contract is owned by packages/api/workspace-files/README.md',
+  WorkspaceFileSaveRequest: 'Owner file edit contract is owned by packages/api/workspace-files/README.md',
+  ReleaseStatusView: 'release switch status is owned by packages/release/release-switcher/src/plugin.ts',
 }
 
 /** Repository data policy consumed by the Cordis catalog projector. */

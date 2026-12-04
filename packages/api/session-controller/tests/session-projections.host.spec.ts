@@ -363,7 +363,10 @@ describe('session.history projections block', () => {
     await new Promise(resolve => setTimeout(resolve, 0))
     await expect(next).resolves.toMatchObject({
       done: false,
-      value: { type: 'projection', changes: [{ key: 'sessionListMetadata' }] },
+      value: {
+        type: 'projection',
+        changes: [{ key: 'sessionListMetadata' }, { key: 'automaticRecovery' }],
+      },
     })
     const extra = iterator.next()
     const quiet = Symbol('quiet')
@@ -541,7 +544,7 @@ describe('session.list projections column', () => {
     const row = response.value.items.find(item => item.sessionId === session.id)
     expect(row?.projections?.kind).toBe('sequenced')
     expect(Object.keys(row?.projections?.values ?? {})).toEqual([...ctx.sessionProjections.summaryKeys()])
-    expect(Object.keys(row?.projections?.values ?? {})).toEqual(['sessionListMetadata', 'conversationContinuation'])
+    expect(Object.keys(row?.projections?.values ?? {})).toEqual(['sessionListMetadata', 'conversationContinuation', 'automaticRecovery'])
     expect(row?.projections?.values.conversationContinuation).toBeNull()
   })
 
@@ -799,17 +802,20 @@ describe('Session control projection frames', () => {
           { key: 'test/last-user', val: { text: 'm0' } },
           { key: 'sessionListMetadata', val: { blank: true, lastPromptAt: 100 } },
           { key: 'conversationContinuation', val: null },
+          { key: 'automaticRecovery', val: { admitted: true, candidate: null, goalBlocked: false, humanSeq: 0, protected: false } },
         ],
       },
       {
         type: 'projection', sessionId: session.id, seq: 1, changes: [
           { key: 'sessionListMetadata', val: { blank: false, lastPromptAt: 100 } },
+          { key: 'automaticRecovery', val: { admitted: false, candidate: null, goalBlocked: false, humanSeq: 0, protected: false } },
         ],
       },
       {
         type: 'projection', sessionId: session.id, seq: 2, changes: [
           { key: 'test/last-user', val: { text: 'm0' } },
           { key: 'sessionListMetadata', val: { blank: false, lastPromptAt: 300 } },
+          { key: 'automaticRecovery', val: { admitted: true, candidate: null, goalBlocked: false, humanSeq: 2, protected: false } },
         ],
       },
     ])
@@ -840,6 +846,7 @@ describe('Session control projection frames', () => {
           { key: 'test/last-user', val: { text: 'm0' } },
           { key: 'sessionListMetadata', val: { blank: true, lastPromptAt: 100 } },
           { key: 'conversationContinuation', val: null },
+          { key: 'automaticRecovery', val: { admitted: true, candidate: null, goalBlocked: false, humanSeq: 0, protected: false } },
         ],
       },
     })

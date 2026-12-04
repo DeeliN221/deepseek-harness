@@ -1,0 +1,6 @@
+runtime-seed/
+.task-center-backups/
+*.log
+*.bak-*
+__pycache__/
+*.pyc

@@ -37,7 +37,8 @@ import { ChatView } from './chat/ChatView.tsx'
 import { ChatFlow } from './chat/ChatFlow.tsx'
 import { registerChatNodeRenderers } from './chat/register-node-renderers.ts'
 import { UserContent } from './chat/UserContent.tsx'
-import { ActivityPill, UsagePill } from './chat/StatsPills.tsx'
+import { ActivityPill } from './chat/StatsPills.tsx'
+import { ElapsedPill } from './chat/RunningStatus.tsx'
 import { registerConversationNodes } from './conversation-nodes/register.ts'
 import { registerFenceLayers } from './fence/register.ts'
 import { QuotaNoticeHost } from './chat/QuotaNoticeHost.tsx'
@@ -274,7 +275,10 @@ export function apply(ctx: Context): void {
         return {
           ...nodeSources(binding),
           fileDrag: ctx.fileDrag.actions,
-          hooks: { presentation, interactionIds: ctx.uiConversation.interactions },
+          hooks: {
+            presentation, interactionIds: ctx.uiConversation.interactions,
+            filePathBase: session.projections.faceOf('workingDirectory'),
+          },
           dispatchInteraction: gesture => ctx.uiConversation.interactions.dispatch(sessionId, gesture),
           // Files open in the right Sidebar, not in a desktop application: the
           // content stays in the product, beside the conversation that produced
@@ -305,6 +309,19 @@ export function apply(ctx: Context): void {
             }
           },
           loadOlder: () => { void session.loadOlder({ deferConsumption: true }) },
+          historyPageId: () => {
+            const state = session.getSnapshot()
+            return state.historyPageResult === 'pending' ? state.historyPageId : undefined
+          },
+          historyPageState: () => {
+            const state = session.getSnapshot()
+            return state.historyPageId === undefined || state.historyPageResult === undefined
+              ? undefined : { id: state.historyPageId, result: state.historyPageResult }
+          },
+          historyPageConsumed: (pageId) => {
+            const state = session.getSnapshot()
+            return state.historyPageResults?.get(pageId) === 'consumed'
+          },
           consumeOlder: () => session.consumeOlder(),
           loadThrough: seq => session.loadThrough(seq),
           loadImage: Object.assign(
@@ -362,8 +379,9 @@ export function apply(ctx: Context): void {
       name: 'conversation.composer.dock', id: 'activity', order: 0, locale: NS, inject: statPillInject,
     }, ActivityPill)
     yield ctx.slots.register({
-      name: 'conversation.composer.dock', id: 'usage', order: 1, locale: NS, inject: statPillInject,
-    }, UsagePill)
+      name: 'conversation.composer.dock', id: 'usage', order: 1, locale: NS,
+      inject: () => ({ hooks: { connectionState, performanceUsage } }),
+    }, ElapsedPill)
   })
 
   ctx.slots.inject('conversation.approval.detail', () =>

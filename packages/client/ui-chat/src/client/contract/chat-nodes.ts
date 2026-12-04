@@ -118,6 +118,10 @@ export interface TurnProcessChatData {
   readonly messageCount: number
   readonly toolCallCount: number
   readonly subagentCount: number
+  /** Present when settled Assistant output originates from an OpenAI-format provider. */
+  readonly openaiFormat?: true
+  /** Provider folding hint; the selected reply-visibility policy takes precedence. */
+  readonly foldIntermediateReplies?: true
 }
 
 /**

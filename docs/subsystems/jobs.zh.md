@@ -503,6 +503,23 @@ abstract get(id: JobId, caller?: SessionId): JobView
 abstract read(id: JobId, caller?: SessionId): JobRead
 
 /**
+ * Preview the next consuming read without moving its cursor, when supported.
+ * @param _id - job identifier.
+ * @param _caller - owner session.
+ * @returns the next read, or undefined when this implementation cannot preview.
+ */
+previewRead(_id: JobId, _caller?: SessionId): JobRead | undefined
+
+/**
+ * Commit a terminal preview only if the underlying read remains identical.
+ * @param _id - job that was previewed.
+ * @param _preview - exact preview to commit.
+ * @param _caller - session requesting access.
+ * @returns whether the preview was consumed without changing its contents.
+ */
+commitPreviewRead(_id: JobId, _preview: JobRead, _caller?: SessionId): boolean
+
+/**
  * Read retained ring output without moving the model cursor. Resume with
  * a previous read's `next`; an offset inside a retained chunk returns the
  * whole chunk (its `at` may precede `from`). Throws for a negative or
@@ -550,6 +567,50 @@ abstract wait(id: JobId, timeoutMs: number, caller?: SessionId, signal?: AbortSi
 abstract remove(id: JobId, caller?: SessionId): void
 
 /**
+ * Register a synchronous check for a callback needing withdrawal.
+ * @param listener - check invoked with the owner and job id; true means this callback needs withdrawal.
+ * @returns disposer removing the check from the registry.
+ */
+onCallbackRemovalCheck(listener: (owner: Agent, id: JobId) => boolean): () => void
+
+/**
+ * Remove a foreground job; wait for callback withdrawal durability only if
+ * a callback exists or a released read has a suppressed settlement.
+ * @param id - settled foreground job.
+ * @param caller - owning session, if any.
+ */
+async removeForeground(id: JobId, caller?: SessionId): Promise<void>
+
+/**
+ * Register synchronous callback withdrawal for durable removals.
+ * @param listener - preparer invoked with the owner and job id; true means this owner was checked.
+ * @returns disposer removing the preparer from the registry.
+ */
+onDurableRemovalPrepare(listener: (owner: Agent, id: JobId) => boolean): () => void
+
+/**
+ * Remove a settled job and acknowledge its owner's Session flush. Existing
+ * synchronous remove stays available for callers that do not require durability.
+ * Owned jobs require a live owner and active callback-withdrawal preparer.
+ * On failure the same caller may retry this method to flush the pending removal;
+ * a replacement owner is accepted only while it shares the same Session object.
+ * @param id - settled job to remove.
+ * @param caller - session authorized to remove the job.
+ */
+async removeDurably(id: JobId, caller?: SessionId): Promise<void>
+
+/**
+ * Serialize async completion-delivery and recovery work per exact `Agent`
+ * instance so concurrent settlements, multiple `tool-jobs` mounts, and
+ * recovery do not race on session appends or inbox state. Queue entries are
+ * owned by this registry instance and released with the `Agent` lifecycle.
+ * @param agent - exact owning Agent whose delivery queue is serialized.
+ * @param work - asynchronous delivery or recovery step.
+ * @returns resolves or rejects with `work`'s outcome.
+ */
+runAgentDeliveryTransaction<T>(agent: Agent, work: () => Promise<T>): Promise<T>
+
+/**
  * Attach an effect-scoped controller that can read and stop jobs. It serves the
  * owners its registering context's scope covers, and {@link start} refuses an
  * owner no attached controller serves.
@@ -559,7 +620,7 @@ abstract remove(id: JobId, caller?: SessionId): void
 abstract attachController(name: string): () => void
 ```
 
-Types: [SessionId](core.zh.md)
+Types: [Agent](core.zh.md) · [SessionId](core.zh.md)
 
 Source: [`packages/jobs/jobs/src/index.ts`](../../packages/jobs/jobs/src/index.ts)
 <!-- END GENERATED cordis-surface -->

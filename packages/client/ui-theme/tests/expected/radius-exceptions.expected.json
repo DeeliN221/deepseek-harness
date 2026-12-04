@@ -45,5 +45,13 @@
     ".keyBadge: border-radius: 10px",
     ".unbound: border-radius: 10px",
     ".recorder: border-radius: 10px"
+  ],
+  "ui-sidebar/src/client/sidebar-nav.css": [
+    ".dshsn-icon: border-radius: var(--dsw-radius-sm, 6px)",
+    ".dshsn-toolsWrap .dshsn-settings [data-dshsn-settings]: border-radius: var(--dsw-radius-sm, 6px)",
+    ".dshsn-tabs: border-radius: 9px",
+    ".dshsn-tab: border-radius: 7px",
+    ".dshsn-switch: border-radius: 8px",
+    ".dshsn-switchOption: border-radius: 6px"
   ]
 }

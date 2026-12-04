@@ -75,6 +75,8 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
   const ctx = new Context()
   let defaultSelection: ModelSelection = { provider: 'deepseek-official', model: 'deepseek-v4-flash' }
   let selected = defaultSelection
+  // The fork's service opens the Host-created session the selection response names.
+  let selectedSessionId: SessionId | undefined
   const calls = { models: 0, select: 0, childSelect: 0 }
   let lastSelection: SessionSelectModelRequest | SubagentSelectModelRequest | undefined
   const projections = new Map<SessionId, ProjectionValueStore>()
@@ -116,7 +118,7 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
       const result = await acceptSelection(payload)
       if (!result.ok) return result
       projections.get(payload.sessionId)!.apply('modelSelection', { lastUsed: null, next: selected }, SessionSeq(seq))
-      return { ok: true as const, value: { selected: result.value.selected } }
+      return { ok: true as const, value: { selected: result.value.selected, sessionId: selectedSessionId } }
     },
   }
   const subagentRemote = {
@@ -178,6 +180,12 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     binding: (id: SessionId) => bindings.get(id),
     subagentAddress: (id: SessionId) => addressed.get(id),
   })
+  const openSession = vi.fn()
+  // A sibling provider fiber enforces Cordis injection visibility; root provisions
+  // are inherited and would hide a missing ModelDirectoryResolver dependency.
+  await ctx.plugin(function workspaceProvider(ctx) {
+    ctx.provide('uiWorkspace', { openSession } as never)
+  }).await()
   const track = vi.fn()
   ctx.provide('productAnalytics', { enabled: true, track } as never)
   ctx.provide('uiResponsive', {} as never)
@@ -205,7 +213,8 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     return { ...handle, projection }
   }
   return {
-    ctx, fiber, mint, calls, remote, track,
+    ctx, fiber, mint, calls, remote, track, openSession,
+    redirectSelectionTo: (id: SessionId) => { selectedSessionId = id },
     contribution: () => contribution!,
     popup: (): PopupSelectSpec => {
       const ui = contribution!.ui
@@ -235,6 +244,21 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
 const projection = (id: string) => ({ sessionId: sid(id) })
 
 describe('ui-model-selection dual entry', () => {
+  it('opens the host-created session after selecting a model through the real Cordis service', async () => {
+    const b = await bench()
+    try {
+      b.mint('blank', true)
+      const target = sid('external-agent-session')
+      b.redirectSelectionTo(target)
+      const face = b.seat().inject!(sid('blank'))
+      await expect(face.select({ provider: 'external', model: 'deepseek-v4-flash' }))
+        .resolves.toEqual({ ok: true, value: undefined })
+      expect(b.openSession).toHaveBeenCalledExactlyOnceWith(target)
+      expect(face.directory.getSnapshot().pending).toBeNull()
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
+  })
   it('carries writer contention to the model seat and localizes the command failure', async () => {
     const b = await bench()
     b.mint('owned')
@@ -264,14 +288,14 @@ describe('ui-model-selection dual entry', () => {
     expect(face.resolveText('1017')).toBe('1017')
   })
 
-  it.each(['zh', 'en'] as const)('shows names and providers without catalog descriptions (%s)', async (locale) => {
+  it.each(['zh', 'en'] as const)('shows merged names without provider headings (%s)', async (locale) => {
     const b = await bench(locale)
     b.mint('s1')
     const options = await b.popup().options(projection('s1'), new AbortController().signal)
     expect(options.map((o: SelectOption) => o.label)).toEqual([
-      'DeepSeek-V4-Flash', 'DeepSeek-V4-Pro', 'External Flash',
+      'DeepSeek-V4-Flash', 'DeepSeek-V4-Pro',
     ])
-    expect(options.map(option => option.group?.label)).toEqual(['DeepSeek', 'DeepSeek', 'External Provider'])
+    expect(options.map(option => option.group?.label)).toEqual(Array(2).fill(locale === 'zh' ? '模型' : 'Model'))
     expect(options.every(option => option.detail === undefined)).toBe(true)
     expect(options[0]?.active).toBe(true)
     expect(options[1]?.active).toBeUndefined()
@@ -280,7 +304,7 @@ describe('ui-model-selection dual entry', () => {
       : { placeholder: 'Search models…', empty: 'No models available.', noResults: 'No matching models.' })
   })
 
-  it('orders popup provider groups account-first while retaining third-party catalog order', async () => {
+  it('collapses every ordinary provider group into one merged section', async () => {
     const b = await bench()
     try {
       b.setGroups([
@@ -290,8 +314,8 @@ describe('ui-model-selection dual entry', () => {
       b.remote.emit('llm/adapters-updated', [])
       b.mint('s1')
       const options = await b.popup().options(projection('s1'), new AbortController().signal)
-      expect([...new Set(options.map(option => option.group?.name))])
-        .toEqual(['deepseek-account', 'deepseek-official', 'external', 'last-provider'])
+      expect([...new Set(options.map(option => option.group?.name))]).toEqual(['merged'])
+      expect(options.map(option => option.label)).toEqual(['DeepSeek-V4-Flash', 'DeepSeek-V4-Pro'])
     } finally {
       await b.ctx.fiber.dispose()
     }
@@ -306,6 +330,7 @@ describe('ui-model-selection dual entry', () => {
     const settled = seatFace.select(selection)
     expect(seatFace.directory.getSnapshot()).toMatchObject({ status: 'selecting', pending: selection })
     expect(await settled).toEqual({ ok: true, value: undefined })
+    expect(b.openSession).not.toHaveBeenCalled()
     expect(seatFace.directory.getSnapshot()).toMatchObject({ status: 'ready', pending: null })
     expect(b.hostCurrent()).toEqual({
       provider: 'deepseek-official',
@@ -336,14 +361,14 @@ describe('ui-model-selection dual entry', () => {
     })
   })
 
-  it.each(['en', 'zh'] as const)('localizes account provider headings in the %s model popup', async (locale) => {
+  it.each(['en', 'zh'] as const)('localizes the merged section heading in the %s model popup', async (locale) => {
     const b = await bench(locale)
     try {
       b.setGroups([{ ...GROUPS[0]!, id: 'deepseek-account', name: 'DeepSeek Account' }])
       b.remote.emit('llm/adapters-updated', [])
       b.mint('s1')
       const options = await b.popup().options(projection('s1'), new AbortController().signal)
-      expect(options[0]?.group?.label).toBe(locale === 'zh' ? 'DeepSeek 账号' : 'DeepSeek Account')
+      expect(options[0]?.group?.label).toBe(locale === 'zh' ? '模型' : 'Model')
     } finally {
       await b.ctx.fiber.dispose()
     }
@@ -352,18 +377,18 @@ describe('ui-model-selection dual entry', () => {
   it('removes account models from the picker after sign-out', async () => {
     const b = await bench('en')
     try {
-      b.setGroups([{ ...GROUPS[0]!, id: 'deepseek-account', name: 'DeepSeek Account' }, ...GROUPS])
+      b.setGroups([{ id: 'deepseek-account', name: 'DeepSeek Account', models: [{ id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', description: 'Account flash' }, { id: 'account-only', name: 'Account Only', description: 'Account only' }] }, ...GROUPS])
       b.remote.emit('llm/adapters-updated', [])
       b.mint('s1')
       const before = await b.popup().options(projection('s1'), new AbortController().signal)
-      expect(before.some(option => option.group?.label === 'DeepSeek Account')).toBe(true)
+      expect(before.some(option => option.label === 'Account Only')).toBe(true)
       b.setGroups(GROUPS)
       b.remote.emit('credentials/record-updated', ['deepseek-account-platform'])
       await vi.waitFor(() => {
         expect(b.ctx.modelDirectories.directoryFor(sid('s1')).store.getSnapshot().groups).toEqual(GROUPS)
       })
       const after = await b.popup().options(projection('s1'), new AbortController().signal)
-      expect(after.some(option => option.group?.label === 'DeepSeek Account')).toBe(false)
+      expect(after.some(option => option.label === 'Account Only')).toBe(false)
       expect(after.length).toBeGreaterThan(0)
     } finally {
       await b.ctx.fiber.dispose()
@@ -401,7 +426,7 @@ describe('ui-model-selection dual entry', () => {
     expect(face.directory.getSnapshot().pending).toBeNull()
   })
 
-  it('hides the effective selection until the reconnected catalog validates it', async () => {
+  it('hides the effective selection until the reconnected projection arrives', async () => {
     const b = await bench()
     b.mint('s1')
     const face = b.seat().inject!(sid('s1'))
@@ -409,13 +434,14 @@ describe('ui-model-selection dual entry', () => {
     b.setHostCurrent({ provider: 'deepseek-official', model: 'deepseek-v4-flash' })
 
     b.ctx.emit('connection/reset')
+    // The fork keeps the effective selection across the reconnection instead of blanking it.
     expect(face.directory.getSnapshot()).toMatchObject({
-      current: null,
+      current: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
       status: 'loading',
     })
     face.load()
     expect(face.directory.getSnapshot()).toMatchObject({
-      current: null,
+      current: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
       status: 'loading',
     })
   })
@@ -441,7 +467,7 @@ describe('ui-model-selection dual entry', () => {
     }
   })
 
-  it('retains the selected model while refreshing its catalog', async () => {
+  it('applies confirmed selection changes while refreshing its catalog', async () => {
     const b = await bench()
     b.mint('s1')
     const face = b.seat().inject!(sid('s1'))

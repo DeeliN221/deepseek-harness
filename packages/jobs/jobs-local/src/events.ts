@@ -78,25 +78,29 @@ export class JobEventHub {
    * @param event - the event to deliver.
    * @param owner - the job's exact owner, or undefined for unowned work.
    */
-  emit(event: JobEvent, owner: Agent | undefined): void {
+  emit(event: JobEvent, owner: Agent | undefined): boolean {
+    let ok = true
     const ownerId = owner?.id
     for (const subscription of this.unscoped) {
       const { filter } = subscription
       if ('owner' in filter && ownerId !== undefined && ownerId !== filter.owner) continue
-      this.deliver(subscription, event)
+      ok = this.deliver(subscription, event) && ok
     }
-    for (const subscription of this.layers.global.scoped.values()) this.deliver(subscription, event)
+    for (const subscription of this.layers.global.scoped.values()) ok = this.deliver(subscription, event) && ok
     const scope = owner === undefined ? undefined : scopeOf(owner.ctx)
     for (const layer of this.layers.chainLayers(scope)) {
-      for (const subscription of layer.scoped.values()) this.deliver(subscription, event)
+      for (const subscription of layer.scoped.values()) ok = this.deliver(subscription, event) && ok
     }
+    return ok
   }
 
-  private deliver(subscription: Subscription, event: JobEvent): void {
+  private deliver(subscription: Subscription, event: JobEvent): boolean {
     try {
       subscription.listener(event)
+      return true
     } catch (error: unknown) {
       this.warn(`jobs: event listener threw on ${event.type}: ${String(error)}`)
+      return false
     }
   }
 }

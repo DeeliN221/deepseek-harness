@@ -182,9 +182,49 @@ jobs:
       - name: Verify packed install
         run: pnpm run release:verify-packed-install --family dsh --from dist/npm --from dist/npm-vendor --from dist/npm-landlock
 
+      # The artifact people INSTALL is not the artifact npm receives. The
+      # vendored Cordis framework and the native system entry are built here but
+      # released by other sequences (release-vendor.yml, node-addon-system.yml),
+      # so a dsh-only tarball set leaves every consumer resolving
+      # @deepseek-ai/cordis* from the public registry — where
+      # @deepseek-ai/cordis-plugin-include@1.1.0 is the SAME VERSION and
+      # DIFFERENT CONTENT. That is how the 2026-11-28 release passed
+      # `--version`, passed `sha256sum -c` 385/385, and died on boot.
+      - name: Pack the self-contained release artifact
+        run: pnpm run release:pack:selfcontained --family dsh --out dist/dsh-release --concurrency 8
+
+      - name: Prepare offline startup isolation
+        run: |
+          if ! command -v bwrap >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends --yes bubblewrap
+          fi
+          bwrap --version
+
+      # The startup gate is the release's necessary condition. A version string
+      # and matching checksums say nothing about whether the product serves.
+      - name: Gate the release artifact on a real startup
+        run: pnpm run release:verify-startup --family dsh --from dist/dsh-release --port 3099
+
+      # Fold the gate's observations into the manifest the artifact ships, so the
+      # bytes and the evidence travel together.
+      - name: Finalize the release manifest
+        run: >-
+          pnpm run release:pack:selfcontained --family dsh --out dist/dsh-release
+          --manifest-only --gate-evidence dist/startup-gate.json
+
       - uses: actions/upload-artifact@v7.0.1
         with:
           name: dsh-npm-tarballs
           path: dist/npm/*
           if-no-files-found: error
           retention-days: 7
+
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: dsh-release-selfcontained
+          path: |
+            dist/dsh-release/**
+            dist/startup-gate.json
+          if-no-files-found: error
+          retention-days: 30

@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { useLayoutEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FlowMotionRows } from '../src/client/chat/flow-motion.ts'
+import { earlierRenderWindow, laterRenderWindow } from '../src/client/chat/render-window.ts'
+import { ChatViewport } from '../src/client/chat/use-chat-viewport.ts'
 import { useChatScroll, type ChatScrollInput } from '../src/client/chat/use-chat-scroll.ts'
 
 beforeEach(() => { vi.useFakeTimers() })
@@ -31,12 +33,16 @@ function ScrollHarness({ input, onMotion }: {
       <div data-chat-turn-spacer="" />
     </div>
     <button type="button" onClick={state.returnToBottom}>Return to bottom</button>
+    <button type="button" onClick={state.loadEarlier}>Load earlier</button>
   </>
 }
 
-function mountScroll(deferCompletedTurns = true, initial: Partial<ChatScrollInput> = {}) {
+function mountScroll(deferCompletedTurns = true, initial: Partial<ChatScrollInput> = {},
+  geometry?: { height: number; top: number },
+) {
   let input: ChatScrollInput = {
     isOpen: true,
+    sessionId: 'session-1',
     order: [],
     firstSeq: null,
     lastKey: null,
@@ -54,12 +60,21 @@ function mountScroll(deferCompletedTurns = true, initial: Partial<ChatScrollInpu
     loadThrough: vi.fn(async () => {}),
     chatScroll: { read: () => null, save: vi.fn() },
     ...initial,
+    renderOrder: initial.renderOrder ?? initial.order ?? [],
+    renderedGlobalTail: initial.renderedGlobalTail ?? true,
+    advanceRenderWindow: initial.advanceRenderWindow ?? (() => false),
   }
   const callbacks: { motion?: FlowMotionRows; resize?: () => void } = {}
   class Observer implements ResizeObserver {
-    constructor(callback: ResizeObserverCallback) { callbacks.resize = () => { callback([], this) } }
-    observe(): void {}
-    unobserve(): void {}
+    private readonly targets = new Set<Element>()
+    constructor(callback: ResizeObserverCallback) {
+      callbacks.resize = () => {
+        const entries = geometry === undefined ? [] : [...this.targets].map(target => ({ target }) as ResizeObserverEntry)
+        callback(entries, this)
+      }
+    }
+    observe(target: Element): void { this.targets.add(target) }
+    unobserve(target: Element): void { this.targets.delete(target) }
     disconnect(): void { delete callbacks.resize }
   }
   vi.stubGlobal('ResizeObserver', Observer)
@@ -73,10 +88,13 @@ function mountScroll(deferCompletedTurns = true, initial: Partial<ChatScrollInpu
     if (options.behavior === 'instant') scroller.scrollTop = options.top ?? scroller.scrollTop
   })
   Object.defineProperties(scroller, {
-    clientHeight: { value: 400 },
+    clientHeight: { value: geometry?.height ?? 400 },
     scrollHeight: { get: () => height + (Number.parseFloat(spacer.style.height) || 0) },
     scrollTo: { value: scrollTo },
   })
+  if (geometry !== undefined) {
+    vi.spyOn(scroller, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, geometry.top, 100, geometry.height))
+  }
   const row = document.createElement('div')
   Object.defineProperty(row, 'offsetHeight', { value: 80 })
   within(view.container).getByTestId('column').append(row)
@@ -85,7 +103,8 @@ function mountScroll(deferCompletedTurns = true, initial: Partial<ChatScrollInpu
     resize: () => { act(() => { callbacks.resize?.() }) },
     grow: (next: number) => { height = next },
     update: (patch: Partial<ChatScrollInput>) => {
-      input = { ...input, ...patch }
+      const renderOrder = patch.renderOrder ?? (patch.order === undefined ? input.renderOrder : patch.order)
+      input = { ...input, ...patch, renderOrder }
       view.rerender(<ScrollHarness input={input} onMotion={onMotion} />)
     },
     startFold: () => {
@@ -116,7 +135,8 @@ function mountRows(heights: readonly number[]) {
   }
   vi.stubGlobal('ResizeObserver', Observer)
   const input: ChatScrollInput = {
-    isOpen: true, order: [], firstSeq: null, lastKey: null, lastIsUser: false,
+    isOpen: true, sessionId: 'session-1', order: [], renderOrder: [], renderedGlobalTail: true, advanceRenderWindow: () => false,
+    firstSeq: null, lastKey: null, lastIsUser: false,
     steeringId: null, submissionId: null, submissionSteers: false, running: false, deferCompletedTurns: false,
     transcriptView: 'standard', loadedTurns: [], hasMore: false, loadingOlder: false, historyLoadStatus: 'idle', consumeOlder: vi.fn(() => false),
     loadOlder: vi.fn(), loadThrough: vi.fn(async () => {}), chatScroll: { read: () => null, save: vi.fn() },
@@ -287,7 +307,8 @@ function mountVisibleFold(test: typeof visibleFoldCases[number], reduced: boolea
   let motion: FlowMotionRows | undefined
   const onMotion = (value: FlowMotionRows): void => { motion = value }
   let input: ChatScrollInput = {
-    isOpen: false, order: [], firstSeq: null, lastKey: null, lastIsUser: false,
+    isOpen: false, sessionId: 'session-1', order: [], renderOrder: [], renderedGlobalTail: true, advanceRenderWindow: () => false,
+    firstSeq: null, lastKey: null, lastIsUser: false,
     steeringId: null, submissionId: null, submissionSteers: false, running: false, deferCompletedTurns: true,
     transcriptView: 'detailed', loadedTurns: [], hasMore: false, loadingOlder: false, historyLoadStatus: 'idle', consumeOlder: vi.fn(() => false),
     loadOlder: vi.fn(), loadThrough: vi.fn(async () => {}), chatScroll: { read: () => null, save: vi.fn() },
@@ -346,7 +367,7 @@ function mountVisibleFold(test: typeof visibleFoldCases[number], reduced: boolea
       inputHeight += height
       input = newSubmission
         ? { ...input, submissionId: 'second-distinct-input' }
-        : { ...input, order: ['new-stream-content'], running: true }
+        : { ...input, order: ['new-stream-content'], renderOrder: ['new-stream-content'], running: true }
       view.rerender(<ScrollHarness input={input} onMotion={onMotion} />)
     },
     cancelReading() {
@@ -770,4 +791,239 @@ describe('Chat scroll collapse timing', () => {
     expect(h.scroller.scrollTop).toBe(600)
     expect(h.scrollTo).toHaveBeenCalledTimes(2)
   })
+})
+
+
+describe('forward reading at a bounded local floor', () => {
+  it('advances on wheel without a scroll event even when the slice has no visible anchor', () => {
+    const advanceRenderWindow = vi.fn(() => true)
+    const h = mountScroll(false, { renderedGlobalTail: false, advanceRenderWindow })
+    const scroll = vi.fn()
+    h.scroller.addEventListener('scroll', scroll)
+    h.scroller.scrollTop = 600
+    fireEvent.wheel(h.scroller, { deltaY: 15_000 })
+    expect(scroll).not.toHaveBeenCalled()
+    expect(advanceRenderWindow).toHaveBeenCalledOnce()
+    expect(h.scroller.scrollTop).toBe(600)
+  })
+
+  it('requires forward intent at the floor and leaves scrollable inner bodies to the browser', () => {
+    const advanceRenderWindow = vi.fn(() => true)
+    const h = mountScroll(false, { renderedGlobalTail: false, advanceRenderWindow })
+    h.scroller.scrollTop = 500
+    fireEvent.wheel(h.scroller, { deltaY: 100 })
+    h.scroller.scrollTop = 600
+    fireEvent.wheel(h.scroller, { deltaY: -100 })
+    fireEvent.wheel(h.scroller, { deltaY: 100, ctrlKey: true })
+    fireEvent.pointerDown(h.scroller)
+    fireEvent.keyDown(h.scroller, { key: 'ArrowUp' })
+    fireEvent.keyDown(h.scroller, { key: ' ', shiftKey: true })
+    const body = document.createElement('div')
+    body.setAttribute('data-step-process-body', '')
+    Object.defineProperties(body, { scrollHeight: { value: 1_000 }, clientHeight: { value: 100 } })
+    h.scroller.append(body)
+    fireEvent.wheel(body, { deltaY: 100 })
+    expect(advanceRenderWindow).not.toHaveBeenCalled()
+    body.scrollTop = 900
+    fireEvent.wheel(body, { deltaY: 100 })
+    expect(advanceRenderWindow).toHaveBeenCalledOnce()
+    h.update({ renderedGlobalTail: true })
+    fireEvent.keyDown(h.scroller, { key: 'PageDown' })
+    expect(advanceRenderWindow).toHaveBeenCalledOnce()
+  })
+
+  it('retains the semantic reading anchor before advancing the slice', () => {
+    const preserve = vi.spyOn(ChatViewport.prototype, 'beginPreserving')
+    const advanceRenderWindow = vi.fn(() => true)
+    const h = mountScroll(false, { renderedGlobalTail: false, advanceRenderWindow })
+    h.row.dataset.chatFlowKey = 'node-599'
+    h.row.dataset.chatAnchorKey = 'node-599'
+    h.row.textContent = 'Visible reading anchor'
+    h.scroller.scrollTop = 599.5
+    fireEvent.keyDown(h.scroller, { key: 'PageDown' })
+    expect(preserve).toHaveBeenLastCalledWith({ anchorKey: 'node-599', anchorTop: 0, scrollTop: 599.5 })
+    expect(advanceRenderWindow).toHaveBeenCalledOnce()
+  })
+
+  it('keeps live append away from the reader and lands at the new global floor after return-bottom', () => {
+    const order = Array.from({ length: 700 }, (_, index) => `node-${index}`)
+    const h = mountScroll(false, {
+      order, renderOrder: order.slice(100, 340), renderedGlobalTail: false, advanceRenderWindow: () => true,
+    })
+    h.scroller.scrollTop = 600
+    fireEvent.wheel(h.scroller, { deltaY: 100 })
+    h.scrollTo.mockClear()
+    const appended = [...order, 'node-700']
+    h.update({ order: appended, renderOrder: order.slice(100, 340), lastKey: 'node-700' })
+    expect(h.scrollTo).not.toHaveBeenCalled()
+    fireEvent.click(within(h.view.container).getByRole('button', { name: 'Return to bottom' }))
+    h.grow(1_600)
+    h.update({ renderOrder: appended.slice(-240), renderedGlobalTail: true })
+    expect(h.scroller.scrollTop).toBe(1_200)
+  })
+})
+
+
+it.each([true, false])('reveals older rows only when the reader clicks history (remote hasMore=%s)', (hasMore) => {
+  const order = Array.from({ length: 1_000 }, (_, index) => `node-${index}`)
+  let bounds = { start: 400, end: 640 }
+  const revealEarlier = vi.fn(() => {
+    const next = earlierRenderWindow(order.length, bounds)
+    if (next === null) return false
+    bounds = next
+    return true
+  })
+  const h = mountScroll(false, {
+    order, renderOrder: order.slice(bounds.start, bounds.end), renderedGlobalTail: false,
+    hasMore, revealEarlier,
+    advanceRenderWindow: () => {
+      const next = laterRenderWindow(order.length, bounds)
+      if (next === null) return false
+      bounds = next
+      return true
+    },
+  })
+  for (let page = 0; page < 3; page++) {
+    h.scroller.scrollTop = 600
+    fireEvent.wheel(h.scroller, { deltaY: 15_000 })
+    expect(bounds).toEqual({ start: 460 + page * 60, end: 700 + page * 60 })
+    h.update({ renderOrder: order.slice(bounds.start, bounds.end) })
+    act(() => { vi.advanceTimersByTime(32) })
+    expect(revealEarlier).not.toHaveBeenCalled()
+    expect(bounds).toEqual({ start: 460 + page * 60, end: 700 + page * 60 })
+  }
+  h.scroller.scrollTop = 0
+  fireEvent.scroll(h.scroller)
+  fireEvent(h.scroller, new Event('scrollend'))
+  act(() => { vi.advanceTimersByTime(32) })
+  // Reaching the top never loads or reveals: the click owns that.
+  expect(revealEarlier).not.toHaveBeenCalled()
+  expect(bounds).toEqual({ start: 460 + 2 * 60, end: 700 + 2 * 60 })
+  fireEvent.click(within(h.view.container).getByRole('button', { name: 'Load earlier' }))
+  act(() => { vi.advanceTimersByTime(32) })
+  expect(revealEarlier).toHaveBeenCalledOnce()
+  expect(bounds).toEqual({ start: 400, end: 640 })
+})
+
+
+it.each([
+  { name: 'a successful local page', hasMore: true, start: 400, expectedStart: 220 },
+  { name: 'exhausted local and remote history', hasMore: false, start: 0, expectedStart: 0 },
+])('consumes a manual history click after $name before forward reading', ({ hasMore, start, expectedStart }) => {
+  const order = Array.from({ length: 1_000 }, (_, index) => `node-${index}`)
+  let bounds = { start, end: start + 240 }
+  const loadOlder = vi.fn()
+  const h = mountScroll(false, {
+    order, renderOrder: order.slice(bounds.start, bounds.end), renderedGlobalTail: false,
+    hasMore, loadOlder,
+    revealEarlier: () => {
+      const next = earlierRenderWindow(order.length, bounds)
+      if (next === null) return false
+      bounds = next
+      return true
+    },
+    advanceRenderWindow: () => {
+      const next = laterRenderWindow(order.length, bounds)
+      if (next === null) return false
+      bounds = next
+      return true
+    },
+  })
+  h.scroller.scrollTop = 600
+  fireEvent.click(within(h.view.container).getByRole('button', { name: 'Load earlier' }))
+  h.update({ renderOrder: order.slice(bounds.start, bounds.end) })
+  if (!hasMore) act(() => { vi.advanceTimersByTime(32) })
+  expect(bounds).toEqual({ start: expectedStart, end: expectedStart + 240 })
+  expect(loadOlder).not.toHaveBeenCalled()
+
+  for (let page = 1; page <= 3; page++) {
+    h.scroller.scrollTop = 600
+    fireEvent.wheel(h.scroller, { deltaY: 15_000 })
+    const expected = { start: expectedStart + page * 60, end: expectedStart + page * 60 + 240 }
+    expect(bounds).toEqual(expected)
+    h.update({ renderOrder: order.slice(bounds.start, bounds.end) })
+    act(() => { vi.advanceTimersByTime(32) })
+    expect(bounds).toEqual(expected)
+  }
+  expect(loadOlder).not.toHaveBeenCalled()
+})
+
+
+it('does not reveal local history above a 924px viewport until it is clicked', () => {
+  const order = Array.from({ length: 526 }, (_, index) => `node-${index}`)
+  let bounds = { start: 0, end: 240 }
+  const geometry = { height: 924, top: 76 }
+  const revealEarlier = vi.fn(() => {
+    const next = earlierRenderWindow(order.length, bounds)
+    if (next === null) return false
+    bounds = next
+    return true
+  })
+  const h = mountScroll(false, {
+    order, renderOrder: order.slice(bounds.start, bounds.end), renderedGlobalTail: false,
+    hasMore: false, revealEarlier,
+    advanceRenderWindow: () => {
+      const next = laterRenderWindow(order.length, bounds)
+      if (next === null) return false
+      bounds = next
+      return true
+    },
+  }, geometry)
+  h.grow(2040)
+  h.resize()
+  for (let page = 1; page <= 3; page++) {
+    h.scroller.scrollTop = 1116
+    fireEvent.wheel(h.scroller, { deltaY: 15_000 })
+    const expected = { start: page * 60, end: 240 + page * 60 }
+    expect(bounds).toEqual(expected)
+    h.update({ renderOrder: order.slice(bounds.start, bounds.end) })
+    act(() => { vi.advanceTimersByTime(32) })
+    expect(bounds).toEqual(expected)
+    expect(revealEarlier).not.toHaveBeenCalled()
+  }
+  h.scroller.scrollTop = 0
+  fireEvent.scroll(h.scroller)
+  fireEvent(h.scroller, new Event('scrollend'))
+  act(() => { vi.advanceTimersByTime(32) })
+  expect(revealEarlier).not.toHaveBeenCalled()
+  fireEvent.click(within(h.view.container).getByRole('button', { name: 'Load earlier' }))
+  act(() => { vi.advanceTimersByTime(32) })
+  expect(revealEarlier).toHaveBeenCalledOnce()
+  expect(bounds).toEqual({ start: 0, end: 240 })
+})
+
+it('starts a page only from the history control at the measured floor', () => {
+  let bounds = { start: 0, end: 240 }
+  const order = Array.from({ length: 526 }, (_, index) => `node-${index}`)
+  const loadOlder = vi.fn()
+  const revealEarlier = vi.fn(() => {
+    const next = earlierRenderWindow(order.length, bounds)
+    if (next === null) return false
+    bounds = next
+    return true
+  })
+  const h = mountScroll(false, {
+    order, renderOrder: order.slice(bounds.start, bounds.end), renderedGlobalTail: false,
+    hasMore: true, loadOlder, revealEarlier,
+    advanceRenderWindow: () => {
+      const next = laterRenderWindow(order.length, bounds)
+      if (next === null) return false
+      bounds = next
+      return true
+    },
+  }, { height: 924, top: 76 })
+  h.grow(2040)
+  h.resize()
+  h.scroller.scrollTop = 1116
+  fireEvent.wheel(h.scroller, { deltaY: 15_000 })
+  expect(bounds).toEqual({ start: 60, end: 300 })
+  h.update({ renderOrder: order.slice(bounds.start, bounds.end) })
+  act(() => { vi.advanceTimersByTime(32) })
+  expect(revealEarlier).not.toHaveBeenCalled()
+  expect(loadOlder).not.toHaveBeenCalled()
+  fireEvent.click(within(h.view.container).getByRole('button', { name: 'Load earlier' }))
+  act(() => { vi.advanceTimersByTime(32) })
+  expect(revealEarlier).toHaveBeenCalledOnce()
+  expect(bounds).toEqual({ start: 0, end: 240 })
+  expect(loadOlder).not.toHaveBeenCalled()
 })

@@ -1,0 +1,13 @@
+# Dedicated origin preserves unmodified plugin routes.
+# The authenticated NAS /dsh/entry route exchanges the native DSH launch token.
+http://dsh.nas.xbugs.site {
+  header Referrer-Policy "no-referrer"
+  reverse_proxy nas-dsh-zzl:3085 {
+    header_up -Authorization
+    header_up -Remote-User
+    header_up -Remote-Groups
+    header_up Cookie "authelia_[^=;]*session=[^;]+" "authelia_removed=_"
+    header_down Set-Cookie "; Path=/" "; Path=/; Secure"
+    flush_interval -1
+  }
+}

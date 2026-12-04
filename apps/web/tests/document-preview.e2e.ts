@@ -753,7 +753,9 @@ else process.exit(1);
     ].join('\n'))
 
     await openFile('smoke.md')
-    await expect.poll(() => viewer.innerText()).toBe('Markdown')
+    // A Markdown document renders as Markdown: the header carries no picker, and
+    // the edit control owns the source view instead.
+    await expect.poll(() => viewer.count()).toBe(0)
     await preview.getByRole('heading', { name: 'Markdown smoke', exact: true }).waitFor({ timeout: 15_000 })
     await preview.getByText('Rendered from the workspace.', { exact: true }).waitFor({ state: 'visible' })
     const heading = await preview.getByRole('heading', { name: 'Markdown smoke', exact: true }).innerText()
@@ -780,35 +782,12 @@ else process.exit(1);
     const markdownTab = column.locator('[data-dockkit-tab]').filter({ has: page.getByText('smoke.md', { exact: true }) })
     const markdownTabId = await markdownTab.getAttribute('data-dockkit-tab')
     expect(markdownTabId).not.toBeNull()
-    const tabCount = await column.locator('[data-dockkit-tab]').count()
-    const markdownViewers = [await viewer.innerText()]
-    const sourceFonts: Array<{ fontSize: string; lineHeight: string }> = []
-    for (const label of ['Code', 'Plain text']) {
-      await viewer.click()
-      await page.getByRole('menuitem', { name: label, exact: true }).click()
-      await expect.poll(() => viewer.innerText()).toBe(label)
-      if (label === 'Code') {
-        await preview.locator('.shiki').waitFor({ timeout: 15_000 })
-        expect(await preview.locator('.shiki').textContent()).toBe(markdownText)
-      } else {
-        await expect.poll(async () => (await preview.locator('[data-textpreview-line]').first().textContent())?.trim()).toBe('# Markdown smoke')
-      }
-      const source = label === 'Code' ? preview.locator('.shiki') : preview.locator('[data-textpreview-line]').first()
-      sourceFonts.push(await source.evaluate((node) => {
-        const style = getComputedStyle(node)
-        return { fontSize: style.fontSize, lineHeight: style.lineHeight }
-      }))
-      expect(await markdownTab.getAttribute('data-dockkit-tab')).toBe(markdownTabId)
-      expect(await column.locator('[data-dockkit-tab]').count()).toBe(tabCount)
-      markdownViewers.push(await viewer.innerText())
-    }
-    expect(sourceFonts[1]).toEqual(sourceFonts[0])
     sections.push([
       '## Markdown', '',
       `- Heading: ${heading}`,
       `- Tail loaded by scrolling: ${tailHeading}`,
       `- Loaded images: ${markdownImages.join(' | ')}`,
-      `- Viewers: ${markdownViewers.join(' -> ')}`,
+      '- Implementation switch: hidden',
       `- Same tab: ${String(await markdownTab.getAttribute('data-dockkit-tab') === markdownTabId)}`,
     ].join('\n'))
 

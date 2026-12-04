@@ -47,9 +47,10 @@ it.skipIf(!gioAvailable)('queries and launches an installed Linux desktop entry 
     void task.then(() => active.delete(task), () => active.delete(task))
     return task
   }
-  const apps = await nativeFileApplications(path, lifetime.signal, { run, env })
+  // Explicit kernel facts: a WSL Host would otherwise route the launch through powershell.exe.
+  const apps = await nativeFileApplications(path, lifetime.signal, { run, env, osRelease: 'generic' })
   expect(apps).toContainEqual({ id: desktop, name: 'DSH Test Handler', default: true, icon: null })
-  await openNativeFileApplication(path, desktop, lifetime.signal, { run, env })
+  await openNativeFileApplication(path, desktop, lifetime.signal, { run, env, osRelease: 'generic' })
   let opened: { path: string; pid: number } | undefined
   await vi.waitFor(async () => {
     opened = JSON.parse(await readFile(marker, 'utf8')) as { path: string; pid: number }

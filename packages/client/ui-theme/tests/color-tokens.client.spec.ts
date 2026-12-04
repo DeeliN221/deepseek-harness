@@ -1,6 +1,7 @@
 /** Feature client styles color through ui-theme aliases, never static palette steps or literal colors. */
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
+import { FORK_CHROME_SHEETS, isForkChromeSheet } from './fork-chrome.ts'
 import { packageFiles, parseRules } from './stylesheet-scan.ts'
 
 /**
@@ -69,6 +70,7 @@ function featureSource(file: string): boolean {
     && file.includes('/src/')
     && !file.includes('/packages/client/ui-theme/src/styles/')
     && !exempt(file)
+    && !isForkChromeSheet(file)
 }
 
 it('rejects static palette steps and literal colors outside box shadows, masks and alpha-0 literals', () => {
@@ -116,4 +118,8 @@ it('keeps static palette steps out of feature scripts', () => {
 
 it('names an existing file for every exemption', () => {
   for (const suffix of Object.keys(EXEMPT_FILES)) expect(scanned.some(file => file.endsWith(suffix)), suffix).toBe(true)
+})
+
+it('names an existing fork chrome sheet for every guard exemption', () => {
+  for (const suffix of Object.keys(FORK_CHROME_SHEETS)) expect(scanned.some(file => file.endsWith(suffix)), suffix).toBe(true)
 })

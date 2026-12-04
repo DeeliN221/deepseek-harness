@@ -1,3 +1,5 @@
+import { editZh, editEn, editJa, editEs, editFr, editDe, editRu, editPt } from './edit-locales.ts'
+
 /**
  * `sidebarDocumentPreview` namespace dictionaries.
  *
@@ -8,6 +10,7 @@
 
 /** Simplified Chinese dictionary and key-set source of truth. */
 export const zh = {
+  ...editZh,
   loading: '文档渲染中...',
   loadMore: '加载更多',
   changed: '文件已更新，当前显示为旧内容',
@@ -19,6 +22,8 @@ export const zh = {
   'wrap.enable': '自动换行',
   'wrap.disable': '取消换行',
   'wrap.aria': '自动换行',
+  copyPath: '复制路径',
+  'copyPath.done': '已复制路径',
   openWith: '打开方式',
   'viewer.text': '纯文本',
   resourceUnavailable: '文件资源服务不可用',
@@ -37,6 +42,7 @@ export type SidebarDocumentPreviewKey = keyof typeof zh
 
 /** English dictionary, checked against the Chinese key set. */
 export const en = {
+  ...editEn,
   loading: 'Rendering document...',
   loadMore: 'Load more',
   changed: 'The file has changed, showing the previous content.',
@@ -48,6 +54,8 @@ export const en = {
   'wrap.enable': 'Turn on line wrap',
   'wrap.disable': 'Turn off line wrap',
   'wrap.aria': 'Line wrap',
+  copyPath: 'Copy path',
+  'copyPath.done': 'Path copied',
   openWith: 'Open with',
   'viewer.text': 'Plain text',
   resourceUnavailable: 'The file resource service is unavailable.',
@@ -63,6 +71,7 @@ export const en = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  ...editJa,
   'loading': 'ドキュメントをレンダリング中…',
   'loadMore': 'さらに読み込む',
   'changed': 'ファイルが変更されました。以前の内容を表示しています。',
@@ -74,6 +83,8 @@ export const ja = {
   'wrap.enable': '行の折り返しをオンにする',
   'wrap.disable': '行の折り返しをオフにする',
   'wrap.aria': '行の折り返し',
+  copyPath: 'パスをコピー',
+  'copyPath.done': 'パスをコピーしました',
   'openWith': 'アプリで開く',
   'viewer.text': 'プレーンテキスト',
   'resourceUnavailable': 'ファイルリソースサービスを利用できません。',
@@ -89,6 +100,7 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  ...editEs,
   loading: 'Representando documento...',
   loadMore: 'Cargar más',
   changed: 'El archivo ha cambiado, mostrando el contenido anterior.',
@@ -100,6 +112,8 @@ export const es = {
   'wrap.enable': 'Activar ajuste de línea',
   'wrap.disable': 'Desactivar ajuste de línea',
   'wrap.aria': 'Ajuste de línea',
+  copyPath: 'Copiar ruta',
+  'copyPath.done': 'Ruta copiada',
   openWith: 'abrir con',
   'viewer.text': 'Texto sin formato',
   resourceUnavailable: 'El servicio de recursos de archivos no está disponible.',
@@ -115,6 +129,7 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  ...editFr,
   loading: 'Rendu du document...',
   loadMore: 'Charger plus',
   changed: 'Le fichier a changé, affichant le contenu précédent.',
@@ -126,6 +141,8 @@ export const fr = {
   'wrap.enable': 'Activer le retour à la ligne',
   'wrap.disable': 'Désactiver le retour à la ligne',
   'wrap.aria': 'Retour à la ligne',
+  copyPath: 'Copier le chemin',
+  'copyPath.done': 'Chemin copié',
   openWith: 'Ouvrir avec',
   'viewer.text': 'Texte brut',
   resourceUnavailable: "Le service de ressources de fichiers n'est pas disponible.",
@@ -141,6 +158,7 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  ...editDe,
   loading: 'Dokument wird gerendert...',
   loadMore: 'Mehr laden',
   changed: 'Die Datei wurde geändert und zeigt den vorherigen Inhalt an.',
@@ -152,6 +170,8 @@ export const de = {
   'wrap.enable': 'Aktivieren Sie den Zeilenumbruch',
   'wrap.disable': 'Schalten Sie den Zeilenumbruch aus',
   'wrap.aria': 'Zeilenumbruch',
+  copyPath: 'Pfad kopieren',
+  'copyPath.done': 'Pfad kopiert',
   openWith: 'Öffnen mit',
   'viewer.text': 'Klartext',
   resourceUnavailable: 'Der Dateiressourcendienst ist nicht verfügbar.',
@@ -167,6 +187,7 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  ...editRu,
   loading: 'Оформление документа...',
   loadMore: 'Загрузить больше',
   changed: 'Файл изменился, показывая предыдущее содержимое.',
@@ -178,6 +199,8 @@ export const ru = {
   'wrap.enable': 'Включить перенос строк',
   'wrap.disable': 'Отключить перенос строк',
   'wrap.aria': 'Перенос строки',
+  copyPath: 'Скопировать путь',
+  'copyPath.done': 'Путь скопирован',
   openWith: 'Открыть с помощью',
   'viewer.text': 'Обычный текст',
   resourceUnavailable: 'Служба файловых ресурсов недоступна.',
@@ -193,6 +216,7 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  ...editPt,
   loading: 'Renderizando documento...',
   loadMore: 'Carregar mais',
   changed: 'O arquivo foi alterado, mostrando o conteúdo anterior.',
@@ -204,6 +228,8 @@ export const pt = {
   'wrap.enable': 'Ativar quebra de linha',
   'wrap.disable': 'Desativar quebra de linha',
   'wrap.aria': 'Quebra de linha',
+  copyPath: 'Copiar caminho',
+  'copyPath.done': 'Caminho copiado',
   openWith: 'Abrir com',
   'viewer.text': 'Texto simples',
   resourceUnavailable: 'O serviço de recurso de arquivo não está disponível.',

@@ -7,10 +7,12 @@ const NO_TURNS: readonly number[] = []
 /**
  * Loaded Turns split into consecutive segments at the Turns holding a Node at
  * one group-tree position, visible or hidden. The latest segment starts at the
- * last such Turn, or at the first loaded Turn when none is loaded. Node changes
- * update per-Turn counts without scanning the loaded Nodes; `settle` returns at
- * once while the start holds and otherwise reads loaded Turns only from the
- * earlier of the previous and new starts.
+ * last such Turn; while no such Turn is loaded nothing is latest, so older
+ * history pages that land without their opening row fold instead of presenting
+ * themselves as the current exchange. Node changes update per-Turn counts
+ * without scanning the loaded Nodes; `settle` returns at once while the start
+ * holds and otherwise reads loaded Turns only from the earlier of the previous
+ * and new starts.
  */
 export class GroupTreeSegments {
   /** Opening Node count by owning Turn. */
@@ -55,7 +57,9 @@ export class GroupTreeSegments {
    */
   settle(turnOrder: readonly number[]): readonly number[] {
     const previous = this.latestStart
-    const start = this.latestOpening ?? turnOrder[0]
+    // No loaded opening means no latest exchange: falling back to the first loaded Turn would
+    // mark every loaded Turn latest, and every completed Turn would then keep its work details open.
+    const start = this.latestOpening
     if (start === previous) return NO_TURNS
     this.latestStart = start
     const bounded = previous !== undefined && start !== undefined

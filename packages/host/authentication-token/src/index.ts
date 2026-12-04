@@ -12,24 +12,33 @@ export const name = 'host-authentication-token'
 /** Services owning request admission and the persistent signing key. */
 export const inject = ['connection', 'connection.authentication', 'credentials']
 
-/** Default browser and API cookie lifetime. */
+/** Default browser and API cookie lifetime, and this instance's cookie-name label. */
 export interface Config {
   /** Absolute cookie lifetime in days; default 30. */
   cookieMaxAgeDays: number
+  /**
+   * Instance label appended to every cookie name this instance mints and reads,
+   * so two instances behind one authority stop overwriting each other's session.
+   * Empty or omitted keeps the authority-only name of earlier releases.
+   */
+  instanceLabel?: string
 }
 
-/** Validate cookie lifetime before preparing the token implementation. */
+/** Validate cookie lifetime and instance label before preparing the token implementation. */
 export const Config: z<Config> = z.object({
   cookieMaxAgeDays: z.natural().min(1).default(30),
+  instanceLabel: z.string().pattern(/^(?:[a-z0-9-]{1,24})?$/).default(''),
 })
 
 /**
  * Register the token provider and its optional Web transport integration.
  * @param ctx - plugin scope owning the shared Peer and registrations.
- * @param config - validated browser and API cookie lifetime.
+ * @param config - validated browser and API cookie lifetime, and this instance's cookie-name label.
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
-  const auth = await BrowserAuth.create(ctx[Context.root], ctx.credentials, config.cookieMaxAgeDays)
+  const auth = await BrowserAuth.create(
+    ctx[Context.root], ctx.credentials, config.cookieMaxAgeDays, config.instanceLabel,
+  )
   const peer = ctx.connection.createPeer({ principal: { kind: 'owner' } })
   const apiPeers = new Map<PeerScope['id'], PeerScope>()
   ctx.connection.authentication.register({

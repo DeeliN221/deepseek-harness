@@ -25,7 +25,7 @@ import PtcWorkflowEngine from '@deepseek-ai/dsh-workflow-ptc'
 import { mountWorkflowRuntime } from '../../workflow-ptc/tests/setup.ts'
 import * as toolWorkflow from '../src/index.ts'
 import type {} from '../src/types.ts'
-import { Session, type SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore, { Session, type SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 
 const testToolSignal = new AbortController().signal
@@ -468,17 +468,22 @@ describe('dsh-tool-workflow', () => {
     async function setupBackground(config?: { enableRunInBackground?: boolean }) {
       const ctx = new Context()
       onTestFinished(async () => { await ctx.fiber.dispose() })
+      await ctx.plugin(SessionStore)
       await ctx.plugin(SessionProjectionRegistry)
       await ctx.plugin(SystemPrompt)
       await ctx.plugin(ToolRuntime)
       await ctx.plugin(NativeToolRegistry)
       await ctx.plugin(AgentRegistry)
       await ctx.plugin(LocalJobRegistry)
+      // Delivery is confirmed only by a durable flush, which needs a persistence listener.
+      ctx.on('session/flush', () => {})
       await ctx.plugin(ToolTasks)
       await ctx.plugin(StubEngine)
       await ctx.plugin(toolWorkflow, config ?? {})
       const engine = ctx.workflowEngine as StubEngine
-      const session = Session.create(brandString<SessionId>('caller'))
+      // A live store Session: the job callback log folds and flushes the owner's log.
+      const session = ctx.sessions.get(brandString<SessionId>('caller'))
+        ?? ctx.sessions.create(brandString<SessionId>('caller'), { meta: { cwd: '/tmp' } })
       const parent: Agent = {
         id: session.id, options: {}, session, model: unsupportedModel(),
         inbox: createInboxStub(), status: 'idle', ctx,
@@ -549,7 +554,9 @@ describe('dsh-tool-workflow', () => {
       // The durable session record still brackets the background run.
       expect(session.snapshotEvents().map(event => event.type)).toEqual([
         'tool-workflow/run-start', 'job/registered', 'tool-workflow/agent-start',
-        'tool-workflow/agent-end', 'tool-workflow/run-end', 'job/settled',
+        'tool-workflow/agent-end', 'tool-workflow/run-end',
+        // The completion notice and its read commit ride the same durable log.
+        'job/callback', 'job/settled', 'job/callback-collection',
       ])
       // A straggling event after settlement finds no tracked run and is dropped.
       engine.phase(runId, 'Late')
@@ -613,7 +620,7 @@ describe('dsh-tool-workflow', () => {
       await vi.waitFor(() => { expect(jobs.get(jobId, parent.id).status).toBe('completed') })
       expect(jobs.get(jobId, parent.id).detail).toBe('1 agent')
       expect(warn.mock.calls.map(args => String(args[0])).join('\n')).toContain('dispose failed')
-      expect(session.snapshotEvents().map(event => event.type)).toEqual(['job/registered', 'job/settled'])
+      expect(session.snapshotEvents().map(event => event.type)).toEqual(['job/registered', 'job/callback', 'job/settled'])
       expect(session.snapshotEvents().at(-1)?.data).toMatchObject({ producerReported: true })
     })
 
@@ -672,7 +679,9 @@ describe('dsh-tool-workflow', () => {
       await mountWorkflowRuntime(ctx)
       await ctx.plugin(PtcWorkflowEngine, {})
       await ctx.plugin(toolWorkflow, {})
-      const session = Session.create(brandString<SessionId>('caller'))
+      // A live store Session: the job callback log folds and flushes the owner's log.
+      const session = ctx.sessions.get(brandString<SessionId>('caller'))
+        ?? ctx.sessions.create(brandString<SessionId>('caller'), { meta: { cwd: '/tmp' } })
       const parent = { id: session.id, options: {}, session } as unknown as Agent
       const controller = new AbortController()
       const ready = Promise.withResolvers<undefined>()
@@ -691,11 +700,14 @@ describe('dsh-tool-workflow', () => {
     it('a background run over the sandboxed PTC engine settles its job with the rendered return value', async () => {
       const ctx = new Context()
       onTestFinished(async () => { await ctx.fiber.dispose() })
+      await ctx.plugin(SessionStore)
       await ctx.plugin(SessionProjectionRegistry)
       await ctx.plugin(SystemPrompt)
       await ctx.plugin(ToolRuntime)
       await ctx.plugin(NativeToolRegistry)
       await ctx.plugin(AgentRegistry)
+      // Delivery is confirmed only by a durable flush, which needs a persistence listener.
+      ctx.on('session/flush', () => {})
       await ctx.plugin(LocalJobRegistry)
       await ctx.plugin(ToolTasks)
       provideWorkingDirectoryFixture(ctx)
@@ -709,7 +721,9 @@ describe('dsh-tool-workflow', () => {
       await mountWorkflowRuntime(ctx)
       await ctx.plugin(PtcWorkflowEngine, {})
       await ctx.plugin(toolWorkflow, {})
-      const session = Session.create(brandString<SessionId>('caller'))
+      // A live store Session: the job callback log folds and flushes the owner's log.
+      const session = ctx.sessions.get(brandString<SessionId>('caller'))
+        ?? ctx.sessions.create(brandString<SessionId>('caller'), { meta: { cwd: '/tmp' } })
       const parent: Agent = {
         id: session.id, options: {}, session, model: unsupportedModel(),
         inbox: createInboxStub(), status: 'idle', ctx,

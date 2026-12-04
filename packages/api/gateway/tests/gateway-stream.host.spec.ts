@@ -416,23 +416,26 @@ describe('Typert Remote streams', () => {
     expect(() => { startup.commit() }).not.toThrow()
   })
 
-  it('validates the WebSocket heartbeat timer range, the stream inbox and outbox bounds, and the compression mode', () => {
+  it('validates the WebSocket heartbeat timer range, the stream inbox and outbox bounds, and the compression mode and threshold', () => {
     expect(TypertGatewayService.Config({})).toEqual({
       websocketHeartbeatIntervalMs: 2_000,
       streamInboxBytes: 262_144,
       streamOutboxBytes: 1_048_576,
       websocketCompression: 'deflate',
+      websocketCompressionThreshold: 128,
     })
     expect(TypertGatewayService.Config({
       websocketHeartbeatIntervalMs: MAX_TIMER_DELAY_MS,
       streamInboxBytes: 1,
       streamOutboxBytes: 1,
       websocketCompression: 'none',
+      websocketCompressionThreshold: 0,
     })).toEqual({
       websocketHeartbeatIntervalMs: MAX_TIMER_DELAY_MS,
       streamInboxBytes: 1,
       streamOutboxBytes: 1,
       websocketCompression: 'none',
+      websocketCompressionThreshold: 0,
     })
     for (const streamOutboxBytes of [0, 1.5]) {
       expect(() => TypertGatewayService.Config({ streamOutboxBytes })).toThrow()
@@ -445,6 +448,9 @@ describe('Typert Remote streams', () => {
     }
     for (const websocketCompression of ['gzip', 'DEFLATE', '', 1]) {
       expect(() => TypertGatewayService.Config({ websocketCompression } as never)).toThrow()
+    }
+    for (const websocketCompressionThreshold of [-1, 1.5]) {
+      expect(() => TypertGatewayService.Config({ websocketCompressionThreshold })).toThrow()
     }
   })
 

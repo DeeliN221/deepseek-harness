@@ -98,8 +98,8 @@ it('keeps the default press on focusable plugin options that are not buttons', (
   // true = default kept, so the browser can move focus to the control.
   expect(fireEvent.mouseDown(screen.getByText('Tabbable option'))).toBe(true)
   expect(fireEvent.mouseDown(screen.getByRole('link', { name: 'Fixture link' }))).toBe(true)
-  // Non-focusable option content still keeps the current focus.
-  expect(fireEvent.mouseDown(screen.getByText('Plain option text'))).toBe(false)
+  // Every pane content node keeps the default press; the menu keeps its own focus guard.
+  expect(fireEvent.mouseDown(screen.getByText('Plain option text'))).toBe(true)
   act(() => { tabbable.focus() })
   expect(document.activeElement).toBe(tabbable)
   expect(trigger.getAttribute('aria-expanded')).toBe('true')

@@ -5,6 +5,7 @@ import type {
 import type {} from '@deepseek-ai/dsh-llm-retry/types'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import { deriveTurnTokenUsage } from '@deepseek-ai/dsh-token-meter/client'
+import { isReplyText } from '../contract/assistant-content.ts'
 import type {
   AssistantChatData, FinalAssistantChatData, TurnTailChatData,
 } from '../contract/chat-nodes.ts'
@@ -55,9 +56,16 @@ function turnLocation(context: ConversationNodeContext<TurnTailState>): TurnLoca
   return location?.kind === 'turn' || location?.kind === 'step' ? location.turn : undefined
 }
 
+/**
+ * Whether one Assistant carries the Turn's closing reply text. The silent-turn
+ * sentinel is not closing content, so a self-check round exposes no copy,
+ * branch, or closing-message actions for it.
+ * @param data - Assistant payload.
+ * @returns whether the payload closes the Turn with rendered text.
+ */
 function hasText(data: AssistantChatData): data is FinalAssistantChatData {
   return data.finalNode !== undefined
-    && data.blocks.some(block => block.kind === 'text' && block.text.trim() !== '')
+    && data.blocks.some(block => block.kind === 'text' && isReplyText(block.text))
 }
 
 function tailData(context: ConversationNodeContext<TurnTailState>): TurnTailChatData | null {

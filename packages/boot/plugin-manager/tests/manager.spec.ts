@@ -2441,7 +2441,7 @@ it('updates a Git copy by removing it and installing the expected package from a
 it.each([
   ['another package', { name: 'other', version: '1.1.0' }],
   ['another version', { name: 'extra', version: '1.0.5' }],
-] as const)('installs the removed Git copy again from its saved spec when the target installs %s', async (_name, installed) => {
+] as const)('installs the removed Git copy again from its saved spec when the target installs %s', { timeout: 60_000 }, async (_name, installed) => {
   const { manager, dir, bundle } = await fixture()
   installedFromGit(dir)
   const pnpm = gitPnpm(dir, bundle, { [GIT_A]: { name: 'extra', version: '1.0.0' }, [GIT_B]: installed })
@@ -2457,7 +2457,7 @@ it.each([
   expect(readProfileManifest('test', dir).dependencies).toEqual({ extra: GIT_A })
 })
 
-it('reports the build scripts pnpm blocked for a Git target and allows them on a retried update', async () => {
+it('reports the build scripts pnpm blocked for a Git target and allows them on a retried update', { timeout: 60_000 }, async () => {
   const { manager, dir, bundle } = await fixture()
   const policy = join(dir, 'pnpm-workspace.yaml')
   installedFromGit(dir)

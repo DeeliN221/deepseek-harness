@@ -8,6 +8,7 @@
 import { describe, expect, onTestFinished, vi } from 'vitest'
 import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type { AttachmentId } from '@deepseek-ai/dsh-attachment/types'
+import type { LlmAttemptId } from '@deepseek-ai/dsh-llm/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import { RemoteStreamCarrierError } from '@deepseek-ai/dsh-api-gateway/client'
@@ -16,7 +17,7 @@ import { ok, type RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import { createClientTest, type TestClient, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
 import { Session } from '../src/client/sessions/session.ts'
 import { SessionEventStream } from '../src/client/transport.ts'
-import type { SessionFollowRequest, SessionEventsPage, SessionPageRequest } from '../src/types.ts'
+import type { SessionAssistantStreamBaseline, SessionFollowRequest, SessionEventsPage, SessionPageRequest } from '../src/types.ts'
 import { entries, ev, historyValue, plainTurn } from './event-script.client.ts'
 import { sessionBench } from './remote/bench.client.ts'
 import {
@@ -358,12 +359,31 @@ describe('paging', () => {
     await session.open()
     await session.loadOlder()
     const snapshot = session.getSnapshot()
-    expect(mock.log.requests(FOLLOW)).toMatchObject([{ maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } }])
+    // The opening page carries no window: the Host owns the first-paint budget.
+    expect(mock.log.requests(FOLLOW)).toMatchObject([{}])
     expect(mock.log.requests(PAGE)).toEqual([
-      { address: ADDRESS, throughSeq: 11, beforeSeq: 6, maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } },
+      { address: ADDRESS, throughSeq: 11, beforeSeq: 6, maxEvents: 2_000, maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } },
     ])
     expect(snapshot.hasMore).toBe(false)
     expect(eventSeqs(session)).toEqual([...older, ...newer].map(event => event.seq))
+  })
+
+  it('assigns increasing page identities across Session instances', async ({ mock, start }) => {
+    const newer = plainTurn(SessionSeq(6), 1, 'new', 'answer')
+    const older = plainTurn(SessionSeq(0), 0, 'old', 'answer')
+    const first = await sessionBench(mock, start, SID)
+    mock.stream(FOLLOW, followScript(history(newer, true)))
+    mock.remote.session.page.mockImplementation(pageRule(history(older)))
+    await first.open()
+    await first.loadOlder()
+    const firstId = first.getSnapshot().historyPageId
+    const client = await start()
+    const second = new Session(SID, client.ctx.remote)
+    onTestFinished(() => second.dispose())
+    await second.open()
+    const loading = second.loadOlder({ deferConsumption: true })
+    expect(second.getSnapshot().historyPageId).toBeGreaterThan(firstId as number)
+    await loading
   })
 
   it('stages one page without hiding live events and consumes it once', async ({ mock, start }) => {
@@ -373,10 +393,16 @@ describe('paging', () => {
     mock.stream(FOLLOW, followScript(history(newer, true)))
     mock.remote.session.page.mockImplementation(pageRule(history(older)))
     await session.open()
-    await session.loadOlder({ deferConsumption: true })
+    expect(session.getSnapshot().historyPageId).toBeUndefined()
+    const loading = session.loadOlder({ deferConsumption: true })
+    const pageId = session.getSnapshot().historyPageId
+    expect(pageId).toEqual(expect.any(Number))
+    expect(session.getSnapshot().historyPageResult).toBe('pending')
+    await loading
     expect(session.getSnapshot()).toMatchObject({ historyLoadStatus: 'pendingConsumption', loadingOlder: false, hasMore: true })
     expect(eventSeqs(session)).toEqual(newer.map(event => event.seq))
     await session.loadOlder({ deferConsumption: true })
+    expect(session.getSnapshot().historyPageId).toBe(pageId)
     expect(mock.log.requests(PAGE)).toHaveLength(1)
     await pushEvent(mock, ev.turnStart(SessionSeq(12), 2))
     const consumeStates: { status: string; loading: boolean }[] = []
@@ -384,6 +410,9 @@ describe('paging', () => {
       session.handleRunning(true)
       const snapshot = session.getSnapshot()
       consumeStates.push({ status: snapshot.historyLoadStatus, loading: snapshot.loadingOlder })
+      expect(snapshot).toMatchObject({ historyPageId: pageId, historyPageResult: 'consumed' })
+      expect(snapshot.historyPageResults?.get(pageId as number)).toBe('consumed')
+      expect(session.eventSource.getSnapshot().change).toMatchObject({ kind: 'prepend', pageId })
       expect(session.consumeOlder()).toBe(false)
       void session.loadOlder({ deferConsumption: true })
     })
@@ -467,10 +496,14 @@ describe('paging', () => {
     await session.open()
     expect(session.getSnapshot().historyWasPartial).toBe(true)
     await session.loadOlder()
-    expect(session.getSnapshot()).toMatchObject({ hasMore: false, historyWasPartial: true })
+    const consumedSnapshot = session.getSnapshot()
+    const pageId = consumedSnapshot.historyPageId as number
+    expect(consumedSnapshot).toMatchObject({ hasMore: false, historyWasPartial: true, historyPageResult: 'consumed' })
     mock.stream(FOLLOW, followScript(history(complete, false)))
     await session.resync()
-    expect(session.getSnapshot()).toMatchObject({ hasMore: false, historyWasPartial: true })
+    expect(session.getSnapshot()).toMatchObject({ hasMore: false, historyWasPartial: true, historyPageId: pageId, historyPageResult: 'invalidated' })
+    expect(consumedSnapshot.historyPageResults?.get(pageId)).toBe('consumed')
+    expect(session.getSnapshot().historyPageResults?.get(pageId)).toBe('invalidated')
     mock.streams.fail(FOLLOW, new RemoteStreamCarrierError('replace complete window'))
     await vi.waitFor(() => { expect(mock.log.requests(FOLLOW)).toHaveLength(3) })
     await mock.streams.drained(FOLLOW)
@@ -483,17 +516,100 @@ describe('paging', () => {
     expect(fresh.getSnapshot()).toMatchObject({ hasMore: false, historyWasPartial: false })
   })
 
+  it('invalidates consumed pages before publishing a replacement while preserving failures', async ({ mock, start }) => {
+    const oldest = plainTurn(SessionSeq(0), 0, 'oldest', 'answer')
+    const middle = plainTurn(SessionSeq(6), 1, 'middle', 'answer')
+    const newest = plainTurn(SessionSeq(12), 2, 'newest', 'answer')
+    const session = await sessionBench(mock, start, SID)
+    mock.stream(FOLLOW, followScript(history(newest, true)))
+    mock.remote.session.page.mockImplementation(pageRule(request => history(
+      request.beforeSeq === 12 ? middle : oldest, true,
+    )))
+    await session.open()
+    await session.loadOlder()
+    const firstId = session.getSnapshot().historyPageId as number
+    await session.loadOlder()
+    const secondId = session.getSnapshot().historyPageId as number
+    mock.remote.session.page.mockImplementation(pageRule(history([], true)))
+    await session.loadOlder()
+    const beforeReplacement = session.getSnapshot()
+    const failedId = beforeReplacement.historyPageId as number
+    expect(beforeReplacement.historyPageResults?.get(firstId)).toBe('consumed')
+    expect(beforeReplacement.historyPageResults?.get(secondId)).toBe('consumed')
+    expect(beforeReplacement.historyPageResults?.get(failedId)).toBe('error')
+    await pushEvent(mock, ev.turnStart(SessionSeq(18), 3))
+    expect(session.getSnapshot().historyPageResults?.get(firstId)).toBe('consumed')
+    const replacementResults: Array<ReadonlyMap<number, string> | undefined> = []
+    const stop = session.eventSource.subscribe(() => {
+      if (session.eventSource.getSnapshot().change.kind === 'replace') {
+        replacementResults.push(session.getSnapshot().historyPageResults)
+      }
+    })
+    try {
+      await session.resync()
+    } finally {
+      stop()
+    }
+    expect(replacementResults).toHaveLength(1)
+    expect(replacementResults[0]?.get(firstId)).toBe('invalidated')
+    expect(replacementResults[0]?.get(secondId)).toBe('invalidated')
+    expect(replacementResults[0]?.get(failedId)).toBe('error')
+    expect(session.getSnapshot()).toMatchObject({ historyPageId: failedId, historyPageResult: 'error' })
+    expect(beforeReplacement.historyPageResults?.get(firstId)).toBe('consumed')
+    expect(beforeReplacement.historyPageResults?.get(secondId)).toBe('consumed')
+  })
+
+  it('invalidates a consumed page when a feed subscriber starts replacement reentrantly', async ({ mock, start }) => {
+    const older = plainTurn(SessionSeq(0), 0, 'old', 'answer')
+    const newer = plainTurn(SessionSeq(6), 1, 'new', 'answer')
+    const session = await sessionBench(mock, start, SID)
+    mock.stream(FOLLOW, followScript(history(newer, true)))
+    mock.remote.session.page.mockImplementation(pageRule(history(older)))
+    await session.open()
+    await session.loadOlder({ deferConsumption: true })
+    const pageId = session.getSnapshot().historyPageId as number
+    let replacement: Promise<void> | undefined
+    const stop = session.eventSource.subscribe(() => {
+      if (session.eventSource.getSnapshot().change.kind === 'prepend') replacement = session.resync()
+    })
+    try {
+      expect(session.consumeOlder()).toBe(true)
+      expect(replacement).toBeDefined()
+      await replacement
+    } finally {
+      stop()
+    }
+    expect(session.getSnapshot()).toMatchObject({ historyPageId: pageId, historyPageResult: 'invalidated' })
+    expect(session.getSnapshot().historyPageResults?.get(pageId)).toBe('invalidated')
+  })
+
   it('reports no progress and allows an explicit retry to confirm exhaustion', async ({ mock, start }) => {
     const session = await sessionBench(mock, start, SID)
     mock.stream(FOLLOW, followScript(history(plainTurn(SessionSeq(6), 1, 'new', 'answer'), true)))
     mock.remote.session.page.mockImplementation(pageRule(history([], true)))
     await session.open()
-    await session.loadOlder({ deferConsumption: true })
-    expect(session.getSnapshot()).toMatchObject({ historyLoadStatus: 'error', loadingOlder: false, hasMore: true })
+    const loading = session.loadOlder({ deferConsumption: true })
+    const pendingSnapshot = session.getSnapshot()
+    const failedId = pendingSnapshot.historyPageId as number
+    expect(pendingSnapshot.historyPageResults?.get(failedId)).toBe('pending')
+    await loading
+    const failedSnapshot = session.getSnapshot()
+    expect(failedSnapshot).toMatchObject({ historyLoadStatus: 'error', historyPageResult: 'error', loadingOlder: false, hasMore: true })
+    expect(failedSnapshot.historyPageResults?.get(failedId)).toBe('error')
+    expect(pendingSnapshot.historyPageResults?.get(failedId)).toBe('pending')
     expect(session.consumeOlder()).toBe(false)
     mock.remote.session.page.mockImplementation(pageRule(history([], false)))
-    await session.loadOlder({ deferConsumption: true })
-    expect(session.getSnapshot()).toMatchObject({ historyLoadStatus: 'idle', loadingOlder: false, hasMore: false })
+    const retry = session.loadOlder({ deferConsumption: true })
+    const retrySnapshot = session.getSnapshot()
+    const retryId = retrySnapshot.historyPageId as number
+    expect(retryId).toBeGreaterThan(failedId)
+    expect(retrySnapshot.historyPageResults?.get(failedId)).toBe('error')
+    expect(retrySnapshot.historyPageResults?.get(retryId)).toBe('pending')
+    expect(failedSnapshot.historyPageResults?.has(retryId)).toBe(false)
+    await retry
+    expect(session.getSnapshot()).toMatchObject({ historyLoadStatus: 'idle', historyPageResult: 'consumed', loadingOlder: false, hasMore: false })
+    expect(session.getSnapshot().historyPageResults?.get(retryId)).toBe('consumed')
+    expect(retrySnapshot.historyPageResults?.get(retryId)).toBe('pending')
     expect(mock.log.requests(PAGE)).toHaveLength(2)
   })
 
@@ -508,7 +624,11 @@ describe('paging', () => {
     )))
     await session.open()
     await session.loadOlder({ deferConsumption: true })
+    const pageId = session.getSnapshot().historyPageId
     await session.loadThrough(SessionSeq(0))
+    expect(session.getSnapshot()).toMatchObject({ historyPageId: pageId, historyPageResult: 'consumed' })
+    expect(session.eventSource.getSnapshot().change).toMatchObject({ kind: 'prepend' })
+    expect(session.eventSource.getSnapshot().change).not.toHaveProperty('pageId')
     expect(eventSeqs(session)).toEqual([...oldest, ...middle, ...newest].map(event => event.seq))
     expect((mock.log.requests(PAGE) as SessionPageRequest[]).map(request => request.beforeSeq)).toEqual([12, 6])
     expect(session.getSnapshot()).toMatchObject({ historyLoadStatus: 'idle', loadingOlder: false, hasMore: false })
@@ -522,10 +642,23 @@ describe('paging', () => {
     mock.remote.session.page.mockImplementation(pageRule(history(older)))
     await session.open()
     await session.loadOlder({ deferConsumption: true })
+    const pageId = session.getSnapshot().historyPageId as number
     await session.resync()
     expect(session.consumeOlder()).toBe(false)
-    expect(session.getSnapshot()).toMatchObject({ historyLoadStatus: 'idle', loadingOlder: false, hasMore: true })
+    const invalidatedSnapshot = session.getSnapshot()
+    expect(invalidatedSnapshot).toMatchObject({ historyLoadStatus: 'idle', historyPageId: pageId, historyPageResult: 'invalidated', loadingOlder: false, hasMore: true })
+    expect(invalidatedSnapshot.historyPageResults?.get(pageId)).toBe('invalidated')
     expect(eventSeqs(session)).toEqual(newer.map(event => event.seq))
+    const loading = session.loadOlder({ deferConsumption: true })
+    const retrySnapshot = session.getSnapshot()
+    const retryId = retrySnapshot.historyPageId as number
+    expect(retrySnapshot.historyPageResults?.get(pageId)).toBe('invalidated')
+    expect(retrySnapshot.historyPageResults?.get(retryId)).toBe('pending')
+    expect(invalidatedSnapshot.historyPageResults?.has(retryId)).toBe(false)
+    await loading
+    expect(session.consumeOlder()).toBe(true)
+    expect(session.getSnapshot().historyPageResults?.get(pageId)).toBe('invalidated')
+    expect(session.getSnapshot().historyPageResults?.get(retryId)).toBe('consumed')
   })
 
   it('repairs the transport cursor when follow replaces a window during an older request', async ({ mock, start }) => {
@@ -609,8 +742,8 @@ describe('paging', () => {
     expect(snapshot).toMatchObject({ historyLoadStatus: 'idle', loadingOlder: false })
     expect(eventSeqs(session)).toEqual([...oldest, ...middle, ...newest].map(event => event.seq))
     expect(mock.log.requests(PAGE)).toMatchObject([
-      { beforeSeq: 12, maxMessages: 500, turnWindow: { minMessages: 200, minTurns: 2 } },
-      { beforeSeq: 6, maxMessages: 500, turnWindow: { minMessages: 200, minTurns: 2 } },
+      { beforeSeq: 12, maxEvents: 2_000, maxMessages: 500, turnWindow: { minMessages: 200, minTurns: 2 } },
+      { beforeSeq: 6, maxEvents: 2_000, maxMessages: 500, turnWindow: { minMessages: 200, minTurns: 2 } },
     ])
   })
 
@@ -838,6 +971,83 @@ describe('paging', () => {
 })
 
 describe('prompt and cancel errors', () => {
+  it('does not dispatch a stale stop after synchronous natural completion', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    session.handleRunning(true)
+    session.subscribe(() => {
+      if (session.getSnapshot().stopping !== undefined) session.handleRunning(false)
+    })
+    await session.cancel()
+    expect(session.getSnapshot().stopping).toBeUndefined()
+    expect(mock.log.requests('session/cancel')).toHaveLength(0)
+  })
+
+
+  it('publishes stop intent immediately, deduplicates through acceptance, and waits for Host idle', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    session.handleRunning(true)
+    const gate = Promise.withResolvers<RemoteResult<{ accepted: true }>>()
+    mock.remote.session.cancel.mockImplementation(() => gate.promise)
+    const changed = vi.fn()
+    session.subscribe(changed)
+    const first = session.cancel()
+    expect(session.getSnapshot()).toMatchObject({ running: true, stopping: { requestedAt: expect.any(Number) } })
+    expect(changed).toHaveBeenCalled()
+    expect(session.cancel()).toBe(first)
+    gate.resolve(ok({ accepted: true }))
+    await first
+    expect(session.cancel()).toBe(first)
+    expect(mock.log.requests('session/cancel')).toHaveLength(1)
+    expect(session.getSnapshot()).toMatchObject({ running: true, stopping: { requestedAt: expect.any(Number) } })
+    session.handleRunning(false)
+    expect(session.getSnapshot().stopping).toBeUndefined()
+  })
+
+  it('recovers from a rejected stop and clears its error when retrying', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    session.handleRunning(true)
+    mock.remote.session.cancel.mockResolvedValueOnce(err(new RemoteError('session/agent-busy', 'nope', { reason: 'r' })))
+    await session.cancel()
+    expect(session.getSnapshot()).toMatchObject({ running: true, promptError: { op: 'stop' } })
+    expect(session.getSnapshot().stopping).toBeUndefined()
+    const retry = session.cancel()
+    expect(session.getSnapshot().promptError).toBeNull()
+    expect(session.getSnapshot().stopping).toBeDefined()
+    await retry
+    expect(mock.log.requests('session/cancel')).toHaveLength(2)
+  })
+
+  it('ignores a late rejected stop after natural completion and a new Turn', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    mock.stream(FOLLOW, followScript(history([ev.turnStart(SessionSeq(0), 1)])))
+    await session.open()
+    session.handleRunning(true)
+    const gate = Promise.withResolvers<RemoteResult<{ accepted: true }>>()
+    mock.remote.session.cancel.mockImplementationOnce(() => gate.promise)
+    const previous = session.cancel()
+    await pushEvent(mock, ev.turnEnd(SessionSeq(1), 1))
+    await pushEvent(mock, ev.turnStart(SessionSeq(2), 2))
+    expect(session.getSnapshot().stopping).toBeUndefined()
+    const next = session.cancel()
+    await next
+    const feedback = session.getSnapshot().stopping
+    gate.resolve(err(new RemoteError('session/agent-busy', 'old failure', { reason: 'r' })))
+    await previous
+    expect(session.getSnapshot().stopping).toBe(feedback)
+    expect(session.getSnapshot().promptError).toBeNull()
+  })
+
+  it('clears feedback when a new Turn supersedes one whose end was not observed', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    mock.stream(FOLLOW, followScript(history([ev.turnStart(SessionSeq(0), 1)])))
+    await session.open()
+    session.handleRunning(true)
+    await session.cancel()
+    await pushEvent(mock, ev.turnStart(SessionSeq(1), 2))
+    expect(session.getSnapshot().stopping).toBeUndefined()
+    expect(session.getSnapshot().running).toBe(true)
+  })
+
   const CHILD = { parentSessionId: PARENT, childSessionId: SID, mode: 'continuable' } as const
 
   it('routes an addressed child through non-activating history, continuation prompt, and interrupt only', async ({ mock, start }) => {
@@ -851,7 +1061,7 @@ describe('prompt and cancel errors', () => {
     expect(steered).toEqual({ ok: true, value: { accepted: true } })
     expect(cancelled).toEqual({ ok: true, value: { accepted: true } })
     expect(mock.log.requests(FOLLOW)).toEqual([
-      { address: { kind: 'subagent', ...CHILD }, activate: true, assistantStream: true, maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } },
+      { address: { kind: 'subagent', ...CHILD }, activate: true, assistantStream: true },
     ])
     expect(mock.log.requests(PAGE)).toEqual([])
     // The prompt mode crosses the wire as the request's delivery.
@@ -959,7 +1169,7 @@ describe('prompt and cancel errors', () => {
     expect(mock.log.requests('subagents/prompt')).toMatchObject([{ childSessionId: SID }])
     expect(mock.log.calls('subagents/interruptByUser').map(call => call.args)).toEqual([[SID]])
     expect(mock.log.requests(FOLLOW)).toEqual([
-      { address: { kind: 'subagent', ...CHILD, mode: 'one-shot' }, activate: true, assistantStream: true, maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } },
+      { address: { kind: 'subagent', ...CHILD, mode: 'one-shot' }, activate: true, assistantStream: true },
     ])
     expect(mock.log.requests(PAGE)).toEqual([])
     expect(mock.log.requests('session/cancel')).toEqual([])
@@ -1410,6 +1620,197 @@ describe('resync', () => {
     const snapshot = session.getSnapshot()
     expect(snapshot.openState).toBe('open') // stale failure did not settle the fresh generation into error
     expect(eventSeqs(session)).toEqual(plainTurn(SessionSeq(6), 1, '新', '代').map(event => event.seq))
+  })
+})
+
+describe('reconnect resume', () => {
+  for (const staged of [false, true]) {
+    it(`rebuilds the same active attempt on resume${staged ? ' with a settlement received before end' : ''}`, async ({ mock, start }) => {
+      const session = await sessionBench(mock, start, SID)
+      const attemptId = brandString<LlmAttemptId>('resume-attempt')
+      const drop = Promise.withResolvers<undefined>()
+      const initial = [ev.turnStart(SessionSeq(0), 1), ev.stepStart(SessionSeq(1), 1)]
+      const baseline: SessionAssistantStreamBaseline = {
+        revision: 2,
+        activeAttempt: {
+          attemptId, startedAfterSeq: SessionSeq(1), turn: 1, step: 0, nextIndex: 1,
+          stream: [{ type: 'chunk', time: 2, chunk: { type: 'text-delta', index: 0, text: 'prefix' } }],
+        },
+      }
+      let generation = 0
+      mock.stream(FOLLOW, async ([request], stream) => {
+        const follow = request as SessionFollowRequest
+        generation += 1
+        if (generation === 1) {
+          stream.push(followSnapshot(historyValue(initial), follow, 1, baseline))
+          await drop.promise
+          stream.fail(new RemoteStreamCarrierError('carrier dropped during attempt'))
+          return
+        }
+        stream.push({
+          ...followSnapshot(historyValue([]), follow, staged ? 2 : 1, baseline),
+          resumed: true,
+        })
+      })
+      await session.open()
+      if (staged) {
+        await pushEvent(mock, ev.assistant(SessionSeq(2), 1, 'complete'))
+        expect(windowEntries(session).filter(entry => entry.type === 'event')).toHaveLength(2)
+      }
+      drop.resolve(undefined)
+      await vi.waitFor(() => { expect(mock.log.requests(FOLLOW)).toHaveLength(2) })
+      await mock.streams.drained(FOLLOW)
+      expect(windowEntries(session).filter(entry => entry.type === 'transient')).toHaveLength(1)
+      expect(windowEntries(session).filter(entry => entry.type === 'event')).toHaveLength(2)
+      expect(mock.log.requests(FOLLOW)[1]).toMatchObject({ afterSeq: staged ? 2 : 1 })
+
+      mock.streams.push(FOLLOW, {
+        type: 'assistant-stream', frame: {
+          type: 'chunk', attemptId, revision: 3, index: 1, time: 3,
+          chunk: { type: 'text-delta', index: 0, text: 'suffix' },
+        },
+      })
+      await mock.streams.drained(FOLLOW)
+      expect(windowEntries(session).filter(entry => entry.type === 'transient')).toHaveLength(2)
+      if (!staged) await pushEvent(mock, ev.assistant(SessionSeq(2), 1, 'complete'))
+      mock.streams.push(FOLLOW, {
+        type: 'assistant-stream', frame: {
+          type: 'end', attemptId, revision: 4, index: 2,
+          outcome: { kind: 'committed', eventType: 'assistant/message', seq: 2 },
+        },
+      })
+      await mock.streams.drained(FOLLOW)
+      expect(windowEntries(session).filter(entry => entry.event.type === 'assistant/message')).toHaveLength(1)
+      expect(windowEntries(session).filter(entry => entry.type === 'transient')).toHaveLength(2)
+      await pushEvent(mock, ev.stepEnd(SessionSeq(3), 1))
+      expect(eventSeqs(session)).toEqual([0, 1, 2, 3])
+      expect(mock.log.requests(FOLLOW)).toHaveLength(2)
+    })
+  }
+
+  it('refreshes projection values from a resumed opening without a durable delta', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    const drop = Promise.withResolvers<undefined>()
+    let generation = 0
+    mock.stream(FOLLOW, async ([request], stream) => {
+      const follow = request as SessionFollowRequest
+      generation += 1
+      if (generation === 1) {
+        stream.push(followSnapshot({
+          ...historyValue([ev.turnStart(SessionSeq(0), 1)]),
+          projections: { asOfSeq: 0, values: { title: 'before' } },
+        }, follow))
+        await drop.promise
+        stream.fail(new RemoteStreamCarrierError('projection notification lost'))
+        return
+      }
+      stream.push({
+        ...followSnapshot({
+          ...historyValue([]), projections: { asOfSeq: 1, values: { title: 'after' } },
+        }, follow, 1),
+        resumed: true,
+      })
+    })
+    await session.open()
+    await pushEvent(mock, ev.user(SessionSeq(1), 'advance'))
+    drop.resolve(undefined)
+    await vi.waitFor(() => { expect(session.projections.get('title')).toBe('after') })
+    expect(session.projections.seqOf('title')).toBe(1)
+    expect(eventSeqs(session)).toEqual([0, 1])
+    expect(mock.log.requests(FOLLOW)).toHaveLength(2)
+  })
+
+  it('invalidates consumed pages when a resumed feed replaces the event window', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    const older = plainTurn(SessionSeq(0), 0, 'old', 'answer')
+    const newer = plainTurn(SessionSeq(6), 1, 'new', 'answer')
+    const drop = Promise.withResolvers<undefined>()
+    let generation = 0
+    mock.stream(FOLLOW, async ([request], stream) => {
+      const follow = request as SessionFollowRequest
+      generation += 1
+      if (generation === 1) {
+        stream.push(followSnapshot(historyValue(newer, true), follow))
+        await drop.promise
+        stream.fail(new RemoteStreamCarrierError('resume after paging'))
+        return
+      }
+      stream.push({ ...followSnapshot(historyValue([]), follow, 11), resumed: true })
+    })
+    mock.remote.session.page.mockImplementation(pageRule(history(older)))
+    await session.open()
+    await session.loadOlder()
+    const pageId = session.getSnapshot().historyPageId as number
+    expect(session.getSnapshot().historyPageResults?.get(pageId)).toBe('consumed')
+    drop.resolve(undefined)
+    await vi.waitFor(() => { expect(session.getSnapshot().historyPageResults?.get(pageId)).toBe('invalidated') })
+    expect(eventSeqs(session)).toEqual([...older, ...newer].map(event => event.seq))
+    expect(session.eventSource.getSnapshot().change).toMatchObject({ kind: 'replace' })
+  })
+
+  it('asks for only the events after the last applied seq when the carrier drops mid-turn', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    const first = plainTurn(SessionSeq(0), 1, 'q', 'a')
+    const drop = Promise.withResolvers<undefined>()
+    const delta = [ev.user(SessionSeq(7), 'during drop'), ev.user(SessionSeq(8), 'after drop')]
+    let generation = 0
+    mock.stream(FOLLOW, async ([request], stream) => {
+      generation += 1
+      const follow = request as SessionFollowRequest
+      if (generation === 1) {
+        stream.push(followSnapshot(historyValue(first, true), follow))
+        await drop.promise
+        stream.fail(new RemoteStreamCarrierError('stalled heartbeat'))
+        return
+      }
+      // The Host honours the resume cursor with only the events the Client lacks.
+      stream.push({ ...followSnapshot(historyValue(delta), follow, 8), resumed: true })
+    })
+    await session.open()
+    const live = ev.user(SessionSeq(6), 'mid-turn')
+    await pushEvent(mock, live)
+
+    drop.resolve(undefined)
+    await vi.waitFor(() => { expect(mock.log.requests(FOLLOW)).toHaveLength(2) })
+    await vi.waitFor(() => { expect(eventSeqs(session)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]) })
+
+    const followRequests = mock.log.requests(FOLLOW)
+    expect(followRequests[0]).toMatchObject({ activate: true, assistantStream: true })
+    expect(followRequests[0]).not.toHaveProperty('afterSeq')
+    expect(followRequests[1]).toMatchObject({ activate: true, assistantStream: true, afterSeq: 6 })
+    const snapshot = session.getSnapshot()
+    expect(snapshot.openState).toBe('open')
+    // The retained window was not re-downloaded: the delta was appended over
+    // it, keeping hasMore and every sequence exactly once.
+    expect(snapshot.hasMore).toBe(true)
+    expect(new Set(eventSeqs(session)).size).toBe(eventSeqs(session).length)
+  })
+
+  it('replaces the retained window when the Host refuses to resume', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    const first = plainTurn(SessionSeq(0), 1, 'q', 'a')
+    const drop = Promise.withResolvers<undefined>()
+    const replacement = plainTurn(SessionSeq(10), 2, 'fresh', 'window')
+    let generation = 0
+    mock.stream(FOLLOW, async ([request], stream) => {
+      generation += 1
+      const follow = request as SessionFollowRequest
+      if (generation === 1) {
+        stream.push(followSnapshot(historyValue(first, true), follow))
+        await drop.promise
+        stream.fail(new RemoteStreamCarrierError('stalled heartbeat'))
+        return
+      }
+      stream.push({ ...followSnapshot(historyValue(replacement), follow), reset: true })
+    })
+    await session.open()
+    await pushEvent(mock, ev.user(SessionSeq(6), 'mid-turn'))
+
+    drop.resolve(undefined)
+    await vi.waitFor(() => { expect(mock.log.requests(FOLLOW)).toHaveLength(2) })
+    await vi.waitFor(() => { expect(eventSeqs(session)).toEqual(replacement.map(event => event.seq)) })
+    expect(mock.log.requests(FOLLOW)[1]).toMatchObject({ afterSeq: 6 })
+    expect(session.eventSource.getSnapshot().change).toMatchObject({ kind: 'replace' })
   })
 })
 

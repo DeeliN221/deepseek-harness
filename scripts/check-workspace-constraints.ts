@@ -29,6 +29,7 @@ import {
   PACKAGE_ASSET_FILES_ENTRY,
 } from '../packages/client/modules/src/assets.ts'
 import { collectProjectReferenceFaceViolations } from './project-reference-faces.ts'
+import { isPatchOnlyBundleManifest } from './patch-only-bundle.ts'
 
 const root = resolve(import.meta.dirname, '..')
 // Publication rules cover these package trees; dependency rules read all pnpm members.
@@ -329,7 +330,9 @@ export function detailDocumentFiles(packageDir: string): readonly string[] {
  * @param detailFiles - entries from {@link detailDocumentFiles}.
  * @returns the icon, deduplicated locale targets, and detail documents followed by runtime, package-asset, and declaration payloads.
  */
-export function expectedDshPackageFiles(manifest: PackageManifest, detailFiles: readonly string[] = []): readonly string[] {
+export function expectedDshPackageFiles(
+  manifest: PackageManifest, detailFiles: readonly string[] = [], patchOnlyBundle = isPatchOnlyBundleManifest(manifest),
+): readonly string[] {
   const localeFiles = new Set<string>()
   for (const resource of Object.keys(manifest.exports ?? {})) {
     if (!/^\.\/(?:.+\/)?locale\/[^/]+\.json$/u.test(resource)) continue
@@ -350,6 +353,12 @@ export function expectedDshPackageFiles(manifest: PackageManifest, detailFiles: 
     ...Object.entries(manifest.exports ?? {}).filter(([key]) => /^\.\/(?:.+\/)?icon$/u.test(key))
       .flatMap(([, target]) => targets(target)).filter(icon => icon.startsWith('./')).map(icon => icon.slice(2)),
   ]
+  // A patch-only carrier publishes patch documents and, at most, locale and
+  // detail resources: it has no runtime entry, so the runtime/declaration
+  // payload below would demand files the package never builds.
+  if (patchOnlyBundle) {
+    return [...new Set([...icons, ...[...localeFiles].sort(), ...detailFiles, ...bundleFiles])]
+  }
   return [
     ...new Set(icons),
     ...[...localeFiles].sort(),

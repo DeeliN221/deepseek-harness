@@ -596,7 +596,7 @@ describe('Remote stream mux server compression', () => {
     await roundTrip(client, 'uncompressed', 'x'.repeat(2_048))
   })
 
-  it('compresses frames of 1,024 characters and leaves shorter frames uncompressed', async () => {
+  it('compresses data frames at or above 128 characters and leaves shorter frames uncompressed', async () => {
     const entry = await startMux(async (_endpoint, _payload, uplink) => echoUplink(uplink))
     const client = await connect(entry.url)
     const writer = acceptedSocket(entry.mux) as {
@@ -854,6 +854,7 @@ async function startMux(
   compression = true,
   peer?: PeerScope,
   streamOutboxBytes = 1_048_576,
+  compressionThreshold = 128,
 ): Promise<RunningMux> {
   const admitted = peer ?? await fixturePeer()
   const mux = new RemoteStreamMuxServer(open, mapFailure, {
@@ -861,6 +862,7 @@ async function startMux(
     streamInboxBytes,
     streamOutboxBytes,
     compression,
+    compressionThreshold,
   })
   const http = createServer()
   http.on('upgrade', (request, socket, head) => { mux.handleUpgrade(request, socket, head, admitted) })

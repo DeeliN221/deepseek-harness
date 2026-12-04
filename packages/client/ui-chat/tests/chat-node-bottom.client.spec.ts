@@ -97,23 +97,24 @@ describe('assembler-owned Chat bottom membership', () => {
     expect(replaced.nodes.bottomSource('user:1')).toBe(oldBottom)
     expect([oldBottom.getSnapshot(), nextBottom.getSnapshot()]).toEqual([true, false])
 
+    // Without an opening Node, no Turn is the latest exchange: rolled-in history folds.
     builder.replace({ nodes: [node(1, first), node(2, second)], timeline: timeline([first, second]) })
     builder.publish()
-    expect([oldBottom.getSnapshot(), nextBottom.getSnapshot()]).toEqual([true, true])
+    expect([oldBottom.getSnapshot(), nextBottom.getSnapshot()]).toEqual([false, false])
   })
 
-  it('starts the latest exchange at the first loaded Turn while no opening Node is loaded', () => {
+  it('keeps every Turn out of the latest exchange while no opening Node is loaded', () => {
     const builder = new ChatSnapshotBuilder()
     const turns = [turn(3), turn(4), turn(5)]
     const initial = builder.replace({ nodes: turns.map(value => node(value.turn, value)), timeline: timeline(turns) })
     builder.publish()
     const bottoms = ['user:3', 'user:4', 'user:5'].map(key => initial.nodes.bottomSource(key))
-    expect(bottoms.map(source => source.getSnapshot())).toEqual([true, true, true])
+    expect(bottoms.map(source => source.getSnapshot())).toEqual([false, false, false])
 
     const older = [turn(1), turn(2), ...turns]
     const loaded = builder.replace({ nodes: older.map(value => node(value.turn, value)), timeline: timeline(older) })
     builder.publish()
-    expect(['user:1', 'user:2'].map(key => loaded.nodes.bottomSource(key).getSnapshot())).toEqual([true, true])
+    expect(['user:1', 'user:2'].map(key => loaded.nodes.bottomSource(key).getSnapshot())).toEqual([false, false])
 
     builder.replace({ nodes: [], timeline: timeline([]) })
     builder.publish()

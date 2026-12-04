@@ -1,3 +1,4 @@
+import type { FoldedReplies } from '../../chat-settings.ts'
 import type { ChatNode } from './chat-nodes.ts'
 
 /** Current process range and finalized answer boundary derived from one Turn. */
@@ -15,6 +16,10 @@ export interface TurnProcessSpec {
   readonly toolCallCount: number
   /** Tool calls whose configured name identifies a subagent delegation. */
   readonly subagentCount: number
+  /** Present when settled Assistant output originates from an OpenAI-format provider. */
+  readonly openaiFormat?: true
+  /** Provider folding hint; the selected reply-visibility policy takes precedence. */
+  readonly foldIntermediateReplies?: true
 }
 
 /**
@@ -33,6 +38,17 @@ export function sameTurnProcessSpec(left: TurnProcessSpec, right: TurnProcessSpe
     && left.messageCount === right.messageCount
     && left.toolCallCount === right.toolCallCount
     && left.subagentCount === right.subagentCount
+    && left.openaiFormat === right.openaiFormat
+    && left.foldIntermediateReplies === right.foldIntermediateReplies
+}
+
+/**
+ * Whether the selected policy keeps every Assistant reply outside whole-Turn folding.
+ * @param foldedReplies - user-selected reply visibility policy, independent of provider hints.
+ * @returns whether intermediate replies remain visible outside the process fold.
+ */
+export function keepsAllReplies(foldedReplies: FoldedReplies): boolean {
+  return foldedReplies === 'all'
 }
 
 /**
@@ -45,14 +61,41 @@ export function isSubagentDelegationTool(name: string): boolean {
   return name === 'subagent' || name.startsWith('subagent_')
 }
 
+/** Turn end reasons whose process the reader must be able to inspect as soon as they happen. */
+const STOPPED_REASONS: ReadonlySet<string> = new Set(['aborted', 'interrupted', 'error'])
+
 /**
- * Keep live, stopped, and failed Turns open.
+ * Whether a Turn end reason stopped or failed the Turn.
+ * @param reason - durable Turn end reason kind.
+ * @returns whether the Turn ended without completing.
+ */
+export function isStoppedReason(reason: string | undefined): boolean {
+  return reason !== undefined && STOPPED_REASONS.has(reason)
+}
+
+/**
+ * Whether the Turn's own evidence makes folding it meaningless: it never finished, or it has no
+ * reliable final-answer boundary. A stop or failure is not part of this: such a Turn folds once it
+ * is history, and its rows stay reachable through the Turn control.
+ * @param node - Node carrying the owning Turn.
+ * @returns whether the Turn process cannot be folded at all.
+ */
+export function turnProcessLockedOpen(node: ChatNode | undefined): boolean {
+  const location = node?.location
+  if (location?.kind !== 'turn' && location?.kind !== 'step') return false
+  if (location.turn.status === 'open') return true
+  if (isStoppedReason(location.turn.end?.data.reason.kind)) return false
+  const spec = location.turn.data.get('turn-process')
+  return spec?.openaiFormat === true && spec.answerAnchorSeq === null
+}
+
+/**
+ * Keep live, stopped, failed, and unbounded OpenAI-format Turns open.
  * @param node - Node carrying the owning Turn.
  * @returns whether whole-Turn collapse is unavailable.
  */
 export function turnProcessAlwaysOpen(node: ChatNode | undefined): boolean {
   const location = node?.location
   if (location?.kind !== 'turn' && location?.kind !== 'step') return false
-  const reason = location.turn.end?.data.reason.kind
-  return location.turn.status === 'open' || reason === 'aborted' || reason === 'interrupted' || reason === 'error'
+  return turnProcessLockedOpen(node) || isStoppedReason(location.turn.end?.data.reason.kind)
 }

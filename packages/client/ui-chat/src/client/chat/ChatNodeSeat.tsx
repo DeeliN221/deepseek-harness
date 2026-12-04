@@ -7,7 +7,7 @@ import { hasAssistantReplyContent } from '../contract/assistant-content.ts'
 import type { ChatNode } from '../contract/chat-nodes.ts'
 import type { ChatNodeStore } from '../contract/snapshot.ts'
 import { isAtOrOutside } from '../contract/group-tree.ts'
-import { turnProcessAlwaysOpen } from '../contract/turn-process.ts'
+import { keepsAllReplies, turnProcessAlwaysOpen, turnProcessLockedOpen } from '../contract/turn-process.ts'
 import { turnProcessOpen } from '../stores.ts'
 import { hiddenOrCollapsing } from './flow-motion.ts'
 import { stepRunsGrouped } from './step-process.ts'
@@ -26,6 +26,7 @@ interface ChatNodeSeatProps extends ChatNodeOwnerProps {
   readonly t: ChatFlowSlotProps['t']
   readonly useChatNodeBottom: ChatFlowSlotProps['useChatNodeBottom']
   readonly deferCollapse: boolean
+  readonly latestTurn: number | null
   readonly useGroupAction: ChatFlowSlotProps['useGroupAction']
 }
 
@@ -51,7 +52,7 @@ function turnOf(node: ChatNode | undefined): number | undefined {
 export const ChatNodeSeat = memo(function ChatNodeSeat({
   nodeKey, groupPart, useChatNode, useChatNodeProcess, usePresentation,
   cwd, openFile, inspectCall, inspectRequest, forkAt,
-  loadImage, useStore, actions, renderSlot, t, useChatNodeBottom, deferCollapse, useGroupAction,
+  loadImage, useStore, actions, renderSlot, t, useChatNodeBottom, deferCollapse, latestTurn, useGroupAction,
 }: ChatNodeSeatProps) {
   const bottom = useChatNodeBottom(nodeKey)
   const node = useChatNode(nodeKey)
@@ -59,19 +60,26 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
   const turn = turnOf(routedNode)
   const processPresentation = useChatNodeProcess(nodeKey)
   const processSpec = processPresentation?.spec
-  const storedOpen = useStore(state => processSpec !== undefined
-    && turnProcessOpen(state, processSpec, bottom === true && deferCollapse))
   const liveProcess = processPresentation !== undefined && !processPresentation.turnClosed
   const interleavedInput = processPresentation?.hasInterleavedInput === true
-  const alwaysOpen = liveProcess || interleavedInput || turnProcessAlwaysOpen(routedNode)
-  const processOpen = alwaysOpen || storedOpen
+  // A running Turn, or one with interleaved input, cannot fold. A stopped, failed, or unbounded Turn
+  // is open by default only while it is the latest exchange: once it is history the reader folds it,
+  // and it stays expandable instead of pinning its whole process open in the middle of older turns.
+  const isLatestTurn = turn !== undefined && latestTurn !== null && turn === latestTurn
+  const lockedOpen = liveProcess || interleavedInput || turnProcessLockedOpen(routedNode)
+    || (isLatestTurn && turnProcessAlwaysOpen(routedNode))
+  const forcedOpen = isLatestTurn && turnProcessAlwaysOpen(routedNode)
+  const storedOpen = useStore(state => processSpec !== undefined
+    && turnProcessOpen(state, processSpec, (bottom === true && deferCollapse) || forcedOpen))
+  const processOpen = lockedOpen || storedOpen
   const setOpen = useCallback((open: boolean) => {
-    if (processSpec !== undefined && !alwaysOpen) {
+    if (processSpec !== undefined && !lockedOpen) {
       actions.setTurnProcessOpen(processSpec.turn, processSpec.answerStep ?? 0, open)
     }
-  }, [actions, processSpec, alwaysOpen])
+  }, [actions, processSpec, lockedOpen])
   const foldCompleted = usePresentation(policy => policy.foldCompletedTurns)
-  const keepReplies = usePresentation(policy => policy.foldedReplies === 'all')
+  const foldedReplies = usePresentation(policy => policy.foldedReplies)
+  const keepReplies = keepsAllReplies(foldedReplies)
   // A loaded end makes a partial historical Turn eligible without its start.
   const processWindowReady = processSpec !== undefined
     && processPresentation !== undefined
@@ -108,9 +116,10 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
         ? processPresentation?.hasNonReplyProcess === true
         : processPresentation?.hasExternalProcess === true)),
       open: processOpen,
+      locked: lockedOpen,
       setOpen,
     }, [
-    foldable, interleavedInput, keepReplies, processOpen, processSpec,
+    foldable, interleavedInput, keepReplies, lockedOpen, processOpen, processSpec,
     processPresentation?.hasExternalProcess, processPresentation?.hasNonReplyProcess, setOpen,
   ])
   const controllerInactive = routedNode?.kind === 'turn-process'

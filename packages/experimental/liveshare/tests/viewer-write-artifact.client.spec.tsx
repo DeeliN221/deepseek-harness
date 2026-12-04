@@ -155,7 +155,9 @@ describe('Assembled liveshare viewer page on a writable share', () => {
     await act(async () => { fireEvent.keyDown(document, { key: 'Escape' }) })
     await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull() })
 
+    // The composer's Stop arms on the first click; the armed label confirms.
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '停止生成' })) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '再点一次停止' })) })
     await waitFor(() => { expect(screen.queryByRole('button', { name: '停止生成' })).toBeNull() })
     expect(owner.cancellations).toEqual(['fx-alpha'])
 
@@ -176,7 +178,9 @@ describe('Assembled liveshare viewer page on a writable share', () => {
 
     await inputFixture.send('fx-alpha', 'held generation for Stop', '发送消息')
     await waitFor(() => { expect(screen.getByRole('button', { name: '停止生成' })).toBeDefined() }, { timeout: 15_000 })
+    // The composer's Stop arms on the first click; the armed label confirms.
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '停止生成' })) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '再点一次停止' })) })
     await waitFor(() => { expect(owner?.cancellations).toEqual(['fx-alpha', 'fx-alpha']) }, { timeout: 15_000 })
     expect(owner.history('fx-alpha').at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'aborted' } } })
 

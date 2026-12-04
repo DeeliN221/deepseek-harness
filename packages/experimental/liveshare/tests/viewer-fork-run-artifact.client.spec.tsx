@@ -88,6 +88,8 @@ describe('Assembled liveshare viewer page stopping its own branch', () => {
     // Cancelling it ends that run — the Host's own answer to `cancel` — and hands the composer back
     // for the next prompt, while the run in the shared Session is still the owner's to end.
     await act(async () => { fireEvent.click(stop) })
+    // Arm, then confirm: the second click is the one that stops.
+    await act(async () => { fireEvent.click(stop) })
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: '停止生成' })).toBeNull()
     }, { timeout: 15_000 })

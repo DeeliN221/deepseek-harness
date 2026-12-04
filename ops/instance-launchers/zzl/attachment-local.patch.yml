@@ -1,0 +1,21 @@
+# Maintained profile overlay (applied as `dsh web --patch <this file>` after the
+# profile layer, so it outranks the operator patch in
+# $DSH_HOME/profiles/<profile>/cordis.patch.yml).
+#
+# The 0.2.3 runtime owns the attachment store. The stock
+# @deepseek-ai/dsh-attachment-local ships sharp as a real dependency of the
+# installed package, while the 2026-11-22 deployment copy
+# ($DSH_HOME/attachment-compat) lives outside the package graph and cannot
+# resolve it: every image upload failed with
+# "failed to store file upload: Error: Cannot find module 'sharp'" while plain
+# text and non-image uploads kept working.
+#
+# Enabling the stock package and disabling the copy is the supported state.
+# An instance whose profile never mounted the copy logs a single
+# `patch: entry "attachment-local-compat" not found` notice and is otherwise
+# untouched, so run.py only passes this overlay when the profile still
+# references the copy.
+- id: attachment-local
+  disabled: false
+- id: attachment-local-compat
+  disabled: true

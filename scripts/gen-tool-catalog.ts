@@ -684,9 +684,12 @@ const TOOL_PACKAGES: ToolPackage[] = [
     pkg: '@deepseek-ai/dsh-tool-jobs',
     dir: 'tool-jobs',
     source: 'packages/jobs/tool-jobs/src/index.ts',
-    requires: ['ctx.tools', 'ctx.jobs', 'ctx.systemPrompt'],
+    requires: ['ctx.tools', 'ctx.jobs', 'ctx.systemPrompt', 'ctx.sessions', 'ctx.sessionProjections'],
     writes: ['tool/call', 'tool/result', 'user/message via agent.inject() for background completion notices'],
     async mount(ctx) {
+      // Completions are delivered through the Session store and the callback
+      // projection, so schema harvest mounts both even though it runs neither.
+      await ctx.plugin(SessionStore)
       await ctx.plugin(LocalJobRegistry)
       await ctx.plugin(ToolJobs)
     },
@@ -825,11 +828,13 @@ export type ToolCatalog = CatalogPackage[]
  * `scanRoot` defaults to the repo root; a test may point it at a fixture tree.
  */
 export function assertManifestComplete(packages: ToolPackage[] = TOOL_PACKAGES, scanRoot: string = root): void {
-  // Native execution owns no tool definitions; PTC contributes run_code.
+  // Native execution owns no tool definitions; PTC contributes run_code. The
+  // fork's executor-split package (`tool-executor-native`) is the same case: it
+  // selects an executor and registers nothing a catalog could document.
   const onDisk = globSync('packages/*/tool-*', { cwd: scanRoot })
     .filter(path => basename(dirname(path)) !== 'test-support')
     .map(p => basename(p))
-    .filter(dir => dir !== 'tool-registry-native').sort()
+    .filter(dir => dir !== 'tool-registry-native' && dir !== 'tool-executor-native').sort()
   const listed = new Set(packages.map(p => p.dir))
   const missing = onDisk.filter(dir => !listed.has(dir))
   if (missing.length > 0) {

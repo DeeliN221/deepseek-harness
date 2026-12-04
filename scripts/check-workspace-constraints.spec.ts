@@ -516,6 +516,22 @@ describe('package payload constraints', () => {
     ])
   })
 
+  // `packages/client/sidebar-files` and `packages/client/sidebar-terminal` were
+  // the two on-disk patch-only carriers; upstream no longer publishes either
+  // shim, so the rule they pinned is asserted on the manifest alone. Pairing it
+  // with a real directory would only re-prove that the directories exist.
+  it.each([
+    { patch: './cordis.patch.yml' },
+    { patch: ['./cordis.patch.yml'] },
+  ])('accepts a patch-only published package payload: %j', ({ patch }) => {
+    expect(expectedDshPackageFiles({
+      name: '@deepseek-ai/dsh-client-sidebar-shim',
+      files: ['cordis.patch.yml'],
+      exports: { './cordis.patch.yml': './cordis.patch.yml', './package.json': './package.json' },
+      dsh: { bundle: { patch } },
+    })).toEqual(['cordis.patch.yml'])
+  })
+
   it.each([
     'packages/client/ui-sidebar-documentpreview',
     'packages/client/ui-sidebar-terminal',

@@ -78,6 +78,8 @@ describe('Assembled liveshare viewer page stopping a run the Host cannot confine
     }, { timeout: 30_000 })
     const stop = await screen.findByRole('button', { name: '停止生成' }, { timeout: 15_000 })
     await act(async () => { fireEvent.click(stop) })
+    // Arm, then confirm: the second click is the one that stops.
+    await act(async () => { fireEvent.click(stop) })
 
     // The reader sees the Host's message with its stable code, and nothing here states that the run was
     // ended or taken back.
