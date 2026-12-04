@@ -62,6 +62,18 @@ export const zh = {
   'diff.unchanged': '两侧内容相同',
   'diff.coarse': '逐行对比超时，按整个文件替换显示',
   'diff.truncated': '只显示前 {count} 行',
+  'pending.title': '未审阅改动',
+  'pending.files': '{count} 个文件',
+  'pending.selected': '已选 {count}',
+  'pending.added': '{count} 新增',
+  'pending.deleted': '{count} 删除',
+  'pending.acceptAll': '全部接受',
+  'pending.confirm': '确认已审',
+  'pending.cancel': '取消',
+  'pending.acceptSelected': '接受所选',
+  'pending.revertSelected': '撤回所选',
+  'pending.expand': '展开',
+  'pending.collapse': '收起',
 }
 
 /** English dictionary (same key set). */
@@ -123,6 +135,18 @@ export const en: Record<DeliverablesKey, string> = {
   'diff.unchanged': 'Both sides hold the same lines',
   'diff.coarse': 'Line comparison timed out; shown as a whole-file replacement',
   'diff.truncated': 'Showing the first {count} lines',
+  'pending.title': 'Unreviewed changes',
+  'pending.files': '{count} files',
+  'pending.selected': '{count} selected',
+  'pending.added': '{count} added',
+  'pending.deleted': '{count} deleted',
+  'pending.acceptAll': 'Accept all',
+  'pending.confirm': 'Mark reviewed',
+  'pending.cancel': 'Cancel',
+  'pending.acceptSelected': 'Accept selected',
+  'pending.revertSelected': 'Revert selected',
+  'pending.expand': 'Expand',
+  'pending.collapse': 'Collapse',
 }
 
 /** Union of this namespace's dictionary keys. */
@@ -187,6 +211,18 @@ export const ja = {
   'diff.unchanged': '両方の行内容が同一です',
   'diff.coarse': '行比較がタイムアウトしたため、ファイル全体の置換として表示しています',
   'diff.truncated': '最初の{count}行を表示',
+  'pending.title': '未レビューの変更',
+  'pending.files': '{count} 件のファイル',
+  'pending.selected': '{count} 件を選択',
+  'pending.added': '追加 {count}',
+  'pending.deleted': '削除 {count}',
+  'pending.acceptAll': 'すべて承認',
+  'pending.confirm': '確認済みにする',
+  'pending.cancel': 'キャンセル',
+  'pending.acceptSelected': '選択を承認',
+  'pending.revertSelected': '選択を元に戻す',
+  'pending.expand': '展開',
+  'pending.collapse': '折りたたむ',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish dictionary, checked against the English keys. */
@@ -248,6 +284,18 @@ export const es = {
   'diff.unchanged': 'Ambos lados mantienen las mismas líneas.',
   'diff.coarse': 'Se agotó el tiempo de espera para la comparación de líneas; se muestra como un reemplazo de archivo completo',
   'diff.truncated': 'Mostrando las primeras líneas {count}',
+  'pending.title': 'Cambios sin revisar',
+  'pending.files': '{count} archivos',
+  'pending.selected': '{count} seleccionados',
+  'pending.added': '{count} añadidos',
+  'pending.deleted': '{count} eliminados',
+  'pending.acceptAll': 'Aceptar todo',
+  'pending.confirm': 'Marcar como revisado',
+  'pending.cancel': 'Cancelar',
+  'pending.acceptSelected': 'Aceptar selección',
+  'pending.revertSelected': 'Revertir selección',
+  'pending.expand': 'Expandir',
+  'pending.collapse': 'Contraer',
 } satisfies Record<keyof typeof en, string>
 
 /** French dictionary, checked against the English keys. */
@@ -309,6 +357,18 @@ export const fr = {
   'diff.unchanged': 'Les deux côtés tiennent les mêmes lignes',
   'diff.coarse': "La comparaison de lignes a expiré ; affiché en remplacement de l'ensemble du fichier",
   'diff.truncated': 'Affichage des premières lignes {count}',
+  'pending.title': 'Modifications non revues',
+  'pending.files': '{count} fichiers',
+  'pending.selected': '{count} sélectionnés',
+  'pending.added': '{count} ajoutés',
+  'pending.deleted': '{count} supprimés',
+  'pending.acceptAll': 'Tout accepter',
+  'pending.confirm': 'Marquer comme revu',
+  'pending.cancel': 'Annuler',
+  'pending.acceptSelected': 'Accepter la sélection',
+  'pending.revertSelected': 'Annuler la sélection',
+  'pending.expand': 'Développer',
+  'pending.collapse': 'Réduire',
 } satisfies Record<keyof typeof en, string>
 
 /** German dictionary, checked against the English keys. */
@@ -370,6 +430,18 @@ export const de = {
   'diff.unchanged': 'Beide Seiten vertreten die gleichen Linien',
   'diff.coarse': 'Zeitüberschreitung beim Leitungsvergleich; wird als vollständige Dateiersetzung angezeigt',
   'diff.truncated': 'Zeigt die ersten {count}-Zeilen',
+  'pending.title': 'Ungeprüfte Änderungen',
+  'pending.files': '{count} Dateien',
+  'pending.selected': '{count} ausgewählt',
+  'pending.added': '{count} hinzugefügt',
+  'pending.deleted': '{count} gelöscht',
+  'pending.acceptAll': 'Alle akzeptieren',
+  'pending.confirm': 'Als geprüft markieren',
+  'pending.cancel': 'Abbrechen',
+  'pending.acceptSelected': 'Auswahl akzeptieren',
+  'pending.revertSelected': 'Auswahl zurücksetzen',
+  'pending.expand': 'Erweitern',
+  'pending.collapse': 'Einklappen',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian dictionary, checked against the English keys. */
@@ -431,6 +503,18 @@ export const ru = {
   'diff.unchanged': 'Обе стороны держат одни и те же линии',
   'diff.coarse': 'Время сравнения строк истекло; отображается как замена всего файла',
   'diff.truncated': 'Показаны первые строки {count}',
+  'pending.title': 'Непросмотренные изменения',
+  'pending.files': 'Файлов: {count}',
+  'pending.selected': 'Выбрано: {count}',
+  'pending.added': 'Добавлено: {count}',
+  'pending.deleted': 'Удалено: {count}',
+  'pending.acceptAll': 'Принять всё',
+  'pending.confirm': 'Отметить просмотренным',
+  'pending.cancel': 'Отмена',
+  'pending.acceptSelected': 'Принять выбранное',
+  'pending.revertSelected': 'Отменить выбранное',
+  'pending.expand': 'Развернуть',
+  'pending.collapse': 'Свернуть',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese dictionary, checked against the English keys. */
@@ -492,4 +576,16 @@ export const pt = {
   'diff.unchanged': 'Ambos os lados mantêm as mesmas linhas',
   'diff.coarse': 'A comparação de linha expirou; mostrado como uma substituição de arquivo inteiro',
   'diff.truncated': 'Mostrando as primeiras {count} linhas',
+  'pending.title': 'Alterações não revisadas',
+  'pending.files': '{count} arquivos',
+  'pending.selected': '{count} selecionados',
+  'pending.added': '{count} adicionados',
+  'pending.deleted': '{count} excluídos',
+  'pending.acceptAll': 'Aceitar tudo',
+  'pending.confirm': 'Marcar como revisado',
+  'pending.cancel': 'Cancelar',
+  'pending.acceptSelected': 'Aceitar seleção',
+  'pending.revertSelected': 'Reverter seleção',
+  'pending.expand': 'Expandir',
+  'pending.collapse': 'Recolher',
 } satisfies Record<keyof typeof en, string>

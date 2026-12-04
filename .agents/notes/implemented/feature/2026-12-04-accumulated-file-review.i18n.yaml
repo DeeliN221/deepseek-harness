@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-04-accumulated-file-review.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-04-accumulated-file-review.md
+/agent-note-accumulated-file-level-review-and-restore:
+  en: e8747bdd6783a6a3
+  zh: 7d9c0ace7519c5cc
+/agent-note-accumulated-file-level-review-and-restore/problem:
+  en: 8d163fadbe6a3128
+  zh: dae2ce999b9f8d52
+/agent-note-accumulated-file-level-review-and-restore/decision:
+  en: b7bcd4cf643b9f59
+  zh: b61240c48dbd2fbd
+/agent-note-accumulated-file-level-review-and-restore/alternatives-considered:
+  en: 13e24889aaa5e633
+  zh: 8118449cd082eed2
+/agent-note-accumulated-file-level-review-and-restore/consequences:
+  en: 68f3b3d9e9fbef87
+  zh: bd4811b7e64e606d
+/agent-note-accumulated-file-level-review-and-restore/verification:
+  en: 690c0ca2e73e401f
+  zh: 4936e4a5ca271bbc
