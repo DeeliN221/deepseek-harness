@@ -1,18 +1,19 @@
 // An enclosing `[data-conversation-scroll]` owns scrolling when present;
 // otherwise this view owns it. Each row subscribes to one stable node key.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
-  NodeKey, RenderEntry,
+  GroupKey, NodeKey, RenderEntry,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { InboxState } from '@deepseek-ai/dsh-agent/types'
 import type { PendingSubmission } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import {
   Button, FenceCodeBlock, IconChevronDownOutlineRegular, MarkdownDelegateProvider, Modal,
   type MarkdownDelegateFenceInfo, type MarkdownMenuTarget,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { isAtOrOutside } from '../contract/group-tree.ts'
-import type { ChatFlowHookContext, ChatViewSlotProps, OpenFileOptions } from '../contract/slots.ts'
+import type { ChatFlowHookContext, ChatScrollPosition, ChatViewSlotProps, OpenFileOptions } from '../contract/slots.ts'
 import type { ChatSnapshot } from '../contract/snapshot.ts'
 import { markdownLabels } from '../markdown-labels.ts'
 import { TurnNavigator } from './TurnNavigator.tsx'
@@ -20,7 +21,12 @@ import { ChatAside } from './ChatAside.tsx'
 import { mergeTurnRailItems } from './turn-rail-items.ts'
 import { useTextInteraction } from './text-interaction.ts'
 import { useChatScroll } from './use-chat-scroll.ts'
-import { fileMediaUrl, resolveWorkspacePath, sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
+import {
+  CHAT_RENDER_WINDOW_NODES, anchoredRenderWindow, earlierRenderWindow, historyRenderWindow,
+  historyWindowTriggered, laterRenderWindow, renderWindowAnchor, resolveRenderWindow, savedAnchorIndex,
+} from './render-window.ts'
+import type { ChatRenderWindowAnchor } from './render-window.ts'
+import { fileAddressFor, fileMediaUrl, resolveWorkspacePath, sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import { selectSessionDirectory } from '@deepseek-ai/dsh-api-session-controller/client/directories'
 import css from './ChatView.module.css'
 
@@ -64,9 +70,10 @@ const MOTION_TAIL_MS = 800
  */
 export function ChatView({
   useSession, useChat, useConversation, useSessions, renderSlot,
-  sessionId, openFile, openExternalLink, resolveFilePath, useContextMenu,
-  loadOlder, consumeOlder, loadThrough, loadImage, inspectCall, inspectRequest, chatScroll, forkAt,
-  usePresentation, useProjection, useInteractionIds, dispatchInteraction, t, fileDrag,
+  sessionId, openFile, openExternalLink, resolveFilePath, useContextMenu, useResource,
+  loadOlder, historyPageId: readHistoryPageId, historyPageState: readHistoryPageState,
+  historyPageConsumed, consumeOlder, loadThrough, loadImage, inspectCall, inspectRequest, chatScroll, forkAt,
+  usePresentation, useProjection, useFilePathBase, useInteractionIds, dispatchInteraction, t, fileDrag,
 }: ChatViewSlotProps) {
   const { getTriggerProps } = useContextMenu()
   const getMarkdownTriggerProps = useCallback((target: MarkdownMenuTarget) => getTriggerProps(() => {
@@ -81,16 +88,122 @@ export function ChatView({
     }
   }), [getTriggerProps, resolveFilePath, sessionId])
   const order = useChat(s => s.order)
+  const groupedView = useConversation(snapshot => snapshot.views.grouped('chat'))
   const groupedEntries = useConversation(snapshot => snapshot.views.grouped('chat')?.entries)
+  const historyWindow = useConversation(snapshot => snapshot.historyWindow)
+  const historyRevision = useConversation(snapshot => snapshot.historyWindow?.revision ?? 0)
+  const committedHistoryPages = useConversation(snapshot => snapshot.historyPageIds)
+  const historyPageResult = useSession(snapshot => snapshot.historyPageResult)
+  const historyPageResults = useSession(snapshot => snapshot.historyPageResults)
+  const currentHistoryPage = useSession(snapshot => snapshot.historyPageId)
+  const pendingRemoteAnchor = useRef<{
+    readonly sessionId: string
+    readonly key: string
+    /** Window head index when the click captured the anchor: the base for rows inserted above. */
+    readonly index?: number
+    readonly pageId?: number
+  } | null>(null)
   const entries = useMemo<readonly RenderEntry[]>(() => groupedEntries
     ?? order.map(key => ({ kind: 'node', key: key as NodeKey })), [groupedEntries, order])
   const nodeStore = useChat(s => s.nodes)
+  const [renderWindow, setRenderWindow] = useState<ChatRenderWindowAnchor | null>(null)
+  const savedPosition = chatScroll.read()
+  const localReader = useRef<{ sessionId: string; position: ChatScrollPosition | null }>({ sessionId, position: savedPosition })
+  const sharedPage = readHistoryPageState?.()
+  const observedSharedPage = useRef({ sessionId, pageId: sharedPage?.result === 'pending' ? undefined : sharedPage?.id })
+  const [, retrySharedPage] = useState(0)
+  const localChatScroll = useMemo(() => ({
+    read: () => chatScroll.read(),
+    save: (position: ChatScrollPosition | null) => {
+      localReader.current = { sessionId, position }
+      chatScroll.save(position)
+      const page = readHistoryPageState?.()
+      if (position !== null && pendingRemoteAnchor.current === null && page?.result === 'pending') {
+        observedSharedPage.current = { sessionId, pageId: undefined }
+        retrySharedPage(value => value + 1)
+      }
+    },
+  }), [chatScroll, readHistoryPageState, sessionId])
+  const readerAtRender = localReader.current
+  const observedAtRender = observedSharedPage.current
+  const pendingAtRender = pendingRemoteAnchor.current
+  const readerForRender = readerAtRender.sessionId === sessionId
+    ? readerAtRender : { sessionId, position: savedPosition }
+  let observedForRender = observedAtRender.sessionId === sessionId
+    ? observedAtRender : { sessionId, pageId: sharedPage?.result === 'pending' ? undefined : sharedPage?.id }
+  let pendingPage = pendingAtRender?.sessionId === sessionId ? pendingAtRender : null
+  if (sharedPage !== undefined && sharedPage.id !== observedForRender.pageId) {
+    const position = readerForRender.position
+    const priorResult = pendingPage?.pageId === undefined ? undefined : historyPageResults?.get(pendingPage.pageId)
+    if (pendingPage?.pageId === sharedPage.id || sharedPage.result === 'invalidated' || sharedPage.result === 'error') {
+      observedForRender = { sessionId, pageId: sharedPage.id }
+    } else if ((pendingPage === null || priorResult === 'invalidated' || priorResult === 'error') && position !== null) {
+      const key = position.windowAnchorKey ?? (position.anchorKey.startsWith('group:')
+        ? renderWindow?.firstKey : position.anchorKey)
+      if (key !== undefined) {
+        pendingPage = { sessionId, key, pageId: sharedPage.id }
+        observedForRender = { sessionId, pageId: sharedPage.id }
+      }
+    }
+  }
+  const savedAnchor = useRef<{ readonly sessionId: string; readonly key: string | null } | null>(null)
+  const savedForRender = savedAnchor.current?.sessionId === sessionId ? savedAnchor.current
+    : { sessionId, key: savedPosition?.windowAnchorKey ?? savedPosition?.anchorKey ?? null }
+  useLayoutEffect(() => {
+    // A reader event may have landed while React was preparing this render.
+    if (readerAtRender.sessionId === sessionId && (localReader.current !== readerAtRender
+      || observedSharedPage.current !== observedAtRender || pendingRemoteAnchor.current !== pendingAtRender)) {
+      retrySharedPage(value => value + 1)
+      return
+    }
+    localReader.current = readerForRender
+    observedSharedPage.current = observedForRender
+    pendingRemoteAnchor.current = pendingPage
+    savedAnchor.current = savedForRender
+  })
+  const savedAnchorKey = savedForRender.key
+  const savedWindow = useMemo(() => {
+    if (order.length <= CHAT_RENDER_WINDOW_NODES || savedAnchorKey === null) return null
+    const index = savedAnchorIndex(order, savedAnchorKey)
+    if (index < 0) return null
+    const bounds = anchoredRenderWindow(order.length, index, CHAT_RENDER_WINDOW_NODES,
+      Math.floor(CHAT_RENDER_WINDOW_NODES / 3))
+    return renderWindowAnchor(order, sessionId, bounds)
+  }, [order, savedAnchorKey, sessionId])
+  const pendingPageResult = pendingPage?.pageId === undefined ? undefined
+    : historyPageResults?.get(pendingPage.pageId)
+      ?? (pendingPage.pageId === currentHistoryPage ? historyPageResult : undefined)
+  // The next shared request can replace the pending page in this render before
+  // the viewport has observed the old page's terminal result.
+  const replacedPageResult = pendingAtRender?.sessionId === sessionId && pendingAtRender.pageId !== undefined
+    && pendingAtRender.pageId !== pendingPage?.pageId ? historyPageResults?.get(pendingAtRender.pageId) : undefined
+  const historyPageCommitted = pendingPage !== null && pendingPage.sessionId === sessionId
+    && pendingPage.pageId !== undefined && committedHistoryPages?.includes(pendingPage.pageId) === true
+  const historyPageApplying = pendingPage !== null && pendingPage.sessionId === sessionId
+    && pendingPage.pageId !== undefined && historyPageConsumed?.(pendingPage.pageId) === true
+  const committedAnchorIndex = (historyPageCommitted || historyPageApplying) && pendingPage !== null
+    ? savedAnchorIndex(order, pendingPage.key) : -1
+  const committedWindow = committedAnchorIndex < 0 || order.length <= CHAT_RENDER_WINDOW_NODES ? null : renderWindowAnchor(order, sessionId,
+    historyRenderWindow(order.length, committedAnchorIndex))
+  const activeRenderWindow = committedWindow
+    ?? (renderWindow?.sessionId === sessionId ? renderWindow : savedWindow ?? renderWindow)
+  const renderBounds = useMemo(
+    () => resolveRenderWindow(order, sessionId, activeRenderWindow), [activeRenderWindow, order, sessionId],
+  )
+  const renderOrder = useMemo(
+    () => renderBounds.start === 0 && renderBounds.end === order.length
+      ? order
+      : order.slice(renderBounds.start, renderBounds.end),
+    [order, renderBounds.end, renderBounds.start],
+  )
+  const visibleNodeKeys = useMemo(() => new Set(renderOrder), [renderOrder])
   const deferCompletedTurns = usePresentation(policy => policy.collapseTiming === 'next-input')
   const transcriptView = usePresentation(policy => policy.mode)
   // The rail's items are accumulated in the Chat snapshot, so this selector is
   // both the data and its change signal: the array identity moves only when a
   // Turn enters, leaves, or changes its preview.
   const turnNavigationItems = useChat(s => s.navigation.items())
+  const latestTurn = turnNavigationItems.at(-1)?.turn ?? null
   // Host-computed whole-log outline; the merge is view-layer only (the
   // conversation snapshot never carries projection values).
   const turnOutline = useProjection('turnOutline')
@@ -103,6 +216,13 @@ export function ChatView({
   const cwd = useSessions(s => s.byId[sessionId]?.cwd)
   // The directory the Session works in now: a relative image target resolves from it, as a relative link does.
   const directory = useSessions(s => selectSessionDirectory(s, sessionId))
+  const filePathBase = useFilePathBase(value => value)
+  // The raw projection is only an invalidation token; the injected resolver
+  // owns its interpretation and reads the same live path base as the opener.
+  const fileResources = useMemo(() => ({
+    useResource,
+    address: (path: string) => fileAddressFor(sessionId, directory, resolveFilePath(path)),
+  }), [useResource, sessionId, directory, resolveFilePath, filePathBase])
   const fileImages = useMemo(() => ({
     fileDrag,
     resolve: (path: string) => fileMediaUrl(document.baseURI, resolveWorkspacePath(directory, path)),
@@ -212,14 +332,132 @@ export function ChatView({
 
   const firstKey = order[0]
   const firstSeq = firstKey === undefined ? null : nodeStore.get(firstKey)?.anchorSeq ?? null
+  const renderControlState = useRef({
+    order, renderBounds, renderOrder, groupedView, sessionId, turnNavigationItems, railItems, historyWindow, historyRevision,
+  })
+  useLayoutEffect(() => {
+    renderControlState.current = {
+      order, renderBounds, renderOrder, groupedView, sessionId, turnNavigationItems, railItems, historyWindow, historyRevision,
+    }
+  })
+  const revealEarlier = useCallback((): boolean => {
+    const { order: currentOrder, renderBounds: currentBounds, sessionId: currentSession,
+      historyWindow: currentHistoryWindow } = renderControlState.current
+    const next = earlierRenderWindow(currentOrder.length, currentBounds)
+    if (next !== null) {
+      const anchor = renderWindowAnchor(currentOrder, currentSession, next)
+      if (anchor !== null) {
+        setRenderWindow(anchor)
+        return true
+      }
+    }
+    return currentHistoryWindow?.expandOlder() ?? false
+  }, [])
+  const revealTurn = useCallback((turn: number): boolean => {
+    const { order: currentOrder, renderBounds: currentBounds, sessionId: currentSession,
+      turnNavigationItems: currentTurns } = renderControlState.current
+    const target = currentTurns.find(item => item.turn === turn)
+    if (target === undefined) return false
+    const index = currentOrder.indexOf(target.anchorKey)
+    if (index < 0 || (index >= currentBounds.start && index < currentBounds.end)) return false
+    const next = anchoredRenderWindow(currentOrder.length, index, CHAT_RENDER_WINDOW_NODES,
+      Math.floor(CHAT_RENDER_WINDOW_NODES / 3))
+    const anchor = renderWindowAnchor(currentOrder, currentSession, next)
+    if (anchor === null) return false
+    setRenderWindow(anchor)
+    return true
+  }, [])
+  const revealThrough = useCallback((turn: number, seq: SessionSeq): boolean => {
+    const { order: currentOrder, renderBounds: currentBounds, sessionId: currentSession,
+      railItems: currentRailItems, historyWindow: currentHistoryWindow } = renderControlState.current
+    const target = currentRailItems.find(item => item.turn === turn)
+    if (target === undefined || target.anchor.seq !== seq) return false
+    if (target.anchor.kind === 'loaded') {
+      const index = currentOrder.indexOf(target.anchor.key)
+      if (index >= currentBounds.start && index < currentBounds.end) return false
+      if (index >= 0) {
+        const next = anchoredRenderWindow(currentOrder.length, index, CHAT_RENDER_WINDOW_NODES,
+          Math.floor(CHAT_RENDER_WINDOW_NODES / 3))
+        const anchor = renderWindowAnchor(currentOrder, currentSession, next)
+        if (anchor !== null) {
+          setRenderWindow(anchor)
+          return true
+        }
+      }
+    }
+    return currentHistoryWindow?.revealThrough(turn, seq) ?? false
+  }, [])
+  const beforeLoadOlder = useCallback(() => {
+    const { renderOrder: currentRenderOrder, renderBounds: currentBounds, sessionId: currentSession } = renderControlState.current
+    const key = currentRenderOrder[0]
+    if (key !== undefined) pendingRemoteAnchor.current = { sessionId: currentSession, key, index: currentBounds.start }
+  }, [])
+  const readerPositionChanged = useCallback((position: ChatScrollPosition | null) => {
+    localReader.current = { sessionId, position }
+    const pending = pendingRemoteAnchor.current
+    if (pending === null) return
+    if (pending.sessionId !== sessionId || position === null) {
+      pendingRemoteAnchor.current = null
+      return
+    }
+    let key = position.windowAnchorKey ?? position.anchorKey
+    if (key.startsWith('group:')) {
+      const { groupedView: view, renderOrder: mounted } = renderControlState.current
+      const members = view?.groupSource(key.slice('group:'.length) as GroupKey).getSnapshot()?.members
+      const memberKeys = new Set(members?.map(member => member.key) ?? [])
+      // The group identity can name a member far outside the mounted slice.
+      const mountedMember = mounted.find(nodeKey => memberKeys.has(nodeKey as NodeKey))
+      if (mountedMember === undefined) return
+      key = mountedMember
+    }
+    pendingRemoteAnchor.current = { ...pending, key }
+  }, [sessionId])
+  const historyPageStarted = useCallback(() => {
+    const pending = pendingRemoteAnchor.current
+    const pageId = readHistoryPageId?.()
+    if (pending !== null && pending.sessionId === sessionId && pageId !== undefined) {
+      pendingRemoteAnchor.current = { ...pending, pageId }
+    }
+  }, [readHistoryPageId, sessionId])
+  const beforeConsumeOlder = useCallback((position: ChatScrollPosition | null) => {
+    const pageId = readHistoryPageId?.()
+    if (pageId === undefined) return
+    const pending = pendingRemoteAnchor.current
+    if (pending?.sessionId !== sessionId || pending.pageId !== pageId) {
+      beforeLoadOlder()
+      historyPageStarted()
+    }
+    if (position !== null) readerPositionChanged(position)
+  }, [beforeLoadOlder, historyPageStarted, readHistoryPageId, readerPositionChanged, sessionId])
+  const advanceRenderWindow = useCallback((): boolean => {
+    const { order: currentOrder, renderBounds: currentBounds, sessionId: currentSession } = renderControlState.current
+    const next = laterRenderWindow(currentOrder.length, currentBounds)
+    if (next === null) return false
+    const anchor = renderWindowAnchor(currentOrder, currentSession, next)
+    if (anchor === null) return false
+    setRenderWindow(anchor)
+    return true
+  }, [])
+  const hasMoreForUi = hasMore || historyWindow?.pending === true || renderBounds.start > 0
   const lastKey = order.at(-1) ?? null
   const latestSteering = pendingInputs.findLast(item => 'source' in item)
   const steeringId = latestSteering?.source.kind === 'user' && 'rpcId' in latestSteering.source
     ? latestSteering.source.rpcId : latestSteering?.id ?? null
+  const waitingForSavedAnchor = savedPosition !== null && order.length === 0
   const scroll = useChatScroll({
-    isOpen: openState === 'open',
-    order, firstSeq, lastKey, running, loadingOlder, historyLoadStatus, hasMore, chatScroll,
-    loadOlder, consumeOlder, loadThrough, deferCompletedTurns,
+    isOpen: openState === 'open' && !waitingForSavedAnchor,
+    sessionId,
+    order, renderOrder, firstSeq, lastKey, running, loadingOlder, historyLoadStatus, hasMore, historyRevision,
+    chatScroll: localChatScroll, loadOlder, consumeOlder, loadThrough,
+    revealEarlier, revealTurn, revealThrough, beforeLoadOlder, historyPageStarted, beforeConsumeOlder,
+    readerPositionChanged, deferCompletedTurns,
+    historyPagePending: pendingPage?.sessionId === sessionId && pendingPage.pageId !== undefined,
+    historyPagePosition: readerForRender.position,
+    historyPageCommitted,
+    historyPageInvalidated: pendingPageResult === 'invalidated' || pendingPageResult === 'error',
+    historyPageReplacedInvalidated: replacedPageResult === 'invalidated' || replacedPageResult === 'error',
+    renderedGlobalTail: renderBounds.end === order.length,
+    advanceRenderWindow,
     lastIsUser: lastKey !== null && nodeStore.get(lastKey)?.kind === 'user',
     steeringId,
     submissionId: visibleSubmissions.at(-1)?.requestId ?? null,
@@ -227,6 +465,63 @@ export function ChatView({
     loadedTurns: turnNavigationItems,
     transcriptView,
   })
+  const returnToBottom = useCallback(() => {
+    if (savedAnchor.current?.sessionId === sessionId) savedAnchor.current = { sessionId, key: null }
+    setRenderWindow(null)
+    scroll.returnToBottom()
+  }, [scroll.returnToBottom, sessionId])
+  const previousHistory = useRef({ sessionId, firstSeq, orderLength: order.length })
+  useLayoutEffect(() => {
+    const previous = previousHistory.current
+    let rangeUpdated = false
+    if (previous.sessionId !== sessionId) {
+      if (pendingRemoteAnchor.current?.sessionId !== sessionId) pendingRemoteAnchor.current = null
+      setRenderWindow(null)
+      rangeUpdated = true
+    } else if (pendingRemoteAnchor.current !== null && historyWindowTriggered(
+      { firstSeq: previous.firstSeq, orderLength: previous.orderLength },
+      { firstSeq, orderLength: order.length },
+    )) {
+      // 历史页由读者自己点击触发：窗口把四分之三的预算留在锚点行上方，点击加载的内容才会
+      // 出现在读者眼前（零偏移会把刚加载的页卸载掉，点一次看起来毫无反应）。锚点行的落点由
+      // 提交后实测的一次性 prepend 校正完成，不再依赖与真实布局不一致的 scrollTop 估算。
+      const pending = pendingRemoteAnchor.current
+      const index = order.indexOf(pending.key)
+      if (index >= 0) {
+        const keepAbove = pending.index === undefined ? 0 : Math.floor(CHAT_RENDER_WINDOW_NODES * 0.75)
+        const next = historyRenderWindow(order.length, index, keepAbove)
+        if (next.start > 0 || next.end < order.length) {
+          setRenderWindow(renderWindowAnchor(order, sessionId, next))
+          rangeUpdated = true
+        }
+      }
+      pendingRemoteAnchor.current = null
+    } else if (historyPageCommitted) {
+      if (committedWindow !== null) {
+        setRenderWindow(committedWindow)
+        rangeUpdated = true
+      }
+      pendingRemoteAnchor.current = null
+      if (sharedPage !== undefined && sharedPage.id !== pendingPage?.pageId
+        && sharedPage.id !== observedSharedPage.current.pageId) retrySharedPage(value => value + 1)
+    } else if (pendingPageResult === 'error' || pendingPageResult === 'invalidated') {
+      pendingRemoteAnchor.current = null
+      if (sharedPage !== undefined && sharedPage.id !== pendingPage?.pageId
+        && sharedPage.id !== observedSharedPage.current.pageId) retrySharedPage(value => value + 1)
+    }
+    previousHistory.current = { sessionId, firstSeq, orderLength: order.length }
+
+    if (rangeUpdated || openState !== 'open') return
+    if (scroll.followingTail) {
+      if (renderWindow !== null && renderWindow.sessionId === sessionId) setRenderWindow(null)
+    } else if ((renderWindow === null || renderWindow.sessionId !== sessionId) && renderOrder.length > 0) {
+      setRenderWindow(renderWindowAnchor(order, sessionId, renderBounds))
+    }
+  }, [
+    committedWindow, historyPageCommitted, pendingPage, pendingPageResult, sharedPage?.id,
+    openState, order, renderBounds,
+    renderOrder.length, renderWindow, scroll.followingTail, sessionId,
+  ])
   const interactionSurfaceRef = useRef<HTMLDivElement>(null)
   const interactionIds = useInteractionIds(ids => ids)
   const textInteraction = useTextInteraction(scroll.columnRef, interactionSurfaceRef, dispatchInteraction, interactionIds)
@@ -256,9 +551,9 @@ export function ChatView({
                 {t('chat.loadError', { message: openError.message, code: openError.code })}
               </div>
             )}
-            {(hasMore || historyWasPartial) && (
-              <div className={css.older} ref={scroll.historyEdgeRef} data-chat-history={historyLoadStatus}>
-                <button type="button" disabled={!hasMore}
+            {(hasMoreForUi || historyWasPartial) && (
+              <div className={css.older} data-chat-history={historyLoadStatus}>
+                <button type="button" disabled={!hasMoreForUi}
                   onClick={scroll.loadEarlier}>
                   {([
                     ['more', t('chat.loadOlder')],
@@ -267,7 +562,7 @@ export function ChatView({
                     ['error', t('chat.retryOlder')],
                     ['start', t('chat.historyStart')],
                   ] as const).map(([state, label]) => {
-                    const current = !hasMore ? 'start' : loadingOlder ? 'loading'
+                    const current = !hasMoreForUi ? 'start' : loadingOlder ? 'loading'
                       : historyLoadStatus === 'error' ? 'error'
                         : scroll.historyInputHeld ? 'more'
                           : scroll.historyProcessing ? 'processing' : 'more'
@@ -282,10 +577,11 @@ export function ChatView({
               openFile={requestOpenFile}
               openExternalLink={openExternalLink}
               fileImages={fileImages}
+              fileResources={fileResources}
               renderCode={renderCode}
             >
               {renderSlot('conversation.chat.flow', {
-                entries, pendingInputs, lastInputTurn, deferCollapse,
+                entries, visibleOrder: renderOrder, visibleNodeKeys, pendingInputs, lastInputTurn, deferCollapse, latestTurn,
                 cwd, openFile: requestOpenFile, inspectCall, inspectRequest, forkAt, loadImage,
               }, { hookContext: flowContext })}
             </MarkdownDelegateProvider>
@@ -310,7 +606,7 @@ export function ChatView({
             type="button"
             className={css.toBottom}
             aria-label={t('chat.toBottom')}
-            onClick={scroll.returnToBottom}
+            onClick={returnToBottom}
           >
             <IconChevronDownOutlineRegular size={16} />
           </button>

@@ -32,6 +32,11 @@ pre-commit:
     - name: vendor manifest guard
       run: scripts/check-vendor-manifest.sh
 
+    # Catch workflow↔manifest drift here instead of as ERR_PNPM_NO_SCRIPT in CI.
+    - name: workflow script references
+      glob: '{.github/workflows/**,package.json,native/system/package.json}'
+      run: node_modules/.bin/tsx scripts/verify-workflow-scripts.ts
+
 pre-merge-commit:
   jobs:
     - name: translation pairing (staged records)
@@ -48,3 +53,8 @@ pre-push:
   jobs:
     - name: typecheck
       run: pnpm run typecheck
+
+    # Declaration drift (a new import without its package.json section) only
+    # surfaced in CI; verify it locally before every push.
+    - name: package dependency declarations
+      run: node_modules/.bin/tsx scripts/verify-package-dependencies.ts

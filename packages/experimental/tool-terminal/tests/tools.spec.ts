@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest'
 import { createInboxStub, unsupportedModel, provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { Context } from '@deepseek-ai/cordis'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { Session, type SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -23,7 +24,8 @@ import { sendSource } from '../src/background.ts'
 async function fakeAgent(ctx: Context, rawId: string): Promise<Agent> {
   const scope = ctx.plugin(() => {})
   const id = brandString<SessionId>(rawId)
-  const session = Session.create(id)
+  // A live store Session: the job registry folds and flushes the owner's durable log.
+  const session = ctx.sessions.get(id) ?? ctx.sessions.create(id, { meta: { cwd: '/tmp' } })
   const agent: Agent = {
     id, options: {}, session, model: unsupportedModel(),
     inbox: createInboxStub(),
@@ -118,6 +120,7 @@ async function setup(jobs: boolean, config: ToolPty.Config = {}) {
 async function setupBase(jobs: boolean) {
   const ctx = new Context()
   provideWorkingDirectoryFixture(ctx)
+  await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
@@ -128,6 +131,9 @@ async function setupBase(jobs: boolean) {
   ctx.terminals.registerBackend(stub.backend)
   if (jobs) {
     await ctx.plugin(LocalJobRegistry)
+    // The registry confirms a notice only after a durable flush, which needs a
+    // persistence listener to acknowledge the checkpoint.
+    ctx.on('session/flush', () => {})
     await ctx.plugin(ToolJobs)
   }
   return { ctx, stub, agent: await fakeAgent(ctx, jobs ? 'with-tasks' : 'foreground') }

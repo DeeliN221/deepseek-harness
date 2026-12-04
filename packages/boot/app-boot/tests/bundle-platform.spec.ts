@@ -19,9 +19,11 @@ it.each(['darwin', 'win32', 'linux'])('allows undeclared platforms and an explic
 })
 
 it.each(['win32', 'linux'])('rejects macOS-only bundles on %s Hosts', (platform) => {
-  expect(() => { assertBundlePlatform(['darwin'], platform) }).toThrow(UnsupportedBundlePlatformError)
-  expect(() => { assertBundlePlatform(['darwin'], platform) }).toThrow(`the DSH Host is running ${platform}`)
-  expect(() => { assertBundlePlatform(['darwin', 'wsl'], platform) })
+  // Facts stay explicit so a WSL Host cannot admit itself through the real kernel release.
+  const linux = { env: {}, osRelease: '6.8.0-generic' }
+  expect(() => { assertBundlePlatform(['darwin'], platform, linux) }).toThrow(UnsupportedBundlePlatformError)
+  expect(() => { assertBundlePlatform(['darwin'], platform, linux) }).toThrow(`the DSH Host is running ${platform}`)
+  expect(() => { assertBundlePlatform(['darwin', 'wsl'], platform, linux) })
     .toThrow(expect.objectContaining({ platforms: ['darwin', 'wsl'] }))
 })
 

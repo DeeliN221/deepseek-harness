@@ -1,0 +1,13 @@
+diff --git a/package.json b/package.json
+index a23911cbf3c88f6c73aecdbb14251a9071e5a472..31887b50d8774c39a46dd00203b8278b5a350a7b 100644
+--- a/package.json
++++ b/package.json
+@@ -60,7 +60,7 @@
+ 		"quickjs-wasi": "3.6.2",
+ 		"semver": "7.8.5",
+ 		"typebox": "1.3.27",
+-		"undici": "8.10.2",
++		"undici": "8.12.4",
+ 		"yaml": "2.9.0"
+ 	},
+ 	"overrides": {

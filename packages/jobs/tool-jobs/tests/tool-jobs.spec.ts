@@ -6,6 +6,7 @@ import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import AgentRegistry, { emitAgentEvent } from '@deepseek-ai/dsh-agent'
+import SessionStore from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -51,12 +52,16 @@ function startedId(ctx: Context, legacy: string): JobId {
 
 async function setup(config: ToolJobs.Config = {}, registry: RegistryConfig = {}) {
   const ctx = new Context()
+  await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolRegistry)
   const agentsFiber = await ctx.plugin(AgentRegistry)
   await ctx.plugin(LocalJobRegistry, registry)
+  // Delivery is confirmed only by a durable flush, which needs a persistence
+  // listener to acknowledge the checkpoint.
+  ctx.on('session/flush', () => {})
   const toolsFiber = await ctx.plugin(ToolJobs, config)
   const byKind = new Map<string, JobId[]>()
   issuedIds.set(ctx, byKind)
@@ -73,6 +78,7 @@ async function setup(config: ToolJobs.Config = {}, registry: RegistryConfig = {}
 interface FakeDelivery {
   inject?: (...args: unknown[]) => void
   followup?: (...args: unknown[]) => void
+  resume?: (...args: unknown[]) => void
   remove?: (...args: unknown[]) => boolean
   /** Defaults to `running`, the lane that never wakes, so notice-content tests pin one lane. */
   status?: 'idle' | 'running'
@@ -85,18 +91,28 @@ interface FakeDelivery {
 async function fakeAgent(ctx: Context, sessionId: string, delivery: FakeDelivery = {}): Promise<Agent> {
   const scopeFiber = ctx.plugin(() => {})
   const id = brandString<SessionId>(sessionId)
+  // The job callback log folds and flushes the owner's durable Session.
+  const session = ctx.sessions.get(id) ?? ctx.sessions.create(id, { meta: { cwd: '/tmp' } })
+  const nextStep: ReturnType<typeof createUserMessage>[] = []
+  const nextTurn: ReturnType<typeof createUserMessage>[] = []
+  // A next-turn insert is a durable inbox splice, and the wake that follows is a follow-up turn.
+  const send = (message: UserMessage, target: 'next-turn' | 'next-step'): void => {
+    const lane = target === 'next-turn' ? nextTurn : nextStep
+    session.append('agent/inbox/spliced', { target, start: lane.length, removedCount: 0, inserted: [message] })
+    lane.push(message)
+    if (target === 'next-turn') delivery.followup?.(message)
+  }
   const agent = {
     id,
     ctx: scopeFiber.ctx,
     inject: delivery.inject ?? (() => {}),
-    followup: delivery.followup ?? (() => {}),
+    followup: (message: UserMessage) => { delivery.followup?.(message) },
+    send,
+    resumePending: () => { delivery.resume?.() },
     status: delivery.status ?? 'running',
-    session: { id, header: { version: 0, id, createdAt: 0 } },
+    session,
   } as unknown as Agent
-  // Session projections fold the fake Session when a test logs a notice into it.
-  Object.assign(agent.session, { inheritedEventCount: 0, snapshotEvents: () => [] })
-  const nextStep: ReturnType<typeof createUserMessage>[] = []
-  Object.assign(agent, { inbox: { nextStep, nextTurn: [], remove: delivery.remove ?? (() => true) } })
+  Object.assign(agent, { inbox: { nextStep, nextTurn, remove: delivery.remove ?? (() => true) } })
   fakeInboxes.set(agent, nextStep)
   agentRegistryDisposers.set(agent, await ctx.agents.register(agent))
   agentScopeFibers.set(agent, scopeFiber)
@@ -199,6 +215,7 @@ describe('tool-jobs setup', () => {
 
   it('serves unowned jobs in a composition without an agent registry', async () => {
     const ctx = new Context()
+    await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
@@ -216,6 +233,7 @@ describe('tool-jobs setup', () => {
 
   it('rejects a config whose default wait exceeds the cap', async () => {
     const ctx = new Context()
+    await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
@@ -228,7 +246,7 @@ describe('tool-jobs setup', () => {
 
   it('defaults delivery to unbounded wakeup and rejects an unknown lane', () => {
     expect(ToolJobs.Config({}).completionDelivery).toBe('wakeup')
-    expect(ToolJobs.Config({}).maxConsecutiveWakes).toBeUndefined()
+    expect(ToolJobs.Config({}).maxConsecutiveWakes).toBe(3)
     expect(() => ToolJobs.Config({ completionDelivery: 'loud' as never })).toThrow()
     expect(() => ToolJobs.Config({ maxConsecutiveWakes: 0 })).toThrow()
   })
@@ -237,6 +255,7 @@ describe('tool-jobs setup', () => {
     // Reports the load outcome as text: a resolved fiber is not safely printable.
     const loadWith = async (maxConsecutiveWakes: number): Promise<string> => {
       const ctx = new Context()
+      await ctx.plugin(SessionStore)
       await ctx.plugin(SessionProjectionRegistry)
       await ctx.plugin(SystemPrompt)
       await ctx.plugin(ToolRuntime)
@@ -337,13 +356,14 @@ describe('tool-jobs setup', () => {
     // Bypasses the schemastery defaults on purpose: apply() must stand on its
     // own `??` fallbacks when embedded programmatically without the schema.
     const ctx = new Context()
+    await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LocalJobRegistry)
-    ToolJobs.apply(ctx, {})
+    await ToolJobs.apply(ctx, {})
     expect(ctx.tools.get('job_output')).toBeDefined()
     expect(() => ctx.jobs.start(producer().spec)).not.toThrow()
   })
@@ -760,6 +780,7 @@ describe('completion notices across scoped mounts', () => {
    */
   it('delivers one notice from the owning scope when two mounts share the registry', async () => {
     const ctx = new Context()
+    await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
@@ -845,17 +866,17 @@ describe('completion notice delivery', () => {
     expect(followup).not.toHaveBeenCalled()
   })
 
-  it('wakes an idle owner for every completion when no wake budget is set', async () => {
+  it('wakes an idle owner up to the built-in wake budget, then injects', async () => {
     const { ctx } = await setup()
     const inject = vi.fn()
     const followup = vi.fn()
     const owner = await fakeAgent(ctx, 'sess-1', { inject, followup, status: 'idle' })
 
-    // Four unattended completions in a row must each open a turn; no
-    // user input arrives in between to refill anything.
+    // Four unattended completions in a row: the built-in budget of three turns
+    // stops the self-exciting chain, and the fourth notice reaches the inbox.
     await settleTasks(ctx, owner, 4)
-    expect(followup).toHaveBeenCalledTimes(4)
-    expect(inject).not.toHaveBeenCalled()
+    expect(followup).toHaveBeenCalledTimes(3)
+    expect(inject).toHaveBeenCalledTimes(1)
   })
 
   it('degrades to injection once the consecutive wake budget is spent', async () => {
@@ -880,10 +901,9 @@ describe('completion notice delivery', () => {
     await settleTasks(ctx, owner, 2)
     expect(followup).toHaveBeenCalledTimes(1)
 
-    emitAgentEvent(ctx, owner, 'agent/inbox/claimed', {
-      message: createUserMessage({ content: [{ type: 'text', text: 'carry on' }], source: { kind: 'user' } }),
-      turn: 1,
-    })
+    const human = createUserMessage({ content: [{ type: 'text', text: 'carry on' }], source: { kind: 'user' } })
+    owner.session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 0, inserted: [human] })
+    owner.session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] })
     await settleTasks(ctx, owner, 1)
     expect(followup).toHaveBeenCalledTimes(2)
   })
@@ -974,6 +994,7 @@ describe('completion notices', () => {
       source: {
         kind: 'tool-jobs',
         form: 'notice',
+        jobId: startedId(ctx, 'bash-1'),
         summary: 'bash pnpm test [status: completed, exit code: 0]',
       },
     })
@@ -1004,6 +1025,7 @@ describe('completion notices', () => {
         source: {
           kind: 'tool-jobs',
           form: 'notice',
+          jobId: startedId(ctx, 'test-task-1'),
           summary: `test-task ${'x'.repeat(109)}…`,
         },
       },
@@ -1300,8 +1322,8 @@ describe('completion notice output', () => {
   }
 
   /** Report the notice as logged into the owner's Session, the point it reaches the model. */
-  function logged(ctx: Context, owner: Agent, message: UserMessage): void {
-    ctx.emit('session/event', owner.session, { type: 'user/message', seq: 1, time: 0, data: message } as SessionEvent)
+  function logged(_ctx: Context, owner: Agent, message: UserMessage): void {
+    owner.session.append('user/message', message, { surfaceOp: 'append' })
   }
 
   it('carries unread output that fits, and the read is spent once the notice is logged', async () => {

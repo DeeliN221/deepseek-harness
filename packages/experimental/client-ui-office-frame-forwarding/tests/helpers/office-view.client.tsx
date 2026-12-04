@@ -92,7 +92,7 @@ export function officeViewFixture(kind: 'text' | 'spreadsheet' | 'presentation' 
       contentId: 'dsh-resource://file/session/fixture/file.docx', visible: true, signal: controller.signal,
       navigation: { address: 'document-address', params: undefined, revision: 1 },
       actions: { bindCommands: (commands) => { refresh = commands.refresh; return () => {} },
-        openResource: () => {}, openTab: () => {}, close: () => {} } },
+        openResource: () => {}, openTab: () => {}, close: () => {}, setLeaveGuard: () => () => {} } },
   }
   const onFailure = vi.fn()
   const props: Props = { onFailure, revision: 1, connection, useTabInfo: () => tab,

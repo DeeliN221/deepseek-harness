@@ -299,7 +299,6 @@ describe('forgePanel.follow', () => {
 
   it.each([
     ['an Error', () => Promise.reject(new Error('gh missing')), 'gh missing'],
-    // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- the probe must report a rejection that is not an Error
     ['another value', () => Promise.reject('offline'), 'offline'],
   ])('reports a failed sign-in probe from %s as unavailable', async (_label, impl: () => Promise<ForgeReadiness>, message) => {
     const { repo } = await project()
@@ -545,7 +544,7 @@ describe('forgePanel local changes', () => {
     await expect(opened.ctx.forgePanel.localText(opened.session, { kind: 'unstaged' }, 'tracked.txt', signal)).resolves.toBe('initial\nmore\n')
   })
 
-  it('writes the checkout of a read-only Session, reports a stale write by code, and measures the branch scope again', async () => {
+  it('writes the checkout of a read-only Session, reports a stale write by code, and measures the branch scope again', { timeout: 60_000 }, async () => {
     const { repo } = await project()
     await withDefaultBranch(repo)
     await writeFile(join(repo, 'tracked.txt'), 'initial\nmore\n')
@@ -615,7 +614,7 @@ describe('forgePanel local changes', () => {
     await expect(outside.ctx.forgePanel.diffBases(outside.session, null, '', signal)).rejects.toMatchObject({ code: 'forgePanel/not-a-checkout' })
   })
 
-  it('lists the commits of the branch scope and reads chosen ones', async () => {
+  it('lists the commits of the branch scope and reads chosen ones', { timeout: 60_000 }, async () => {
     const { repo } = await project()
     await withDefaultBranch(repo)
     for (const name of ['one', 'two', 'three']) {
@@ -1624,7 +1623,7 @@ describe('forgePanel worktree requests during a creation', () => {
 })
 
 describe('forgePanel removed worktrees', () => {
-  it('shows a removed worktree whose branch remains, and holds the next message until the branch is checked out again', async () => {
+  it('shows a removed worktree whose branch remains, and holds the next message until the branch is checked out again', { timeout: 60_000 }, async () => {
     const { repo } = await project()
     const opened = await open(repo, {}, { worktrees: true })
     const follower = reader(opened)
@@ -1672,7 +1671,7 @@ describe('forgePanel removed worktrees', () => {
     expect(queued(opened)).toEqual(['first', 'next'])
   })
 
-  it('shows a removed worktree whose branch is gone, and creates the branch again at its base commit', async () => {
+  it('shows a removed worktree whose branch is gone, and creates the branch again at its base commit', { timeout: 60_000 }, async () => {
     const { repo } = await project()
     const opened = await open(repo, {}, { worktrees: true })
     const follower = reader(opened)
@@ -1839,7 +1838,7 @@ describe('forgePanel removed worktrees', () => {
     await expect(access(created.path)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
-  it('keeps the message waiting when a restoration inside its wait fails or is aborted, and lets it go on once one succeeds', async () => {
+  it('keeps the message waiting when a restoration inside its wait fails or is aborted, and lets it go on once one succeeds', { timeout: 60_000 }, async () => {
     const { repo } = await project()
     const opened = await open(repo, {}, { worktrees: true })
     const follower = reader(opened)

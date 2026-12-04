@@ -86,16 +86,71 @@ beforeEach(() => {
 
 afterEach(cleanup)
 
+describe('ModelSelect checkbox menu navigation', () => {
+  it('includes direct switches in Home/End and arrows but does not toggle them when Tab leaves', async () => {
+    const toggle = vi.fn()
+    render(<ModelSelect {...responsiveHooks()} locked={false} available directory={createSnapshotStore(state())} load={vi.fn()}
+      resolveText={resolveText} select={vi.fn()} t={t}
+      renderSlot={(name, _owner, options) => name === 'conversation.input.model.options'
+        ? <button type="button" role="switch" aria-checked="true" onClick={toggle}>后台派发</button>
+        : options?.fallback ?? null} />)
+    const trigger = screen.getByRole('button', { name: /选择模型，当前/ })
+    fireEvent.click(trigger)
+    const control = screen.getByRole('switch', { name: '后台派发' })
+    fireEvent.keyDown(trigger, { key: 'End' })
+    expect(document.activeElement).toBe(control)
+    fireEvent.keyDown(control, { key: 'Home' })
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: /^模型/ }))
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(control)
+    fireEvent.keyDown(control, { key: 'Tab' })
+    expect(toggle).not.toHaveBeenCalled()
+    expect(screen.queryByRole('switch')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+  it('includes contributed checkbox rows in arrows, Home/End and Tab activation, with Escape returning focus', async () => {
+    const toggle = vi.fn()
+    render(<ModelSelect {...responsiveHooks()} locked={false} available directory={createSnapshotStore(state())} load={vi.fn()}
+      resolveText={resolveText} select={vi.fn()} t={t}
+      renderSlot={(name, _owner, options) => name === 'conversation.input.model.options'
+        ? <button type="button" role="menuitemcheckbox" aria-checked="true" onClick={toggle}>异步派发</button>
+        : options?.fallback ?? null} />)
+    const trigger = screen.getByRole('button', { name: /选择模型，当前/ })
+    fireEvent.click(trigger)
+    const checkbox = screen.getByRole('menuitemcheckbox', { name: '异步派发' })
+    fireEvent.keyDown(trigger, { key: 'End' })
+    expect(document.activeElement).toBe(checkbox)
+    fireEvent.keyDown(checkbox, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: /^模型/ }))
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(checkbox)
+    fireEvent.keyDown(checkbox, { key: 'Tab' })
+    expect(toggle).toHaveBeenCalledOnce()
+    fireEvent.keyDown(checkbox, { key: 'Home' })
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: /^模型/ }))
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(screen.queryByRole('menuitemcheckbox')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+})
+
 describe('ModelSelect label slot', () => {
-  it('distinguishes identical model names and ids by provider across all placements and restores labels on unload', async () => {
+  it('merges an identical model id across providers into one routed row', async () => {
     const runtime = await SlotTestRuntime.create()
     onTestFinished(() => runtime.dispose())
     const sessionId = brandString<SessionId>('model-label')
     await runtime.sessions.add({ id: sessionId })
     const session = runtime.sessions.retainFor(runtime.ctx, sessionId)
-    const groups = ['trusted', 'external'].map(id => ({
-      id, name: `${id} gateway`, models: [{ id: 'same-model', name: 'Same model' }],
-    }))
+    const groups = [
+      { id: 'trusted', name: 'trusted gateway', models: [
+        { id: 'same-model', name: 'Same model' },
+        { id: 'trusted-only', name: 'Trusted only' },
+      ] },
+      { id: 'external', name: 'external gateway', models: [
+        { id: 'same-model', name: 'Same model' },
+        { id: 'external-only', name: 'External only' },
+      ] },
+    ]
     const directory = createSnapshotStore(state({ groups, current: { provider: 'trusted', model: 'same-model' } }))
     const select = vi.fn(async (selection: ModelSelection) => {
       directory.update((snapshot) => { snapshot.current = selection })
@@ -120,30 +175,20 @@ describe('ModelSelect label slot', () => {
         title={provider.name}
       >{provider.id}: {model.name}</span>))
     } })
+    // The saved route labels the merged row, so the duplicate provider is never shown.
     expect(screen.getByTestId('trigger-trusted').textContent).toBe('trusted: Same model')
     expect(screen.getByTestId('trigger-trusted').title).toBe('trusted gateway')
-    expect(trigger.querySelector('div')).toBeNull()
     fireEvent.click(trigger)
     expect(screen.getByTestId('menu-trusted').textContent).toBe('trusted: Same model')
     fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
-    expect(screen.getByTestId('option-trusted').getAttribute('data-selected')).toBe('true')
-    expect(screen.getByTestId('option-external').getAttribute('data-selected')).toBe('false')
-    const external = screen.getByRole('menuitemradio', { name: 'external: Same model' })
-    expect(external.querySelector('[data-provider-id="external"][data-model-id="same-model"]')).toBeTruthy()
-    expect(external.querySelector('div')).toBeNull()
-    fireEvent.keyDown(screen.getByRole('menuitemradio', { name: 'trusted: Same model' }), { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(external)
-    fireEvent.keyDown(external, { key: 'Tab' })
-    await waitFor(() => { expect(screen.getByTestId('trigger-external')).toBeTruthy() })
-    expect(select).toHaveBeenCalledWith({ provider: 'external', model: 'same-model' })
-    await waitFor(() => { expect(document.activeElement).toBe(trigger) })
+    expect(screen.getAllByRole('menuitemradio').map(row => row.textContent))
+      .toEqual(['trusted: Same model', 'trusted: Trusted only', 'external: External only'])
+    expect(screen.getAllByRole('menuitemradio').filter(row => row.textContent === 'external: Same model')).toHaveLength(0)
+    const external = screen.getByRole('menuitemradio', { name: 'external: External only' })
+    fireEvent.click(external)
+    await waitFor(() => { expect(select).toHaveBeenCalledWith({ provider: 'external', model: 'external-only' }) })
     await act(async () => { await plugin.dispose() })
     expect(runtime.slots.entries('conversation.input.model.label')).toHaveLength(0)
-    expect(trigger.textContent).toBe('Same model')
-    expect(trigger.querySelector('[data-provider-id="external"][data-model-id="same-model"]')).toBeTruthy()
-    fireEvent.click(trigger)
-    fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
-    expect(screen.getAllByRole('menuitemradio').map(row => row.textContent)).toEqual(['Same model', 'Same model'])
   })
 
   it('does not decorate loading or missing selections with a stale provider', () => {
@@ -477,9 +522,9 @@ describe('ModelSelect reasoning effort', () => {
     expect(menu.style.left).toBe('')
     expect(menu.style.top).toBe('')
     expect(measure).not.toHaveBeenCalled()
-    // Interactions inside the trigger subtree or the portaled card stay open;
-    // presses on the card keep focus where it is.
-    expect(fireEvent.mouseDown(menu)).toBe(false)
+    // Interactions inside the trigger subtree or the portaled card stay open; the
+    // card keeps the default press, the trigger keeps the focus guard.
+    expect(fireEvent.mouseDown(menu)).toBe(true)
     expect(fireEvent.mouseDown(trigger)).toBe(false)
     fireEvent.blur(trigger, { relatedTarget: menu })
     expect(screen.getByRole('menu')).toBeTruthy()
@@ -590,10 +635,12 @@ describe('ModelSelect keyboard walk', () => {
     fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
     fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
     const search = screen.getByRole('searchbox')
-    const heading = document.querySelector<HTMLElement>('[data-menu-group-heading]')!
-    // false = preventDefault ran, so the browser keeps focus where it was.
-    expect(fireEvent.mouseDown(heading)).toBe(false)
-    expect(fireEvent.mouseDown(screen.getAllByRole('menu')[0]!)).toBe(false)
+    // A single display group renders flat rows, so the non-focusable content is the row's label span.
+    const label = document.querySelector<HTMLElement>('[data-model-id]')!
+    // Presses on non-focusable row content run the card's own focus guard, which cancels the default.
+    expect(fireEvent.mouseDown(label)).toBe(false)
+    // The card surface itself keeps the default press; the row content carries the guard.
+    expect(fireEvent.mouseDown(screen.getAllByRole('menu')[0]!)).toBe(true)
     // Text inputs keep their default so the caret can still be placed.
     expect(fireEvent.mouseDown(search)).toBe(true)
     expect(screen.getAllByRole('menu').length).toBeGreaterThan(0)
@@ -616,8 +663,8 @@ describe('ModelSelect keyboard walk', () => {
     const view = within(page.body)
     fireEvent.click(view.getByRole('button', { name: /选择模型/ }))
     fireEvent.click(view.getByRole('menuitem', { name: /^模型/ }))
-    // false = preventDefault ran, so the browser keeps focus where it was.
-    expect(fireEvent.mouseDown(page.querySelector<HTMLElement>('[data-menu-group-heading]')!)).toBe(false)
+    // Presses on non-focusable row content run the card's own focus guard, which cancels the default.
+    expect(fireEvent.mouseDown(page.querySelector<HTMLElement>('[data-model-id]')!)).toBe(false)
     const search = view.getByRole('searchbox')
     fireEvent.keyDown(search, { key: 'ArrowDown' })
     fireEvent.keyDown(search, { key: 'Enter' })
@@ -1122,17 +1169,19 @@ it('places account and official models before third-party models', async () => {
   await expect(`${names.join('\n')}\n`).toMatchFileSnapshot('./expected/account-first.txt')
 })
 
-it.each([en, zh])('localizes the account group while preserving external names', (copy) => {
+it.each([en, zh])('hides every provider heading while one section holds the merged rows', (copy) => {
   const groups = ['deepseek-account', 'custom'].map(id => ({
     id, name: id === 'deepseek-account' ? 'DeepSeek Account' : 'My Gateway',
-    models: [{ id: 'model', name: 'Model' }],
+    models: [{ id: 'model', name: 'Model' }, { id: `${id}-only`, name: `${id}-only` }],
   }))
   render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available
     directory={createSnapshotStore(state({ current: null, groups }))}
     load={vi.fn()} resolveText={resolveText} select={vi.fn()} t={key => key in copy ? copy[key as keyof typeof copy] : key} />)
   fireEvent.click(screen.getByRole('button', { name: copy['trigger.selectAria'] }))
-  expect(screen.getByRole('group', { name: copy['provider.account'] })).toBeTruthy()
-  expect(screen.getByRole('group', { name: 'My Gateway' })).toBeTruthy()
+  expect(screen.queryByRole('group', { name: copy['provider.account'] })).toBeNull()
+  expect(screen.queryByRole('group', { name: 'My Gateway' })).toBeNull()
+  expect(screen.getAllByRole('menuitemradio').map(row => row.textContent))
+    .toEqual(['Model', 'deepseek-account-only', 'custom-only'])
 })
 
 it('restores the account model name after login without changing the saved route', () => {
@@ -1166,4 +1215,19 @@ it('dismisses contributed options with focus on the trigger before opening anoth
     expect(document.activeElement).toBe(trigger)
   })
   expect(screen.queryByRole('menu')).toBeNull()
+})
+it('marks only the row whose provider owns a shared model id (routing vs vendor)', async () => {
+  const groups = [
+    { id: 'dsh-magpie-connector-routing', name: 'Routing', models: [{ id: 'shared', name: 'Shared' }] },
+    { id: 'codex', name: 'Codex', models: [{ id: 'shared', name: 'Shared' }] },
+  ]
+  const directory = createSnapshotStore(state({ groups, current: { provider: 'codex', model: 'shared' } }))
+  render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available directory={directory}
+    load={vi.fn()} resolveText={resolveText} select={vi.fn()} t={t} />)
+  fireEvent.click(screen.getByRole('button', { name: /选择模型|当前/ }))
+  fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
+  const rows = () => screen.getAllByRole('menuitemradio', { name: 'Shared' }).map(row => row.getAttribute('aria-checked'))
+  expect(rows()).toEqual(['true', 'false'])
+  act(() => { directory.set(state({ groups, current: { provider: 'dsh-magpie-connector-routing', model: 'shared' } })) })
+  expect(rows()).toEqual(['false', 'true'])
 })

@@ -24,6 +24,7 @@ export function createInboxStub(): Inbox {
 
   return {
     get nextTurn() { return pending['next-turn'] },
+    restoreInterrupted() {},
     get nextStep() { return pending['next-step'] },
     clear() {
       pending['next-step'].splice(0)
@@ -64,6 +65,7 @@ export function unsupportedInbox(): Inbox {
   return {
     nextTurn: [],
     nextStep: [],
+    restoreInterrupted: rejectMutation,
     clear: rejectMutation,
     append: rejectMutation,
     prepend: rejectMutation,

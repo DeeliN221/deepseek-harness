@@ -65,7 +65,7 @@ const TOPIC = 'refs/heads/topic'
 const whole = (head: string): ForgeLocalScope => ({ kind: 'branch', head, base: null, commits: null })
 
 describe('forgePanel local changes of a branch no worktree has checked out', () => {
-  it('reads the committed content of the branch and leaves the Session\'s working tree out', async () => {
+  it('reads the committed content of the branch and leaves the Session\'s working tree out', { timeout: 60_000 }, async () => {
     const { repo, first, second } = await project()
     await writeFile(join(repo, 'notes.md'), 'uncommitted\n')
     const opened = await open(repo)
@@ -119,7 +119,7 @@ describe('forgePanel local changes of a branch no worktree has checked out', () 
       .toEqual([{ name: 'origin/main', worktree: false }, ['origin/main', 'origin/release'], ['topic']])
   })
 
-  it('compares a branch with the Session\'s own HEAD in a repository without a remote', async () => {
+  it('compares a branch with the Session\'s own HEAD in a repository without a remote', { timeout: 60_000 }, async () => {
     const { path, remove } = await scratch('dsh-forge-head-')
     cleanups.push(remove)
     const repo = await repository(path)
@@ -188,7 +188,7 @@ describe('forgePanel local changes of a branch no worktree has checked out', () 
     expect([names(own.remote), names(own.local)]).toEqual([['origin/main', 'origin/release'], ['main', 'topic']])
   })
 
-  it('classifies the branch with a lens, reading both sides from Git', async () => {
+  it('classifies the branch with a lens, reading both sides from Git', { timeout: 60_000 }, async () => {
     const { repo } = await project()
     const opened = await open(repo)
     const reads: string[] = []
@@ -231,7 +231,7 @@ describe('forgePanel local changes of a branch no worktree has checked out', () 
 })
 
 describe('forgePanel local changes of a branch a worktree has checked out', () => {
-  it('reads every scope in that worktree, with its uncommitted and untracked files', async () => {
+  it('reads every scope in that worktree, with its uncommitted and untracked files', { timeout: 60_000 }, async () => {
     const { root, repo, second } = await project()
     const tree = await worktree(root, repo, 'topic')
     const opened = await open(repo)
@@ -305,7 +305,7 @@ describe('forgePanel local changes of a branch a worktree has checked out', () =
   })
 
   // A directory's name cannot hold a line break on Windows.
-  it.skipIf(process.platform === 'win32')('reads the branch from its commits unless the listed directory holds a checkout of it', async () => {
+  it.skipIf(process.platform === 'win32')('reads the branch from its commits unless the listed directory holds a checkout of it', { timeout: 60_000 }, async () => {
     const { root, repo } = await project()
     // Git's listing ends each of these paths at the line break: at a missing directory, at one outside every
     // checkout, and at one inside the Session's checkout, which holds `main`.

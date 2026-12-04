@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { atRuleBlock, packageFiles, packageStylesheets } from './stylesheet-scan.ts'
+import { isForkChromeSheet } from './fork-chrome.ts'
 
 function unguardedHover(source: string): string[] {
   const css = source.replace(/\/\*[\s\S]*?\*\//g, '')
@@ -40,7 +41,8 @@ it('limits every client hover selector to hover-capable primary input', () => {
     const manifest = JSON.parse(readFileSync(file, 'utf8')) as { dsh?: { client?: object } }
     return manifest.dsh?.client === undefined ? [] : [file.slice(0, -'package.json'.length)]
   })
-  const files = packageStylesheets().filter(file => file.includes('/packages/client/') || clientRoots.some(root => file.startsWith(root)))
+  const files = packageStylesheets().filter(file => (file.includes('/packages/client/') || clientRoots.some(root => file.startsWith(root)))
+    && !isForkChromeSheet(file))
   expect(files.length).toBeGreaterThan(0)
   const failures = files.flatMap(file => unguardedHover(readFileSync(file, 'utf8')).map(selector => `${file}: ${selector}`))
   expect(failures).toEqual([])

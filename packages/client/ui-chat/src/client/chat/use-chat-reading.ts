@@ -28,6 +28,8 @@ export class ChatReading {
   private sampleTimer: number | null = null
   private probeFrame: number | null = null
   private sampled: ((sample: ReadingSample) => void) | null = null
+  private renderedGlobalTail = true
+  private advanceRenderWindow: () => boolean = () => false
 
   constructor(
     private readonly viewport: ChatViewport,
@@ -53,6 +55,12 @@ export class ChatReading {
    * @param store - scroll memory for the current Session.
    */
   setStore(store: PositionStore): void { this.store = store }
+
+  /** Adopt the current bounded render window's tail and advancement policy. */
+  setRenderWindowPolicy(renderedGlobalTail: boolean, advanceRenderWindow: () => boolean): void {
+    this.renderedGlobalTail = renderedGlobalTail
+    this.advanceRenderWindow = advanceRenderWindow
+  }
 
   /**
    * Connect history policy to settled reading observations.
@@ -159,13 +167,40 @@ export class ChatReading {
   readonly onScroll = (scroll: ViewportScroll): void => {
     // Native follow animation progress is not reader movement; scrollend settles it.
     if (this.follow.animating) return
+    const atFloor = Math.abs(scroll.metrics.top - scroll.metrics.floor) < 1
+    if (scroll.movedByReader && atFloor && this.advanceAtFloor()) return
     if ((!scroll.movedByReader && this.state.followingTail)
-      || (scroll.movedByReader && Math.abs(scroll.metrics.top - scroll.metrics.floor) < 1)) {
+      || (scroll.movedByReader && atFloor && this.renderedGlobalTail)) {
       this.followTail()
       this.sampled?.({ position: null, movedByReader: scroll.movedByReader, followingTail: true })
       return
     }
+    // A reader who left the follow band stops following new content at once: content arriving
+    // while the position sample is still pending must not pull the transcript back to the floor.
+    // Movement inside the band keeps the documented pending contract, so growth cannot erase a
+    // small gesture; the sample settles it as before.
+    if (scroll.movedByReader && this.state.followingTail && !this.follow.nearBottom(scroll.metrics)) {
+      this.publish({ ...this.state, followingTail: false })
+    }
     this.sampleTimer ??= window.setTimeout(this.flushSample, SCROLL_SAMPLE_INTERVAL_MS)
+  }
+
+  /** Advance a local floor even when a forward gesture cannot move the physical scrollport. */
+  readonly onForwardIntent = (): void => {
+    const scroll = this.viewport.readScroll()
+    if (scroll !== null && Math.abs(scroll.metrics.top - scroll.metrics.floor) < 1) this.advanceAtFloor()
+  }
+
+  private advanceAtFloor(): boolean {
+    if (this.renderedGlobalTail) return false
+    // Empty or fully folded slices may have no semantic row; they must still reveal newer rows.
+    this.viewport.beginPreserving(this.viewport.capturePosition())
+    if (this.advanceRenderWindow()) {
+      this.pauseFollowing()
+      return true
+    }
+    this.viewport.stopPreserving()
+    return false
   }
 
   /**
@@ -245,7 +280,8 @@ export class ChatReading {
     this.cancelPending()
     const scroll = this.viewport.readScroll()
     if (scroll === null) return
-    const followingTail = this.follow.sample(scroll.metrics, scroll.movedByReader)
+    const followSample = this.follow.sample(scroll.metrics, scroll.movedByReader)
+    const followingTail = this.renderedGlobalTail && followSample
     let position: ChatScrollPosition | null = null
     if (!scroll.movedByReader && followingTail) this.followTail()
     else {
@@ -268,6 +304,7 @@ export class ChatReading {
  */
 export function useChatReading(
   viewport: ChatViewport, store: PositionStore, initialTurn: number | null,
+  renderedGlobalTail: boolean, advanceRenderWindow: () => boolean,
 ): { reading: ChatReading; state: ChatReadingState } {
   const [state, setState] = useState<ChatReadingState>(() => ({
     initialized: false,
@@ -277,6 +314,9 @@ export function useChatReading(
   const follow = useScrollFollow(state.followingTail, FOLLOW_THRESHOLD + 1)
   const [reading] = useState(() => new ChatReading(viewport, store, state, setState, follow))
   useLayoutEffect(() => { reading.setStore(store) }, [reading, store])
+  useLayoutEffect(() => { reading.setRenderWindowPolicy(renderedGlobalTail, advanceRenderWindow) }, [
+    reading, renderedGlobalTail, advanceRenderWindow,
+  ])
   useLayoutEffect(() => reading.bindFolds(), [reading])
   useLayoutEffect(() => () => { reading.dispose() }, [reading])
   return { reading, state }

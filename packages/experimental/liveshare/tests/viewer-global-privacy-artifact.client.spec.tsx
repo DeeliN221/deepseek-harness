@@ -209,7 +209,10 @@ describe('Assembled viewer page global configuration privacy', () => {
 
     expect(context.get('remoteAccess')?.source('session', 'fx-alpha', 'session/prompt').getSnapshot()).toBe(true)
     const stopLabel = locale === 'zh' ? '停止生成' : 'Stop generating'
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: stopLabel })) })
+    // The composer's Stop arms on the first click and confirms on the second.
+    const stopButton = screen.getByRole('button', { name: stopLabel })
+    await act(async () => { fireEvent.click(stopButton) })
+    await act(async () => { fireEvent.click(stopButton) })
     await waitFor(() => { expect(owner?.cancellations).toEqual(['fx-alpha']) })
     const text = `privacy ${authority}: real input sender remains granted`
     await input.send('fx-alpha', text, send)

@@ -59,7 +59,10 @@ function packGate(root: string, args: string[] = []): Gate {
     label: 'release pack fixture',
     displayCommand: 'pnpm exec node release pack fixture',
     command: process.execPath,
-    args: [pnpmEntry, '--dir', root, 'exec', process.execPath, '--import', tsxHook, packScript, '--family', 'vendor', '--out', 'packed', ...args],
+    // `pnpm exec` otherwise installs the fixture workspace first (running its
+    // prepare hooks) on pnpm versions with verify-deps-before-run; these cases
+    // exercise the pack step, so the implicit install is switched off.
+    args: [pnpmEntry, '--dir', root, '--config.verify-deps-before-run=false', 'exec', process.execPath, '--import', tsxHook, packScript, '--family', 'vendor', '--out', 'packed', ...args],
     env: { npm_execpath: pnpmEntry, DSH_PACK_FIXTURE: root, DSH_CLIENT_COMMIT_HASH: commit },
   }
 }

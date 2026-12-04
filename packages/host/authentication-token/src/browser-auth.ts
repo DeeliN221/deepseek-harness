@@ -17,7 +17,11 @@ const DAY_MILLISECONDS = 24 * 60 * 60 * 1000
 const SECRET_BYTES = 32
 const TOKEN_QUERY = 'token'
 const COOKIE_PREFIX = 'dsh-auth-'
-/** Exactly the names `cookieName` generates: the prefix and an unpadded base64url SHA-256 digest. */
+/**
+ * Exactly the names a label-free `cookieName` generates: the prefix and an unpadded base64url
+ * SHA-256 digest. An instance-labeled name (`<digest>-<label>`) deliberately does not match: it
+ * belongs to another instance's session behind the same authority, which a sign-in must not expire.
+ */
 const GENERATED_COOKIE_NAME = new RegExp(`^${COOKIE_PREFIX}[A-Za-z0-9_-]{43}$`, 'u')
 /**
  * Other authorities' cookies a browser sign-in leaves in place. Browsers send one hostname's
@@ -31,6 +35,8 @@ const RETAINED_OTHER_COOKIES = 16
 const COOKIE_PAYLOAD_VERSION = 1
 const STORED_SECRET_VERSION = 1
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]*$/
+/** Canonical spelling of a configured instance label: lowercase letters, digits, and inner dashes. */
+const INSTANCE_LABEL_PATTERN = /^[a-z0-9-]{1,24}$/
 const PROCESS_LAUNCH_TOKENS = new WeakMap<object, string>()
 
 interface StoredSecretPayload {
@@ -125,8 +131,24 @@ function tokenMatches(actual: string, expected: string): boolean {
   return actualBytes.byteLength === expectedBytes.byteLength && timingSafeEqual(actualBytes, expectedBytes)
 }
 
-function cookieName(authority: string): string {
-  return COOKIE_PREFIX + encodeBase64Url(createHash('sha256').update(authority).digest())
+/**
+ * Canonicalize an instance label into the suffix that extends this instance's
+ * cookie names. An absent or blank label keeps the authority-only name every
+ * release before instance labels wrote, and any other spelling is refused so a
+ * typo cannot silently split one instance across two cookie names.
+ * @param label - raw configured instance label.
+ * @returns the canonical suffix, or undefined when this instance has none.
+ * @throws when the trimmed label matches neither an empty string nor `[a-z0-9-]{1,24}`.
+ */
+export function cookieSuffix(label: string | undefined): string | undefined {
+  const canonical = label?.trim() ?? ''
+  if (canonical === '') return undefined
+  if (!INSTANCE_LABEL_PATTERN.test(canonical)) {
+    throw new Error(
+      `host-authentication-token: instanceLabel ${JSON.stringify(label)} must match [a-z0-9-]{1,24}`,
+    )
+  }
+  return canonical
 }
 
 /** Split a Cookie header into name and value pairs without implementing general Cookie decoding. */
@@ -261,13 +283,16 @@ async function initializeSecret(credentials: CredentialProvider): Promise<Buffer
 export class BrowserAuth {
   private readonly launchToken: string
   private readonly maxAgeMilliseconds: number
+  private readonly cookieSuffix: string | undefined
 
   private constructor(
     processOwner: object,
     private readonly secret: Buffer,
     maxAgeDays: number,
+    instanceLabel: string | undefined,
   ) {
     this.launchToken = processLaunchToken(processOwner)
+    this.cookieSuffix = cookieSuffix(instanceLabel)
     this.maxAgeMilliseconds = maxAgeDays * DAY_MILLISECONDS
     if (!Number.isSafeInteger(this.maxAgeMilliseconds)
       || !Number.isSafeInteger(Date.now() + this.maxAgeMilliseconds)) {
@@ -281,14 +306,32 @@ export class BrowserAuth {
    * @param processOwner - root application context retaining one token across Token plugin reloads.
    * @param credentials - persistent credential provider for the Web profile.
    * @param maxAgeDays - positive absolute browser-cookie lifetime in days.
+   * @param instanceLabel - optional instance label appended to every cookie name this
+   * instance mints and reads, so instances sharing one authority cannot overwrite
+   * each other's session; blank or omitted keeps the authority-only name.
    * @returns initialized authentication owner with the process owner's launch token.
    */
   static async create(
     processOwner: object,
     credentials: CredentialProvider,
     maxAgeDays: number,
+    instanceLabel?: string,
   ): Promise<BrowserAuth> {
-    return new BrowserAuth(processOwner, await initializeSecret(credentials), maxAgeDays)
+    // Refuse an unusable label before creating the durable signing secret.
+    cookieSuffix(instanceLabel)
+    return new BrowserAuth(processOwner, await initializeSecret(credentials), maxAgeDays, instanceLabel)
+  }
+
+  /**
+   * Name the one cookie this instance mints and reads for an authority.
+   * The hash binds the name to the authority; the optional instance suffix keeps
+   * two instances behind the same authority apart in one cookie store.
+   * @param authority - request audience the cookie payload is bound to.
+   * @returns the cookie name, unchanged from releases without instance labels when none is configured.
+   */
+  private cookieName(authority: string): string {
+    const digest = encodeBase64Url(createHash('sha256').update(authority).digest())
+    return this.cookieSuffix === undefined ? COOKIE_PREFIX + digest : `${COOKIE_PREFIX}${digest}-${this.cookieSuffix}`
   }
 
   /**
@@ -334,7 +377,7 @@ export class BrowserAuth {
           issuedAt,
           expiresAt,
         }, this.secret)
-        const name = cookieName(authority)
+        const name = this.cookieName(authority)
         const minted = sessionCookie(name, value, expiresAt, Math.floor(this.maxAgeMilliseconds / 1000), secure)
         const superseded = supersededCookieNames(header(req.headers, 'cookie'), name)
           .map(other => sessionCookie(other, '', 0, 0, secure))
@@ -402,7 +445,7 @@ export class BrowserAuth {
       'location': './api/remote.mux',
       'referrer-policy': 'no-referrer',
       'set-cookie': sessionCookie(
-        cookieName(authority), value, expiresAt, Math.floor(this.maxAgeMilliseconds / 1000), secure,
+        this.cookieName(authority), value, expiresAt, Math.floor(this.maxAgeMilliseconds / 1000), secure,
       ),
     })
     res.end()
@@ -433,7 +476,7 @@ export class BrowserAuth {
     const authority = requestAudience(request.headers, secure)
     const rawCookie = header(request.headers, 'cookie')
     if (authority === undefined || rawCookie === undefined) return undefined
-    const value = cookieValue(rawCookie, cookieName(authority))
+    const value = cookieValue(rawCookie, this.cookieName(authority))
     if (value === undefined) return undefined
     const payload = decodeCookie(value, this.secret)
     if (payload === undefined || payload.authority !== authority) return undefined

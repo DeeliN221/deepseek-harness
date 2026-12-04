@@ -367,8 +367,8 @@ export class ClientSessions implements ISessions {
    * Read projections without starting migration; retry failed or migration-deferred reads.
    * @param sessionId - Session to inspect without opening its conversation.
    */
-  refreshProjections(sessionId: SessionId): Promise<void> {
-    return this.manager.refreshProjections(sessionId)
+  refreshProjections(sessionId: SessionId, signal?: AbortSignal): Promise<void> {
+    return this.manager.refreshProjections(sessionId, signal)
   }
 
   /**
@@ -696,9 +696,12 @@ export class ClientSessions implements ISessions {
             ...(projectionValues === undefined ? {} : { projectionValues }),
             ...(title === undefined ? {} : { title }),
           }
-        } else if (summary.displayTitle !== displayTitle || summary.projectionValues !== projectionValues) {
+        } else if (summary.origin !== 'subagent' || summary.parentId === undefined
+          || summary.displayTitle !== displayTitle || summary.projectionValues !== projectionValues) {
           byId[childId] = {
             ...summary,
+            parentId: summary.parentId ?? parentId as SessionId,
+            origin: 'subagent',
             displayTitle,
             ...(projectionValues === undefined ? {} : { projectionValues }),
           }

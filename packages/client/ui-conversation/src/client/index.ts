@@ -49,7 +49,7 @@ export type {
 } from './contract/conversation.ts'
 export { EMPTY_CONVERSATION_SNAPSHOT, conversationPhase } from './contract/snapshot.ts'
 export type {
-  ConversationPhase, ConversationSnapshot,
+  ConversationHistoryWindow, ConversationPhase, ConversationSnapshot,
 } from './contract/snapshot.ts'
 export type {
   AssistantBlock, AssistantMessageNode, AssistantProviderMetadataView, AssistantRequestConfig,
@@ -90,7 +90,7 @@ export type {
   ConversationContentInputProps, ConversationContentProps,
   ConversationInjected, ConversationSessionHeaderInjected, ConversationSessionHeaderSlotProps, ConversationShellInjected,
   ConversationSessionInjected, ConversationSessionSlotProps, ConversationSlotProps,
-  ConversationViewActionEntry, ConversationViewActionsOwnerProps, ConversationViewsProps,
+  ConversationViewsProps,
   ConversationWidthControlsInputProps, ConversationWidthControlsProps,
   ConversationStore, ConvViewOwnerProps, ConvViewProps, EmptyWorkspaceOwnerProps,
   HeroAgentPresetOwnerProps, HeroBrandMarkOwnerProps, HeroFrameOwnerProps, InputControlOwnerProps, InputPlaceholderOwnerProps, InputZone,
@@ -119,3 +119,5 @@ declare module '@deepseek-ai/cordis' {
 
 export type { TextInteractionDefinition, TextInteractionGesture, TextInteractionRequest, TextInteractionSurface, TextInteractionTrigger } from './contract/text-interaction.ts'
 export type { ConversationInteractionRegistry } from './conversation/interaction-registry.ts'
+
+export type { ModelMenuPaneRef, ModelMenuControls, ModelMenuOptions } from './contract/model-menu.ts'

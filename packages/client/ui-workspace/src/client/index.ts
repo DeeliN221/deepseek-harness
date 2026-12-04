@@ -176,7 +176,7 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     },
   })
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-workspace: dictionaries')
-  const shortcutControls = createWorkspaceShortcutControls()
+  const shortcutControls = createWorkspaceShortcutControls(uiWorkspace.searchHandler.dispatch)
 
   const searchSessions: WorkspaceBrowserInjected['searchSessions'] = async (query, signal) => {
     const result = await sessions.search(query, signal)
@@ -347,6 +347,23 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
       ? [{ id: 'delete', label: ctx.locale.bind(NS)('delete.workspace'), icon: { key: 'workspace.delete' }, danger: true, separatorBefore: true,
         run: () => { requestWorkspaceAction(workspaceId, displayTitle, 'delete') } }] : [],
   }), 'workspace: delete menu action')
+  // Presentation-only tuck: the Workspace record, its Sessions and logs stay.
+  ctx.effect(() => ctx.contextMenus.register({
+    id: 'workspace.tuck', target: 'workspace', order: 350,
+    resolve: ({ workspaceId }) => {
+      // The reader page that holds no workspace grant (a liveshare viewer) gets no
+      // local-presentation row either; the follow grant is the narrowest workspace
+      // capability every granting page carries.
+      let followable = false
+      try { followable = ctx.remoteAccess.source('workspace', workspaceId, 'workspace/follow').getSnapshot() } catch { followable = false }
+      if (!followable) return []
+      const hidden = viewInstance.getSnapshot().hiddenWorkspaceIds?.[String(workspaceId)] === true
+      const label = ctx.locale.bind(NS)(hidden ? 'menu.untuckWorkspace' : 'menu.tuckWorkspace')
+      return [{ id: hidden ? 'untuck' : 'tuck', label,
+        icon: { key: hidden ? 'workspace.archive' : 'workspace.unarchive' },
+        run: () => { viewInstance.actions.setWorkspaceHidden(String(workspaceId), !hidden) } }]
+    },
+  }), 'workspace: tuck menu action')
   const browserInjected = (): WorkspaceBrowserInjected => ({
     settleWorkspaceAction: () => { workspaceActionRequest.set(null) },
     // Explicit group actions keep their target; unscoped New Session inherits
@@ -369,6 +386,7 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     closeAddWorkspace: shortcutControls.closeAdd,
     setDirectoryBusy: shortcutControls.directoryBusy,
     hooks: { workspaceActionRequest, contextMenuOpener: ctx.contextMenus.opener, directoryFlow: browserFlowSource, hostInfo,
+      sidebarHiddenSessions: uiWorkspace.sidebarHiddenSessions,
       workspaceShortcuts: shortcutControls.state, shortcuts: ctx.shortcuts.catalog },
   })
   const pickerInjected = (directoryFlow: HostObservable<boolean>) => (): WorkspacePickerInjected => ({

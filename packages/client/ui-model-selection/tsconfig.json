@@ -67,6 +67,12 @@
     },
     {
       "path": "../../subagent/subagent"
+    },
+    {
+      "path": "../ui-workspace/tsconfig.client.json"
+    },
+    {
+      "path": "../ui-sidebar"
     }
   ]
 }

@@ -1697,6 +1697,14 @@ function pageOf(
     messages++
     if (messages >= maxMessages) {
       start = event.sourceEventSeqs === undefined ? i : Math.min(i, ...event.sourceEventSeqs)
+      // A page starts at a turn boundary: the enclosing turn stays whole so its
+      // user message never loses the reply it produced.
+      for (let back = start - 1; back >= 0; back--) {
+        if (log[back]?.type === 'turn/start') {
+          start = back
+          break
+        }
+      }
       break
     }
   }

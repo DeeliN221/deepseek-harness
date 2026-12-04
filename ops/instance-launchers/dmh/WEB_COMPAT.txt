@@ -1,0 +1,58 @@
+2026-11-10 NAS DSH console fixes
+Changes:
+- nas-gateway/authelia/configuration.yml server.buffers.read = 32768 (was default 4096).
+- service/run.py applies web_compat after seed_profile and sets DSH_SENTINEL_TRUSTED_ORIGIN from PUBLIC_URL.
+- service/web_compat.py adds crossorigin=use-credentials to frontend manifest links and narrowly permits configured HTTPS same-origin sentinel browser requests.
+- Existing cross-site rejection and Host/Origin matching are retained.
+- Runtime originals: index.html.before-nas-web-compat and index.js.before-nas-web-compat beside patched runtime files.
+- Startup patch reapplies after container recreation and rejects unexpected upstream source shapes.
+
+Backups:
+- /volume1/docker/dockge/nas-gateway/authelia/configuration.yml.before-console-fix-20261110-171104
+- /volume1/docker/dockge/dsh-nas/service/run.py.before-console-fix-20261110-171104
+
+Validation:
+- Authelia validate-config passed.
+- 12 sentinel access-control cases, manifest credentials/idempotency/shape checks passed.
+- Run tests: docker exec dsh-nas python3 ~/dsh/dmh/app/service/test_web_compat.py
+- Gateway URLs up to 6000 characters with 1500-byte synthetic cookie: 401 (expected unauthenticated), no 431.
+- Authenticated native index, manifest, sentinel state and session state: 200.
+- Cross-site and mismatched-Origin sentinel requests: 403.
+- All plugin resource URLs advertised in current index: 200, including 2795-character core batch.
+- dsh-nas and authelia-fixed healthy.
+- Full browser/SSO E2E not verified: temporary browser proxy validation failed; no rendered-UI pass claimed.
+
+Rollback:
+Restore both configuration backups, restore patched runtime files from their adjacent before-nas-web-compat backups, then restart authelia-fixed and dsh-nas.
+Do not restore session data or credentials. Future image updates should review/remove compatibility shim once upstream supports these behaviors.
+
+2026-11-10 dsh-memento settings compatibility overlay
+Changes:
+- service/web_compat.py gains patch_memento_client(): at every container start, after profile
+  seeding, it overlays ~/dsh/dmh/harness/memento-compat/client.js.compat1 onto the resolved profile
+  dsh-memento 0.5.30 client half (sha256 pinned: original f087420f... → patched 0737325f...).
+- Why: the memento client half is declared dsh.client.immediately and can apply before the
+  settings client plugin provides `configForms`; the old one-shot resolve cached the read-only
+  fallback forever, so Settings → dsh-memento showed "Read-only (settings service unavailable)"
+  with no fields and the floating-panel switch could not be operated. The overlay adds a
+  late-binding settings scope that listens for the host `internal/service` supply event.
+- The overlay only rewrites the client half; the memento host half, store, snapshot injection
+  and tools are untouched. No DSH upgrade, no image rebuild, no compose change.
+- Idempotent (marker createLateSettingsScope), keeps client.js.before-memento-compat backup,
+  and skips loudly when the upstream sha or the artifact checksum does not match (image upgrade
+  path). An overlay failure never blocks container startup.
+Artifact (host): /volume1/docker/dockge/dsh-nas/data/dsh/memento-compat/
+  client.js.compat1, client.js.original-0.5.30, BUILDINFO.md, SHA256SUMS,
+  0001-fix-client-late-settings-seam.patch, dsh-memento-0.5.30-compat1.tgz
+Source commit: dsh-memento fix/late-settings-seam 002135b (baseline v0.5.30 93c6537).
+Validation:
+- docker exec -e PYTHONDONTWRITEBYTECODE=1 dsh-nas python3 ~/dsh/dmh/app/service/test_web_compat.py
+  → sentinel/manifest cases unchanged; memento shape guard, idempotency, full patch PASS.
+- Mac local DSH 0.2.2-rc.1 web with the patched client: settings card editable, panel toggle
+  save round-trip, panel hidden at panel.enabled=false; repo tests 208 pass, tsc client pass.
+Rollback:
+1. Restore service/web_compat.py from service/web_compat.py.bak-memento-20261110-185353
+   (and test_web_compat.py from its bak file).
+2. rm -rf /volume1/docker/dockge/dsh-nas/data/dsh/memento-compat
+3. docker restart dsh-nas (one service start). The startup overlay is then a no-op and the
+   container-local client.js.before-memento-compat backup is recreated on demand only.

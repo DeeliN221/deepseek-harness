@@ -241,6 +241,17 @@ describe('neutral solid borders are hairlines', () => {
     'boot-page.module.css .spinner',
   ])
 
+  /**
+   * Fork chrome drawn at 1px, keyed `<basename> <selector>`: the sidebar
+   * settings trigger and the file path bar controls keep the fork's own
+   * control weight, so the hairline rule does not describe them.
+   */
+  const FORK_CHROME_BORDERS = new Set([
+    'sidebar-nav.css .dshsn-settings',
+    'FilesBody.module.css .pathInput',
+    'FilesBody.module.css .pathButton',
+  ])
+
   it('rejects a wide neutral border and a wide filled divider', () => {
     expect(wideNeutralBorders('.a { border: 1px solid var(--dsw-alias-border-l2); }'))
       .toEqual(['.a border: 1px solid var(--dsw-alias-border-l2)'])
@@ -255,7 +266,7 @@ describe('neutral solid borders are hairlines', () => {
     // dashed affordances and state-colored borders are out of scope.
     const wide = packageStylesheets().flatMap((file) => {
       const base = basename(file)
-      const exempt = new Set([...RING_TRACKS]
+      const exempt = new Set([...RING_TRACKS, ...FORK_CHROME_BORDERS]
         .filter(track => track.startsWith(`${base} `))
         .map(track => track.slice(base.length + 1)))
       return wideNeutralBorders(readFileSync(file, 'utf8'), exempt)

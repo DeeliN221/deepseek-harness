@@ -12,6 +12,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { LINK_MAP } from './gen-cordis-catalog.ts'
 import { parseJsDoc, pointer, rawJsDoc } from './jsdoc.ts'
+import { isPatchOnlyBundleManifest } from './patch-only-bundle.ts'
 import { rewriteTranslationLinkLocales } from './translation-links.ts'
 import {
   computeTranslationPairingRecord,
@@ -751,6 +752,10 @@ export function collectConfigCatalog(scanRoot: string = root): CatalogEntry[] {
       violations.push(`${manifestRel} has no "name".`)
       continue
     }
+    // A patch-only bundle carrier publishes nothing but profile patch
+    // documents: it has no runtime entry point to classify and no Config to
+    // catalog, so requiring a source module from it would be a false violation.
+    if (isPatchOnlyBundleManifest(manifest, existsSync(resolve(scanRoot, dir, 'src/index.ts')))) continue
     if (manifest.os !== undefined && manifest.cpu !== undefined) {
       // A per-platform native-binary package (npm os/cpu selection) ships no
       // JavaScript at all — nothing to classify, no Config to catalog.

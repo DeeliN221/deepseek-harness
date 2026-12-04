@@ -5,7 +5,8 @@
  * - WorkspaceBrowser fills the sidebar shell's `sidebar.workspaces` hole —
  *   the whole browsing region (section header, search, grouped/flat session
  *   list, workspace dialogs). It registers this package's viewing store and
- *   consumes the shell's two-fact owner share (wide / expandSidebar).
+ *   consumes the shell's owner share (wide / expandSidebar, plus the optional
+ *   headerLeading control the shell floats into the section header).
  * - WorkspacePicker fills the conversation empty-state hole (menu + error
  *   dialog shared with the browser).
  * - The `workspace.picker` Factory renders the same picker for other
@@ -290,6 +291,7 @@ export type WorkspaceBrowserInjected = {
      * saw. Select the field the surface needs (`info => info.home`).
      */
     hostInfo: HostObservable<RemoteHostFacts>
+    sidebarHiddenSessions: HostObservable<import('../sidebar-visibility.ts').SidebarPolicy>
     workspaceShortcuts: HostObservable<WorkspaceShortcutState>
     shortcuts: HostObservable<readonly ShortcutCatalogEntry[]>
   }

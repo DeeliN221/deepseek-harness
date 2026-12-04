@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { INPUT_MODALITY, INPUT_MODALITY_ATTRIBUTE } from '../../ui-primitives/src/client/input-modality.ts'
+import { isForkChromeSheet } from './fork-chrome.ts'
 import { packageStylesheets, parseRules, varReferences } from './stylesheet-scan.ts'
 
 const ACCENT = '--dsw-alias-state-business-primary'
@@ -62,7 +63,7 @@ describe('focus styles', () => {
   })
 
   it('uses the shared ring color throughout a non-empty client stylesheet corpus', () => {
-    const files = packageStylesheets().filter(file => file.includes('/packages/client/'))
+    const files = packageStylesheets().filter(file => file.includes('/packages/client/') && !isForkChromeSheet(file))
     expect(files.length).toBeGreaterThan(0)
     const failures = files.flatMap(file => ringColorViolations(readFileSync(file, 'utf8')).map(value => `${file}: ${value}`))
     expect(failures).toEqual([])

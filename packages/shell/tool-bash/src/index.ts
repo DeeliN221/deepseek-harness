@@ -210,8 +210,8 @@ function canonicalBashResult(result: ShellRunResult, cwd: string) {
 }
 
 /** The structured abort the foreground paths throw when the caller cancels the call. */
-function toolAborted(): HarnessError {
-  const error = new HarnessError('tool call aborted', TOOL_ABORTED)
+function toolAborted(warning?: string): HarnessError {
+  const error = new HarnessError(warning === undefined ? 'tool call aborted' : `tool call aborted\n[warning: ${warning}]`, TOOL_ABORTED)
   error.name = 'AbortError'
   return error
 }
@@ -340,6 +340,15 @@ export function apply(ctx: Context, config: Config = {}): void {
     const waitOnJob = async (registry: JobRegistry, attached: StartedJob, exec: ToolExecution, spec: ShellExecSpec) => {
       const owner = exec.agent?.id
       const timeoutMs = spec.timeoutMs
+      let cleanupWarning: string | undefined
+      const removeForeground = async () => {
+        try {
+          await registry.removeForeground(attached.id, owner)
+        } catch (error: unknown) {
+          cleanupWarning = `callback withdrawal for job ${attached.id} was not durably confirmed: ${String(error)}`
+          ctx.logger.warn(cleanupWarning)
+        }
+      }
       /**
        * Stop the job on this call's own account and stay on it until it
        * settles, so the settlement is `awaited` and no completion notice
@@ -349,7 +358,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       const stop = async (reason: string): Promise<JobView> => {
         registry.kill(attached.id, owner, reason)
         const settled = await registry.wait(attached.id, timeoutMs, owner)
-        if (settled.status !== 'running' && settled.status !== 'stopping') registry.remove(attached.id, owner)
+        if (settled.status !== 'running' && settled.status !== 'stopping') await removeForeground()
         return settled
       }
       let view: JobView
@@ -360,7 +369,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         // abort: the model's call is over, so the command goes with it, as
         // under the deadline kill.
         await stop('tool call aborted')
-        throw toolAborted()
+        throw toolAborted(cleanupWarning)
       }
       if ((view.status === 'running' || view.status === 'stopping') && attached.process() === undefined) {
         // The wait expired while preparation still ran: nothing is running
@@ -375,6 +384,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           timedOut: true,
           aborted: false,
           timeoutMs,
+          ...(cleanupWarning === undefined ? {} : { cleanupWarning }),
           stdout: { text: '', truncated: false },
           stderr: { text: '', truncated: false },
           ...spec.sandboxPolicy !== undefined ? { sandbox: { mode: spec.sandboxPolicy.mode, denied: false } } : {},
@@ -398,18 +408,30 @@ export function apply(ctx: Context, config: Config = {}): void {
       // Settled while the call waited: the model never saw the id, so the
       // record leaves the registry with this result. The process handle keeps
       // the split streams and classification the foreground result needs.
-      registry.remove(attached.id, owner)
+      await removeForeground()
       const process = attached.process()
       // No process was published: the starter failed before the spawn. The
       // original error keeps its class and code, exactly as the foreground
       // projection would have rejected; a kill before the spawn has only its detail.
       if (process === undefined) {
         const failure = attached.failure()
-        throw failure === undefined ? new Error(view.detail) : launchFailure(failure.error, exec.signal)
+        const error = failure === undefined ? new Error(view.detail) : launchFailure(failure.error, exec.signal)
+        if (cleanupWarning !== undefined) {
+          if (error instanceof Error) error.message += `\n[warning: ${cleanupWarning}]`
+          else throw new Error(`${String(error)}\n[warning: ${cleanupWarning}]`, { cause: error })
+        }
+        throw error
       }
-      const result = await process.result().catch((error: unknown) => { throw launchFailure(error, exec.signal) })
+      const result = await process.result().catch((error: unknown) => {
+        const failure = launchFailure(error, exec.signal)
+        if (cleanupWarning !== undefined) {
+          if (failure instanceof Error) failure.message += `\n[warning: ${cleanupWarning}]`
+          else throw new Error(`${String(failure)}\n[warning: ${cleanupWarning}]`, { cause: failure })
+        }
+        throw failure
+      })
       const stopped = attached.stopped()
-      return { kind: 'foreground' as const, ...canonicalBashResult(result, spec.workdir), ...stopped !== undefined ? { stopped } : {} }
+      return { kind: 'foreground' as const, ...canonicalBashResult(result, spec.workdir), ...stopped !== undefined ? { stopped } : {}, ...cleanupWarning === undefined ? {} : { cleanupWarning } }
     }
     return defineTool({
       name: 'bash',
@@ -476,6 +498,7 @@ export function apply(ctx: Context, config: Config = {}): void {
                 timedOut: { type: 'boolean', required: true },
                 aborted: { type: 'boolean', required: true },
                 stopped: { type: 'string' },
+                cleanupWarning: { type: 'string' },
                 timeoutMs: { type: 'number', required: true },
                 stdout: {
                   type: 'object',
@@ -517,7 +540,7 @@ export function apply(ctx: Context, config: Config = {}): void {
             ? `started background job ${value.jobId}`
             : value.kind === 'promoted'
               ? renderPromoted(value)
-              : renderResult(value as { kind: 'foreground' } & ShellRunResult, escalationModes),
+              : `${renderResult(value as { kind: 'foreground' } & ShellRunResult, escalationModes)}${value.cleanupWarning === undefined ? '' : `\n[warning: ${value.cleanupWarning}]`}`,
         }],
         presentationMeta: (_args, value) => ({ cwd: value.cwd }),
       },

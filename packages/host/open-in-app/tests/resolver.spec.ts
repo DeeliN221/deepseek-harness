@@ -19,6 +19,14 @@ import {
 
 const TIMEOUT_MS = 5_000
 
+// Hermetic kernel facts: `canOpenNativePath` falls back to the real release to
+// tell WSL from desktop Linux, so a WSL Host would admit `requiresDesktop`
+// entries without a DISPLAY.
+vi.mock('node:os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:os')>()
+  return { ...actual, release: () => '6.8.0-generic' }
+})
+
 const roots: string[] = []
 
 afterEach(async () => {

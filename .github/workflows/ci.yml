@@ -38,6 +38,13 @@ jobs:
         with:
           persist-credentials: false
           path: publisher-isolated
+      # A reused self-hosted workspace keeps the root node_modules from the
+      # previous job. The isolation proof below resolves modules from
+      # publisher-isolated/ upward, so that leftover makes vite/electron look
+      # installed and fails the "vite must not be installed" assertion. Drop it
+      # before the proof; the next job reinstalls its own tree.
+      - name: Clear workspace-root node_modules left by a previous job
+        run: rm -rf "$GITHUB_WORKSPACE/node_modules"
       - uses: actions/setup-node@v7.0.0
         with:
           node-version: '^24.22.3'

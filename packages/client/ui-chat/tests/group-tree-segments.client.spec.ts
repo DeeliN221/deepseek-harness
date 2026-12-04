@@ -38,11 +38,12 @@ describe('Chat group tree', () => {
     const segments = new GroupTreeSegments('exchange')
     const order = [1, 2, 3, 4, 5]
     expect(segments.inLatest(1)).toBe(false)
-    expect(segments.settle(order)).toEqual(order)
-    expect(members(segments, order)).toEqual(order)
+    // No loaded opening row means no latest segment: rolled-in history pages fold.
+    expect(segments.settle(order)).toEqual([])
+    expect(members(segments, order)).toEqual([])
 
     segments.track(undefined, node('a', 2, 'exchange'))
-    expect(segments.settle(order)).toEqual([1])
+    expect(segments.settle(order)).toEqual(order)
     expect(members(segments, order)).toEqual([2, 3, 4, 5])
     expect(segments.settle(order)).toEqual([])
 
@@ -75,8 +76,9 @@ describe('Chat group tree', () => {
     expect(members(segments, order)).toEqual([3])
 
     segments.track(twin, { ...twin, location: { kind: 'session' } })
-    expect(segments.settle(order)).toEqual([1, 2])
-    expect(members(segments, order)).toEqual(order)
+    // The last opening row left: nothing is latest until a new exchange opens.
+    expect(segments.settle(order)).toEqual([1, 2, 3])
+    expect(members(segments, order)).toEqual([])
   })
 
   it('falls back to the latest remaining opening Turn whatever order the openings arrived in', () => {

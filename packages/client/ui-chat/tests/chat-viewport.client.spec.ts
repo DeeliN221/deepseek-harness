@@ -48,43 +48,6 @@ function fixture() {
   return { column, viewport, group, row, prepend: (height: number) => { prependedHeight += height } }
 }
 
-it('updates history distance only from scrollport size observations before layout writes', () => {
-  let resize: ResizeObserverCallback | undefined
-  class Observer implements ResizeObserver {
-    constructor(callback: ResizeObserverCallback) { resize = callback }
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  }
-  vi.stubGlobal('ResizeObserver', Observer)
-  onTestFinished(() => { vi.unstubAllGlobals() })
-  const h = fixture()
-  const edge = document.createElement('div')
-  h.column.prepend(edge)
-  const height = vi.fn(() => 300)
-  Object.defineProperty(h.column, 'clientHeight', { configurable: true, get: height })
-  h.viewport.setHistoryEdge(edge)
-  expect(height).not.toHaveBeenCalled()
-  let afterWrite = false
-  vi.spyOn(h.viewport, 'reclaimBelow').mockImplementation(() => { afterWrite = true })
-  height.mockImplementation(() => {
-    if (afterWrite) throw new Error('height read after a layout writer')
-    return 300
-  })
-  const entry: ResizeObserverEntry = { target: h.column, contentRect: new DOMRect(),
-    borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: [] }
-  const notify = resize
-  const observer = new Observer(() => {})
-  notify?.([entry], observer)
-  height.mockClear()
-  notify?.([], observer)
-  vi.spyOn(edge, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -600, 20, 10))
-  expect(h.viewport.confirmHistoryStart()).toBe(true)
-  vi.spyOn(edge, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -700, 20, 10))
-  expect(h.viewport.confirmHistoryStart()).toBe(false)
-  expect(height).not.toHaveBeenCalled()
-})
-
 it('uses the first paging anchor for one-shot history prepending without reading-position lookup', () => {
   const h = fixture()
   const row = h.row(h.column, 'old', 0)

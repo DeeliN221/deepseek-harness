@@ -26,7 +26,8 @@ afterEach(async () => {
 })
 
 function stubAgent(session: Session): Agent {
-  return { id: session.id, session, status: 'idle' } as unknown as Agent
+  // Setup reads `options.execution` to skip preset mounting for acp.
+  return { id: session.id, session, status: 'idle', options: {} } as unknown as Agent
 }
 
 /** A stored Session the persistence double serves until an Agent resumes it. */

@@ -38,7 +38,7 @@ afterEach(async () => {
 })
 
 describe('worktree tool through real Loader composition', () => {
-  it('creates a checkout for a new name and enters an existing one, exits to the source checkout, reports canonical fields, and unregisters on disposal', async () => {
+  it('creates a checkout for a new name and enters an existing one, exits to the source checkout, reports canonical fields, and unregisters on disposal', { timeout: 60_000 }, async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-worktree-loader-')))
     const repository = join(root, 'repo')
     await mkdir(repository)

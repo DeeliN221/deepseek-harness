@@ -63,7 +63,7 @@ function standInAgent(id: SessionId, cwd: string): Omit<Agent, 'ctx'> {
     session,
     inbox: {
       nextTurn: [], nextStep: [], clear: unsupported, append: unsupported,
-      prepend: unsupported, replace: unsupported, remove: unsupported, splice: unsupported,
+      prepend: unsupported, replace: unsupported, remove: unsupported, splice: unsupported, restoreInterrupted: unsupported,
     },
     status: 'idle',
     send: () => {},
