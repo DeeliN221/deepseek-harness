@@ -14,7 +14,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as deliverables from '../src/index.ts'
 import {
   changedFileUrl, changesDiffUrl, changesSummaryUrl, CHANGES_DIFF_PATH, CHANGES_OPEN_PATH, CHANGED_FILES_PATH, isChangedFile, isChangesDiff,
-  isChangesEvent, isChangesSummary,
+  isChangesEvent, isChangesSummary, isPendingChanges, isPendingFile, isPendingRestoreOutcome, PENDING_ACCEPT_PATH, PENDING_ACKNOWLEDGE_PATH,
+  PENDING_CHANGES_PATH, PENDING_DIFF_PATH, PENDING_RESTORE_PATH, pendingAcceptUrl, pendingAcknowledgeUrl, pendingChangesUrl, pendingDiffUrl,
+  pendingRestoreUrl,
 } from '../src/changes.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
@@ -67,7 +69,21 @@ async function fixture() {
   }
   const diff = vi.fn(async (sessionId: SessionId, seq: number, index: number, _signal: AbortSignal) =>
     sessionId === 'owner' && seq === 9 && index === 0 ? comparison : undefined)
-  ctx.provide('workspaceChanges', { summary, diff })
+  const pendingData = {
+    turns: [1, 2],
+    files: [
+      { path: 'src/lib/a.ts', display: 'src/lib/a.ts', status: 'deleted' }, { path: 'src/b.ts', display: 'src/b.ts', status: 'modified' },
+    ],
+  }
+  const pending = vi.fn((sessionId: SessionId) => sessionId === 'owner' ? pendingData : undefined)
+  const pendingDiff = vi.fn(async (sessionId: SessionId, index: number, _signal: AbortSignal) =>
+    sessionId === 'owner' && index === 0 ? comparison : undefined)
+  const acknowledge = vi.fn((sessionId: SessionId) => sessionId === 'owner')
+  const acceptPending = vi.fn((sessionId: SessionId, paths?: readonly string[]) => sessionId === 'owner' ? paths?.length ?? 0 : 0)
+  const restoreOutcome = { restored: ['src/b.ts'], kept: [], unsupported: [] }
+  const restorePending = vi.fn(async (sessionId: SessionId, _indexes: readonly number[] | undefined,
+    _options: { force?: boolean }, _signal: AbortSignal) => sessionId === 'owner' ? restoreOutcome : undefined)
+  ctx.provide('workspaceChanges', { summary, diff, pending, pendingDiff, acknowledge, acceptPending, restorePending })
   const opener = vi.fn(async (_request: { path: string; action?: 'reveal' }, _signal: AbortSignal) => ({ opened: true as const }))
   const applications = vi.fn(async () => [{ id: 'player', name: 'Player', default: true, icon: null }])
   ctx.provide('sessionController', { workspacePathApplications: applications, openWorkspacePath: opener, workspaceDesktop: () => ({ name: 'desktop', available: true, fileManager: 'finder' }) } as never)
@@ -78,9 +94,15 @@ async function fixture() {
   const open = (query = '?sessionId=owner&seq=9&index=0') => handler.fetch(new Request(`http://localhost${CHANGES_OPEN_PATH}${query}`, { method: 'POST' }), connection.browserPeer)
   const read = (query = '?sessionId=owner&seq=9') => handler.fetch(new Request(`http://localhost${CHANGED_FILES_PATH}${query}`), connection.browserPeer)
   const compare = (query = '?sessionId=owner&seq=9&index=0') => handler.fetch(new Request(`http://localhost${CHANGES_DIFF_PATH}${query}`), connection.browserPeer)
+  const readPending = (query = '?sessionId=owner') => handler.fetch(new Request(`http://localhost${PENDING_CHANGES_PATH}${query}`), connection.browserPeer)
+  const comparePending = (query = '?sessionId=owner&index=0') => handler.fetch(new Request(`http://localhost${PENDING_DIFF_PATH}${query}`), connection.browserPeer)
+  const acknowledgePending = (query = '?sessionId=owner') => handler.fetch(new Request(`http://localhost${PENDING_ACKNOWLEDGE_PATH}${query}`, { method: 'POST' }), connection.browserPeer)
+  const acceptFiles = (query = '?sessionId=owner&path=src%2Fb.ts') => handler.fetch(new Request(`http://localhost${PENDING_ACCEPT_PATH}${query}`, { method: 'POST' }), connection.browserPeer)
+  const restoreFiles = (query = '?sessionId=owner&index=0') => handler.fetch(new Request(`http://localhost${PENDING_RESTORE_PATH}${query}`, { method: 'POST' }), connection.browserPeer)
   return {
     browserPeer: connection.browserPeer, handler, applications, root, cwd, ctx, data, readEvent, open, read, compare, comparison, diff,
-    opener, outside, summary,
+    opener, outside, summary, pendingData, readPending, comparePending, acknowledgePending, acknowledge, acceptFiles, restoreFiles,
+    restoreOutcome, acceptPending, restorePending,
   }
 }
 
@@ -136,6 +158,61 @@ describe('change comparison route', () => {
     expect(isChangesDiff({ ...text, hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 0, lines: ['x'] }] })).toBe(false)
     expect(isChangesDiff({ ...text, hunks: [null] })).toBe(false)
     expect(isChangesDiff(null)).toBe(false)
+  })
+})
+
+describe('pending changes routes', () => {
+  it('serves the accumulated list and its comparisons, and acknowledges the Session', async () => {
+    const { readPending, comparePending, acknowledgePending, pendingData, comparison, acknowledge } = await fixture()
+    expect(pendingChangesUrl(brandString<SessionId>('owner'))).toBe('api/changes.pending?sessionId=owner')
+    expect(pendingDiffUrl(brandString<SessionId>('owner'), 0)).toBe('api/changes.pending.diff?sessionId=owner&index=0')
+    expect(pendingAcknowledgeUrl(brandString<SessionId>('owner'))).toBe('api/changes.acknowledge?sessionId=owner')
+    const listed = await readPending()
+    expect(listed.status).toBe(200)
+    expect(await listed.json()).toEqual(pendingData)
+    expect((await readPending('?sessionId=other')).status).toBe(404)
+    expect((await readPending('')).status).toBe(400)
+    const compared = await comparePending()
+    expect(compared.status).toBe(200)
+    expect(await compared.json()).toEqual(comparison)
+    expect((await comparePending('?sessionId=owner&index=9')).status).toBe(404)
+    expect((await comparePending('?sessionId=owner&index=x')).status).toBe(400)
+    const acknowledged = await acknowledgePending()
+    expect(acknowledged.status).toBe(200)
+    expect(await acknowledged.json()).toEqual({ acknowledged: true })
+    expect(acknowledge).toHaveBeenCalledWith('owner')
+    expect(await (await acknowledgePending('?sessionId=other')).json()).toEqual({ acknowledged: false })
+    expect((await acknowledgePending('')).status).toBe(400)
+  })
+
+  it('accepts named pending files and restores them through the pending routes', async () => {
+    const { acceptFiles, restoreFiles, restoreOutcome, acceptPending } = await fixture()
+    expect(pendingAcceptUrl(brandString<SessionId>('owner'), ['src/b.ts'])).toBe('api/changes.pending.accept?sessionId=owner&path=src%2Fb.ts')
+    expect(pendingRestoreUrl(brandString<SessionId>('owner'), [0], true)).toBe('api/changes.pending.restore?sessionId=owner&index=0&force=1')
+    const accepted = await acceptFiles()
+    expect(accepted.status).toBe(200)
+    expect(await accepted.json()).toEqual({ accepted: 1 })
+    expect(acceptPending).toHaveBeenCalledWith('owner', ['src/b.ts'])
+    expect((await acceptFiles('?sessionId=owner')).status).toBe(200)
+    expect((await acceptFiles('')).status).toBe(400)
+    const restored = await restoreFiles()
+    expect(restored.status).toBe(200)
+    expect(await restored.json()).toEqual(restoreOutcome)
+    expect((await restoreFiles('?sessionId=other&index=0')).status).toBe(404)
+    expect((await restoreFiles('?sessionId=owner&index=x')).status).toBe(400)
+    expect((await restoreFiles('')).status).toBe(400)
+  })
+
+  it('validates served pending lists and files', () => {
+    expect(isPendingFile({ path: 'a', display: 'a', status: 'added' })).toBe(true)
+    expect(isPendingFile({ path: 'a', display: 'a' })).toBe(false)
+    expect(isPendingFile({ path: '', display: 'a' })).toBe(false)
+    expect(isPendingChanges({ turns: [1], files: [] })).toBe(true)
+    expect(isPendingChanges({ turns: [], files: [] })).toBe(false)
+    expect(isPendingChanges({ turns: [0], files: [] })).toBe(false)
+    expect(isPendingChanges({ turns: [1], files: [{ path: 'a' }] })).toBe(false)
+    expect(isPendingRestoreOutcome({ restored: ['a'], kept: [], unsupported: [] })).toBe(true)
+    expect(isPendingRestoreOutcome({ restored: ['a'], kept: 1, unsupported: [] })).toBe(false)
   })
 })
 

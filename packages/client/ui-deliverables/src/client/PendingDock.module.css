@@ -1,0 +1,27 @@
+/** The accumulated review docked above the composer: a bar plus its collapsible file tree. */
+.dock { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-card-fill); font-size: var(--dsw-font-xs-13); }
+.tree { border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-1); padding: 6px; }
+.title { color: var(--dsw-alias-label-primary); font-weight: 600; }
+.meta { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.grow { flex: 1; }
+.chevron { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: none; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.dirRow, .fileRow { display: flex; align-items: center; gap: 6px; border-radius: var(--dsw-radius-sm); }
+.fileRow { cursor: pointer; padding-top: 2px; padding-bottom: 2px; }
+@media (hover: hover) {
+  .fileRow:hover { background: var(--dsw-alias-interactive-bg-hover); }
+}
+.fileRowSelected { display: flex; align-items: center; gap: 6px; border-radius: var(--dsw-radius-sm); cursor: pointer; padding-top: 2px; padding-bottom: 2px; background: var(--dsw-alias-card-fill-hover); }
+.dirIcon, .fileIcon { display: inline-flex; align-items: center; color: var(--dsw-alias-label-secondary); }
+.dirName { border: none; background: transparent; padding: 2px 0; color: var(--dsw-alias-label-secondary); font: inherit; cursor: pointer; }
+.count { color: var(--dsw-alias-label-tertiary); font-size: 11px; }
+.spacer { width: 18px; }
+.fileName { color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-markdown-code-block); font-size: 12.5px; }
+.badge { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: var(--dsw-radius-xs); font-size: 10px; font-weight: 700; }
+.added { color: var(--dsw-alias-state-success-primary); background: var(--dsw-alias-file-diff-added-bg); }
+.deleted { color: var(--dsw-alias-state-error-primary); background: var(--dsw-alias-file-diff-deleted-bg); }
+.moved { color: var(--dsw-alias-link); background: var(--dsw-alias-card-tile-fill); }
+.modified { color: var(--dsw-alias-state-business-primary); background: var(--dsw-alias-card-tile-fill); }
+.acceptButton, .revertButton { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: var(--dsw-radius-sm); border: 0.5px solid var(--dsw-alias-border-l2); background: transparent; cursor: pointer; }
+.acceptButton { color: var(--dsw-alias-state-success-primary); }
+.revertButton { color: var(--dsw-alias-state-error-primary); }

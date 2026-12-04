@@ -1,15 +1,18 @@
 /** Per-Session turn recorder: snapshots, captures around file-tool edits, the turn-end diff, and the records kept until disposal. */
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { captureFile, sameCapture, type Capture } from './capture.ts'
 import { compareText } from './compare.ts'
 import {
-  blobText, diffTrees, gitlinkPaths, ignoredPaths, locateGitWorkspace, snapshotTree, treeBlob, type GitRunner, type GitWorkspace,
+  blobText, diffChanges, diffTrees, gitlinkPaths, ignoredPaths, locateGitWorkspace, snapshotTree, treeBlob,
+  type GitRunner, type GitWorkspace,
 } from './git.ts'
 import { canonicalPath, compareDisplay, displayPathOf, durablePathOf, isInside, isTemporaryPath, temporaryRoots, toPosix } from './paths.ts'
-import type { WorkspaceChangedFile, WorkspaceChangesSummary, WorkspaceFileDiff } from './types.ts'
+import type {
+  WorkspaceChangedFile, WorkspaceChangesSummary, WorkspaceFileDiff, WorkspacePendingChanges, WorkspacePendingFile, WorkspaceRestoreResult,
+} from './types.ts'
 
 /** Facts shared by every recorder of one plugin instance. */
 export interface RecorderEnvironment {
@@ -60,10 +63,37 @@ type FileSources =
   | { refusal: 'binary' | 'oversized' }
   | { refusal?: undefined; before: ContentSource; after: ContentSource }
 
+/** How one turn changed a path: the file-level fact the accumulated review reports, apart from its line counts. */
+type TurnChange = 'added' | 'deleted' | 'modified' | 'moved'
+
 /** A served summary with the content sources of its listed files, index-aligned with `summary.files`. */
 interface TurnRecord {
   summary: WorkspaceChangesSummary
   sources: FileSources[]
+  /** Absolute paths the listed files are restored to, index-aligned with `summary.files`. */
+  absolute: string[]
+  /** How this turn changed each listed file, index-aligned with `summary.files`. */
+  status: TurnChange[]
+}
+
+/** One file of the accumulated list: its two sides, the path it is restored to, and the last record that changed it. */
+interface PendingEntry {
+  file: WorkspacePendingFile
+  sources: FileSources
+  absolute: string
+  /** Sequence of the latest record that changed this path, which is what accepting it covers. */
+  acceptedThrough: number
+}
+
+/** One path during a merge of the records since the last acknowledgement, with its first and latest change. */
+interface MergedFile {
+  file: WorkspaceChangedFile
+  sources: FileSources
+  absolute: string
+  first: TurnChange
+  latest: TurnChange
+  /** Sequence of the latest record that changed the path. */
+  seq: number
 }
 
 /** Everything one turn accumulates; a new turn gets a new object so queued work for an older turn keeps its own. */
@@ -93,8 +123,13 @@ function freshState(turn: number, cwd: string): TurnState {
   }
 }
 
-/** A listed file with the sources of its two sides. */
-interface Listed { file: WorkspaceChangedFile; sources: FileSources }
+/** A listed file with the sources of its two sides, the path it is restored to, and how the turn changed it. */
+interface Listed {
+  absolute: string
+  file: WorkspaceChangedFile
+  sources: FileSources
+  status: TurnChange
+}
 
 /** A snapshot side larger than the byte cap. */
 const OVERSIZED = Symbol('oversized')
@@ -125,6 +160,12 @@ export class TurnRecorder {
   private scratch: Promise<string> | undefined
   /** Records by the sequence of the event that announced them. */
   private readonly records = new Map<number, TurnRecord>()
+  /** Sequence of the latest acknowledged record; earlier records count as reviewed. */
+  private ackedSeq = -1
+  /** The merged list the latest `pending()` built, which `pendingDiff` and the per-file writes index. */
+  private pendingEntries: Array<PendingEntry> = []
+  /** Sequence of the latest accepted record per path, so an accepted change stays accepted until a later turn touches the path. */
+  private readonly accepted = new Map<string, number>()
   private readonly lifetime = new AbortController()
 
   constructor(
@@ -257,6 +298,172 @@ export class TurnRecorder {
   }
 
   /**
+   * Write a recorded turn's turn-start content back for the listed files it changed.
+   * @param seq - the announcing event's sequence number.
+   * @param indexes - indexes in the summary's `files` to restore, or every listed file when omitted.
+   * @param options - `force` restores files that changed after the turn ended.
+   * @param signal - cancels the writes between files.
+   * @returns what each selected file's restore did, or undefined for an unknown sequence, no selected file, or once disposed.
+   */
+  async restore(
+    seq: number, indexes: readonly number[] | undefined, options: { force?: boolean }, signal: AbortSignal,
+  ): Promise<WorkspaceRestoreResult | undefined> {
+    const record = this.records.get(seq)
+    if (record === undefined) return undefined
+    const selected = indexes ?? record.summary.files.map((_, index) => index)
+    if (selected.length === 0) return undefined
+    let outcome: WorkspaceRestoreResult | undefined
+    // Restoring waits for queued snapshots and captures, and a record never overtakes a restore.
+    await this.enqueue(async (lifetime) => {
+      const combined = AbortSignal.any([signal, lifetime])
+      outcome = { restored: [], kept: [], unsupported: [] }
+      for (const index of selected) {
+        const file = record.summary.files[index]
+        const sources = record.sources[index]
+        const absolute = record.absolute[index]
+        if (file === undefined || sources === undefined || absolute === undefined) continue
+        await this.restoreOne({ file, sources, absolute }, options, combined, outcome)
+      }
+    })
+    return outcome
+  }
+
+  /**
+   * The Session's un-acknowledged changes, merged by path across every turn recorded since the last acknowledgement.
+   * @returns the accumulated changes, or undefined when nothing is pending.
+   */
+  pending(): WorkspacePendingChanges | undefined {
+    const entries = [...this.records.entries()].filter(([seq]) => seq > this.ackedSeq).sort((a, b) => a[0] - b[0])
+    if (entries.length === 0) {
+      this.pendingEntries = []
+      return undefined
+    }
+    const merged = new Map<string, MergedFile>()
+    const turns: number[] = []
+    for (const [seq, record] of entries) {
+      turns.push(record.summary.turn)
+      record.summary.files.forEach((file, index) => {
+        const sources = record.sources[index]
+        const absolute = record.absolute[index]
+        if (sources === undefined || absolute === undefined) return
+        // An accepted path stays accepted until a later turn changes it again.
+        if (seq <= (this.accepted.get(file.path) ?? -1)) return
+        const status = record.status[index] ?? 'modified'
+        const existing = merged.get(file.path)
+        if (existing === undefined) {
+          merged.set(file.path, { file, sources, absolute, first: status, latest: status, seq })
+          return
+        }
+        existing.latest = status
+        existing.seq = seq
+        // The earliest sighting keeps its baseline; the latest recorded side is what the file holds now.
+        if (existing.sources.refusal === undefined && sources.refusal === undefined) {
+          existing.sources = { before: existing.sources.before, after: sources.after }
+        } else {
+          existing.sources = { refusal: existing.sources.refusal ?? sources.refusal ?? 'binary' }
+        }
+      })
+    }
+    const kept: PendingEntry[] = []
+    for (const entry of merged.values()) {
+      // A file the window created and then removed is not a change the reader can act on.
+      const status = netChange(entry.first, entry.latest)
+      if (status === undefined) continue
+      kept.push({
+        file: { path: entry.file.path, display: entry.file.display, status },
+        sources: entry.sources,
+        absolute: entry.absolute,
+        acceptedThrough: entry.seq,
+      })
+    }
+    this.pendingEntries = kept.sort((a, b) => compareDisplay(a.file, b.file))
+    // Every remaining change was accepted or restored, so nothing is left to review.
+    if (this.pendingEntries.length === 0) return undefined
+    return { turns, files: this.pendingEntries.map(entry => entry.file) }
+  }
+
+  /**
+   * Accept accumulated changes so they leave the pending list without touching the files.
+   * @param paths - `display` paths to accept, or every pending file when omitted.
+   * @returns how many files left the list.
+   */
+  acceptPending(paths?: readonly string[]): number {
+    void this.pending()
+    const selected = paths === undefined ? this.pendingEntries : this.pendingEntries.filter(entry => paths.includes(entry.file.display))
+    for (const entry of selected) this.accepted.set(entry.file.path, entry.acceptedThrough)
+    this.pendingEntries = this.pendingEntries.filter(entry => !selected.includes(entry))
+    return selected.length
+  }
+
+  /**
+   * Write the accumulated turn-start content back for pending files.
+   * @param indexes - indexes in the pending list to restore, or every pending file when omitted.
+   * @param options - `force` restores files that changed after their last turn ended.
+   * @param signal - cancels the writes between files.
+   * @returns what each selected file's restore did, or undefined while nothing is pending.
+   */
+  async restorePending(
+    indexes: readonly number[] | undefined, options: { force?: boolean }, signal: AbortSignal,
+  ): Promise<WorkspaceRestoreResult | undefined> {
+    if (this.pending() === undefined) return undefined
+    const selected = indexes === undefined
+      ? [...this.pendingEntries]
+      : indexes.flatMap(index => this.pendingEntries[index] ?? [])
+    if (selected.length === 0) return undefined
+    let outcome: WorkspaceRestoreResult | undefined
+    // A restore waits for queued snapshots and captures, and a record never overtakes it.
+    await this.enqueue(async (lifetime) => {
+      const combined = AbortSignal.any([signal, lifetime])
+      outcome = { restored: [], kept: [], unsupported: [] }
+      for (const entry of selected) await this.restoreOne(entry, options, combined, outcome)
+      // A restored file's change is consumed: its content is the window's baseline again.
+      const restored = new Set(selected.filter(entry => outcome?.restored.includes(entry.file.display)).map(entry => entry.file.path))
+      for (const entry of selected) {
+        if (restored.has(entry.file.path)) this.accepted.set(entry.file.path, entry.acceptedThrough)
+      }
+      this.pendingEntries = this.pendingEntries.filter(entry => !restored.has(entry.file.path))
+    })
+    return outcome
+  }
+
+  /**
+   * Compare one file of {@link pending} from its earliest un-acknowledged turn-start content to its latest recorded content.
+   * @param index - the file's index in the pending list.
+   * @param signal - cancels the reads.
+   * @returns the comparison, or undefined when no pending file has that index.
+   */
+  async pendingDiff(index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined> {
+    const entry = this.pendingEntries[index]
+    if (entry === undefined) return undefined
+    const { path, display } = entry.file
+    if (entry.sources.refusal !== undefined) return { kind: entry.sources.refusal, path, display }
+    const combined = AbortSignal.any([signal, this.lifetime.signal])
+    try {
+      const [before, after] = await Promise.all([
+        this.readSide(entry.sources.before, combined), this.readSide(entry.sources.after, combined),
+      ])
+      if (before === OVERSIZED || after === OVERSIZED) return { kind: 'oversized', path, display }
+      const { hunks, coarse } = compareText(before, after, this.env.diffTimeoutMs)
+      return { kind: 'text', path, display, before: before !== null, after: after !== null, hunks, coarse }
+    } catch (error: unknown) {
+      if (this.lifetime.signal.aborted) return undefined
+      throw error
+    }
+  }
+
+  /**
+   * Mark every recorded turn as reviewed.
+   * @returns true when a recorded turn was still un-acknowledged.
+   */
+  acknowledge(): boolean {
+    const latest = Math.max(-1, ...this.records.keys())
+    if (latest <= this.ackedSeq) return false
+    this.ackedSeq = latest
+    this.pendingEntries = []
+    return true
+  }
+
+  /**
    * Abort queued work, forget every record, and remove the temporary directory.
    * @returns once the temporary directory is gone.
    */
@@ -319,6 +526,54 @@ export class TurnRecorder {
     }
   }
 
+  /** Write back one stored file's baseline, recording the outcome under restored, kept, or unsupported. */
+  private async restoreOne(
+    entry: { file: { display: string }; sources: FileSources; absolute: string },
+    options: { force?: boolean }, combined: AbortSignal, outcome: WorkspaceRestoreResult,
+  ): Promise<void> {
+    const { file, sources, absolute } = entry
+    if (sources.refusal !== undefined) {
+      outcome.unsupported.push(file.display)
+      return
+    }
+    try {
+      const [current, after] = await Promise.all([this.readCurrent(absolute), this.readSide(sources.after, combined)])
+      if (current === OVERSIZED || after === OVERSIZED) {
+        outcome.unsupported.push(file.display)
+        return
+      }
+      // A file whose content is not what the window left behind was edited since; it is kept by default.
+      if (current !== after && options.force !== true) {
+        outcome.kept.push(file.display)
+        return
+      }
+      const before = await this.readSide(sources.before, combined)
+      if (before === OVERSIZED) {
+        outcome.unsupported.push(file.display)
+        return
+      }
+      if (before === null) await rm(absolute, { force: true })
+      else await writeFile(absolute, before, 'utf8')
+      outcome.restored.push(file.display)
+    } catch (error: unknown) {
+      if (this.lifetime.signal.aborted) throw error
+      this.env.warn(`workspace-changes: restoring ${file.display} failed: ${String(error)}`)
+      outcome.unsupported.push(file.display)
+    }
+  }
+
+  /** The current content of one path, null for an absent file, or {@link OVERSIZED} for anything but a small regular file. */
+  private async readCurrent(absolute: string): Promise<string | null | typeof OVERSIZED> {
+    try {
+      const stats = await stat(absolute)
+      if (!stats.isFile() || stats.size > this.env.maxFileBytes) return OVERSIZED
+      return await readFile(absolute, 'utf8')
+    } catch (error: unknown) {
+      if ((error as { code?: unknown }).code === 'ENOENT') return null
+      throw error
+    }
+  }
+
   private async record(state: TurnState, signal: AbortSignal): Promise<void> {
     const { paths } = state
     const { baseline } = state
@@ -332,9 +587,12 @@ export class TurnRecorder {
       const after = await snapshotTree(baseline.git, baseline.workspace, signal)
       snapshot = { before: baseline.tree, after }
       const repository: Repository = { git: baseline.git, workspace: baseline.workspace }
+      const changes = await diffChanges(baseline.git, baseline.workspace, baseline.tree, after, signal)
       for (const entry of await diffTrees(baseline.git, baseline.workspace, baseline.tree, after, signal)) {
         const absolute = resolve(root, entry.path)
         listed.set(absolute, {
+          absolute,
+          status: entry.oldPath === undefined ? changes.get(entry.path) ?? 'modified' : 'moved',
           file: changedFile(paths, root, absolute, entry),
           sources: entry.binary ? { refusal: 'binary' } : {
             before: { kind: 'snapshot', repository, tree: baseline.tree, path: entry.oldPath ?? entry.path },
@@ -383,6 +641,8 @@ export class TurnRecorder {
         ...snapshot === undefined ? {} : { snapshot },
       },
       sources: kept.map(entry => entry.sources),
+      absolute: kept.map(entry => entry.absolute),
+      status: kept.map(entry => entry.status),
     })
     state.recordedAfterSeq = event.seq
   }
@@ -393,7 +653,9 @@ export class TurnRecorder {
    * sides carry the counts of their line comparison.
    */
   private async compared(paths: Paths, root: string, absolute: string, before: Capture, after: Capture): Promise<Listed> {
-    const list = (counts: Counts, sources: FileSources): Listed => ({ file: changedFile(paths, root, absolute, counts), sources })
+    const status: TurnChange = before.kind === 'absent' ? 'added' : after.kind === 'absent' ? 'deleted' : 'modified'
+    const list = (counts: Counts, sources: FileSources): Listed =>
+      ({ absolute, status, file: changedFile(paths, root, absolute, counts), sources })
     if (before.kind === 'oversized' || after.kind === 'oversized') {
       return list({ added: 0, deleted: 0, binary: false, oversized: true }, { refusal: 'oversized' })
     }
@@ -407,6 +669,13 @@ export class TurnRecorder {
 /** Whether a captured side holds binary content. */
 function isBinary(capture: Capture): boolean {
   return capture.kind === 'file' && capture.binary
+}
+
+/** How a path changed across the accumulated window, or undefined when its changes cancel out. */
+function netChange(first: TurnChange, latest: TurnChange): TurnChange | undefined {
+  if (first === 'added') return latest === 'deleted' ? undefined : 'added'
+  if (latest === 'deleted') return 'deleted'
+  return first === 'moved' || latest === 'moved' ? 'moved' : 'modified'
 }
 
 interface Counts { added: number; deleted: number; binary: boolean; oversized?: boolean }

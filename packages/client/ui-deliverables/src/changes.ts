@@ -1,6 +1,8 @@
 /** Validate workspace-change records that cross the Host routes and address their summary, comparison, and native-open actions. */
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { WorkspaceChangedFile, WorkspaceChangesSummary, WorkspaceDiffHunk, WorkspaceFileDiff } from '@deepseek-ai/dsh-workspace-changes/types'
+import type {
+  WorkspaceChangedFile, WorkspaceChangesSummary, WorkspaceDiffHunk, WorkspaceFileDiff, WorkspacePendingChanges, WorkspacePendingFile,
+} from '@deepseek-ai/dsh-workspace-changes/types'
 
 /** Authenticated GET route serving one announced change summary while its Session lives. */
 export const CHANGED_FILES_PATH = '/api/changes.summary'
@@ -10,6 +12,21 @@ export const CHANGES_DIFF_PATH = '/api/changes.diff'
 
 /** Authenticated POST route for opening a changed file on the Host desktop. */
 export const CHANGES_OPEN_PATH = '/api/changes.open'
+
+/** Authenticated GET route serving a Session's accumulated un-acknowledged changes. */
+export const PENDING_CHANGES_PATH = '/api/changes.pending'
+
+/** Authenticated GET route serving one pending file's accumulated comparison. */
+export const PENDING_DIFF_PATH = '/api/changes.pending.diff'
+
+/** Authenticated POST route marking a Session's pending changes reviewed. */
+export const PENDING_ACKNOWLEDGE_PATH = '/api/changes.acknowledge'
+
+/** Authenticated POST route accepting named pending files without touching them. */
+export const PENDING_ACCEPT_PATH = '/api/changes.pending.accept'
+
+/** Authenticated POST route writing pending files' turn-start content back. */
+export const PENDING_RESTORE_PATH = '/api/changes.pending.restore'
 
 /**
  * Browser-relative form of {@link CHANGED_FILES_PATH}; see
@@ -22,6 +39,21 @@ export const CHANGES_DIFF_ROUTE = CHANGES_DIFF_PATH.slice(1)
 
 /** Browser-relative form of {@link CHANGES_OPEN_PATH}. */
 export const CHANGES_OPEN_ROUTE = CHANGES_OPEN_PATH.slice(1)
+
+/** Browser-relative form of {@link PENDING_CHANGES_PATH}. */
+export const PENDING_CHANGES_ROUTE = PENDING_CHANGES_PATH.slice(1)
+
+/** Browser-relative form of {@link PENDING_DIFF_PATH}. */
+export const PENDING_DIFF_ROUTE = PENDING_DIFF_PATH.slice(1)
+
+/** Browser-relative form of {@link PENDING_ACKNOWLEDGE_PATH}. */
+export const PENDING_ACKNOWLEDGE_ROUTE = PENDING_ACKNOWLEDGE_PATH.slice(1)
+
+/** Browser-relative form of {@link PENDING_ACCEPT_PATH}. */
+export const PENDING_ACCEPT_ROUTE = PENDING_ACCEPT_PATH.slice(1)
+
+/** Browser-relative form of {@link PENDING_RESTORE_PATH}. */
+export const PENDING_RESTORE_ROUTE = PENDING_RESTORE_PATH.slice(1)
 
 /** Resource-address prefix of a turn's review tab in the right Sidebar. */
 export const CHANGES_REVIEW_ADDRESS = 'dsh-resource://changes-review/session/'
@@ -94,6 +126,109 @@ export function isChangesDiff(value: unknown): value is ChangesDiff {
   const { before, after, hunks, coarse } = value
   return typeof before === 'boolean' && typeof after === 'boolean' && typeof coarse === 'boolean'
     && Array.isArray(hunks) && hunks.every(isHunk)
+}
+
+/** The accumulated changes the pending route serves. */
+export type PendingChanges = WorkspacePendingChanges
+
+/** The comparison of one pending file, as the Host computed it. */
+export type PendingDiff = WorkspaceFileDiff
+
+/**
+ * Validate a pending file read from the pending route.
+ * @param value - decoded JSON.
+ * @returns whether the record carries a path and a display path.
+ */
+export function isPendingFile(value: unknown): value is WorkspacePendingFile {
+  if (!isRecord(value)) return false
+  const { path, display, status } = value
+  return typeof path === 'string' && path.length > 0 && typeof display === 'string' && display.length > 0
+    && (status === 'added' || status === 'deleted' || status === 'modified' || status === 'moved')
+}
+
+/**
+ * Validate the pending list read from the pending route.
+ * @param value - decoded JSON.
+ * @returns whether the value names at least one turn and a complete file list.
+ */
+export function isPendingChanges(value: unknown): value is PendingChanges {
+  if (!isRecord(value)) return false
+  const { turns, files } = value
+  return Array.isArray(turns) && turns.length > 0 && turns.every(turn => Number.isSafeInteger(turn) && (turn as number) >= 1)
+    && Array.isArray(files) && files.every(isPendingFile)
+}
+
+/**
+ * Build authenticated coordinates for a Session's accumulated un-acknowledged changes.
+ * @param sessionId - owning Session.
+ * @returns document-relative pending route.
+ */
+export function pendingChangesUrl(sessionId: SessionId): string {
+  return `${PENDING_CHANGES_ROUTE}?${new URLSearchParams({ sessionId })}`
+}
+
+/**
+ * Build authenticated coordinates for one pending file's accumulated comparison.
+ * @param sessionId - owning Session.
+ * @param index - the file's index in the pending list.
+ * @returns document-relative pending comparison route.
+ */
+export function pendingDiffUrl(sessionId: SessionId, index: number): string {
+  return `${PENDING_DIFF_ROUTE}?${new URLSearchParams({ sessionId, index: String(index) })}`
+}
+
+/** The outcome the pending restore route serves. */
+export interface PendingRestoreOutcome {
+  restored: string[]
+  kept: string[]
+  unsupported: string[]
+}
+
+/**
+ * Validate a pending restore outcome read from its route.
+ * @param value - decoded JSON.
+ * @returns whether every group is a list of display paths.
+ */
+export function isPendingRestoreOutcome(value: unknown): value is PendingRestoreOutcome {
+  if (!isRecord(value)) return false
+  const { restored, kept, unsupported } = value
+  const listOfStrings = (list: unknown): boolean => Array.isArray(list) && list.every(item => typeof item === 'string')
+  return listOfStrings(restored) && listOfStrings(kept) && listOfStrings(unsupported)
+}
+
+/**
+ * Build authenticated coordinates for accepting named pending files.
+ * @param sessionId - owning Session.
+ * @param paths - display paths to accept, or every pending file when omitted.
+ * @returns document-relative accept route.
+ */
+export function pendingAcceptUrl(sessionId: SessionId, paths?: readonly string[]): string {
+  const query = new URLSearchParams({ sessionId })
+  for (const path of paths ?? []) query.append('path', path)
+  return `${PENDING_ACCEPT_ROUTE}?${query}`
+}
+
+/**
+ * Build authenticated coordinates for restoring pending files.
+ * @param sessionId - owning Session.
+ * @param indexes - indexes in the pending list, or every pending file when omitted.
+ * @param force - whether files changed since their last turn are restored too.
+ * @returns document-relative pending restore route.
+ */
+export function pendingRestoreUrl(sessionId: SessionId, indexes?: readonly number[], force = false): string {
+  const query = new URLSearchParams({ sessionId })
+  for (const index of indexes ?? []) query.append('index', String(index))
+  if (force) query.set('force', '1')
+  return `${PENDING_RESTORE_ROUTE}?${query}`
+}
+
+/**
+ * Build authenticated coordinates for acknowledging a Session's pending changes.
+ * @param sessionId - owning Session.
+ * @returns document-relative acknowledge route.
+ */
+export function pendingAcknowledgeUrl(sessionId: SessionId): string {
+  return `${PENDING_ACKNOWLEDGE_ROUTE}?${new URLSearchParams({ sessionId })}`
 }
 
 /**

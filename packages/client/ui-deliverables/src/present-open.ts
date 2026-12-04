@@ -8,7 +8,11 @@ import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
-import { CHANGES_DIFF_PATH, CHANGES_OPEN_PATH, CHANGED_FILES_PATH, type ChangesSummary } from './changes.ts'
+import {
+  CHANGES_DIFF_PATH, CHANGES_OPEN_PATH, CHANGED_FILES_PATH, PENDING_ACCEPT_PATH, PENDING_ACKNOWLEDGE_PATH, PENDING_CHANGES_PATH,
+  PENDING_DIFF_PATH, PENDING_RESTORE_PATH,
+  type ChangesSummary,
+} from './changes.ts'
 import { isPresentedData, isPresentedFile, PRESENT_OPEN_PATH, PRESENT_HOST_PATH, type PresentedHost } from './presented.ts'
 
 /**
@@ -27,6 +31,18 @@ export function registerPresentOpen(ctx: Context): void {
     path: CHANGED_FILES_PATH, methods: ['GET'], requestBody: 'buffered',
     fetch: request => Promise.resolve(handleChangesSummary(ctx, request)),
   })
+  ctx.connection.fetch.register({
+    path: PENDING_CHANGES_PATH, methods: ['GET'], requestBody: 'buffered',
+    fetch: request => Promise.resolve(handlePendingChanges(ctx, request)),
+  })
+  ctx.connection.fetch.register({
+    path: PENDING_ACKNOWLEDGE_PATH, methods: ['POST'], requestBody: 'buffered',
+    fetch: request => Promise.resolve(handlePendingAcknowledge(ctx, request)),
+  })
+  ctx.connection.fetch.register({
+    path: PENDING_ACCEPT_PATH, methods: ['POST'], requestBody: 'buffered',
+    fetch: request => Promise.resolve(handlePendingAccept(ctx, request)),
+  })
   const lifetime = new AbortController()
   const pending = new Set<Promise<Response>>()
   ctx.effect(() => async () => {
@@ -35,6 +51,7 @@ export function registerPresentOpen(ctx: Context): void {
   })
   const routes = [
     [PRESENT_OPEN_PATH, ['GET', 'POST'], handlePresentOpen], [CHANGES_OPEN_PATH, ['GET', 'POST'], handleChangesOpen], [CHANGES_DIFF_PATH, ['GET'], handleChangesDiff],
+    [PENDING_DIFF_PATH, ['GET'], handlePendingDiff], [PENDING_RESTORE_PATH, ['POST'], handlePendingRestore],
   ] as const
   for (const [path, methods, handler] of routes) {
     ctx.connection.fetch.register({
@@ -161,6 +178,68 @@ async function handleChangesDiff(ctx: Context, request: Request): Promise<Respon
     request.signal.throwIfAborted()
     return new Response('Change comparison unavailable.', { status: failureStatus(error) })
   }
+}
+
+/** A Session's accumulated un-acknowledged changes; 404 while nothing is pending. */
+function handlePendingChanges(ctx: Context, request: Request): Response {
+  const id = new URL(request.url).searchParams.get('sessionId')
+  if (!id) return new Response('Invalid pending changes coordinates.', { status: 400 })
+  const pending = ctx.workspaceChanges.pending(id as SessionId)
+  if (pending === undefined) return new Response('No pending changes.', { status: 404 })
+  return Response.json(pending, { headers: { 'cache-control': 'no-store' } })
+}
+
+/** One pending file's accumulated comparison; 404 while nothing is pending or the index names no file. */
+async function handlePendingDiff(ctx: Context, request: Request): Promise<Response> {
+  const query = new URL(request.url).searchParams
+  const id = query.get('sessionId')
+  const index = coordinate(query.get('index'))
+  if (!id || index === undefined) return new Response('Invalid pending comparison coordinates.', { status: 400 })
+  try {
+    const diff = await ctx.workspaceChanges.pendingDiff(id as SessionId, index, request.signal)
+    if (diff === undefined) return new Response('Pending comparison unavailable.', { status: 404 })
+    return Response.json(diff, { headers: { 'cache-control': 'no-store' } })
+  } catch (error: unknown) {
+    request.signal.throwIfAborted()
+    return new Response('Pending comparison unavailable.', { status: failureStatus(error) })
+  }
+}
+
+/** Accept named pending files without touching them; no `path` accepts every pending file. */
+function handlePendingAccept(ctx: Context, request: Request): Response {
+  const query = new URL(request.url).searchParams
+  const id = query.get('sessionId')
+  if (!id) return new Response('Invalid pending accept coordinates.', { status: 400 })
+  const paths = query.getAll('path')
+  const accepted = ctx.workspaceChanges.acceptPending(id as SessionId, paths.length === 0 ? undefined : paths)
+  return Response.json({ accepted }, { headers: { 'cache-control': 'no-store' } })
+}
+
+/** Write pending files' turn-start content back; no `index` restores every pending file. */
+async function handlePendingRestore(ctx: Context, request: Request): Promise<Response> {
+  const query = new URL(request.url).searchParams
+  const id = query.get('sessionId')
+  if (!id) return new Response('Invalid pending restore coordinates.', { status: 400 })
+  const raw = query.getAll('index')
+  const indexes = raw.map(value => coordinate(value))
+  if (indexes.some(index => index === undefined)) return new Response('Invalid pending restore coordinates.', { status: 400 })
+  try {
+    const outcome = await ctx.workspaceChanges.restorePending(
+      id as SessionId, indexes.length === 0 ? undefined : indexes as number[], { force: query.get('force') === '1' }, request.signal,
+    )
+    if (outcome === undefined) return new Response('No pending changes.', { status: 404 })
+    return Response.json(outcome, { headers: { 'cache-control': 'no-store' } })
+  } catch (error: unknown) {
+    request.signal.throwIfAborted()
+    return new Response('Pending restore unavailable.', { status: failureStatus(error) })
+  }
+}
+
+/** Mark the Session's pending changes reviewed; the next recorded turn starts the list over. */
+function handlePendingAcknowledge(ctx: Context, request: Request): Response {
+  const id = new URL(request.url).searchParams.get('sessionId')
+  if (!id) return new Response('Invalid pending acknowledge coordinates.', { status: 400 })
+  return Response.json({ acknowledged: ctx.workspaceChanges.acknowledge(id as SessionId) }, { headers: { 'cache-control': 'no-store' } })
 }
 
 async function handleChangesOpen(ctx: Context, request: Request): Promise<Response> {

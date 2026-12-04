@@ -2,7 +2,7 @@
 import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
-import { parseNumstat, type NumstatEntry } from './numstat.ts'
+import { parseNameStatus, parseNumstat, type NumstatEntry, type TreeChange } from './numstat.ts'
 import { canonicalPath, isInside, toPosix } from './paths.ts'
 
 /** Milliseconds a git child gets to exit after termination starts; a fixed lifecycle constant. */
@@ -237,6 +237,26 @@ export async function diffTrees(
   }), 'git diff-tree')
   if (result.truncated) throw new Error('git diff-tree output exceeded the configured cap')
   return parseNumstat(result.stdout)
+}
+
+/**
+ * Name the paths one tree comparison added, deleted, or moved.
+ * @param git - runner.
+ * @param workspace - located workspace.
+ * @param before - tree id at the start.
+ * @param after - tree id at the end.
+ * @param signal - cancels the command.
+ * @returns the file-level change of each affected path, keyed by the path that exists after the change.
+ */
+export async function diffChanges(
+  git: GitRunner, workspace: GitWorkspace, before: string, after: string, signal: AbortSignal,
+): Promise<Map<string, TreeChange>> {
+  if (before === after) return new Map()
+  const result = ok(await git.run(['diff-tree', '-r', '-M', '-z', '--name-status', before, after], {
+    cwd: workspace.root, env: workspace.env, signal,
+  }), 'git diff-tree')
+  if (result.truncated) throw new Error('git diff-tree output exceeded the configured cap')
+  return parseNameStatus(result.stdout)
 }
 
 /**

@@ -75,6 +75,38 @@ export type WorkspaceFileDiff =
   /** A side larger than the plugin's `maxFileBytes`; no lines are served. */
   | { kind: 'oversized'; path: string; display: string }
 
+/**
+ * What one restore did to the listed files it was asked for, by `display`
+ * path, so a reader can tell a written-back file from one left alone and one
+ * it could not touch.
+ */
+export interface WorkspaceRestoreResult {
+  /** Files whose turn-start content was written back, in the summary's order. */
+  restored: string[]
+  /** Files left untouched because they changed after the turn ended; `force` restores them too. */
+  kept: string[]
+  /** Files whose restoration is refused: a binary side, an oversized side, or content this Host cannot read. */
+  unsupported: string[]
+}
+
+/** One file among a Session's un-acknowledged changes, merged across the turns recorded since the last acknowledgement. */
+export interface WorkspacePendingFile {
+  /** Path relative to the Session working directory, or an absolute Host path outside it. */
+  path: string
+  /** The listing's `display` path. */
+  display: string
+  /** How the accumulated window changed the file, which is what a file-level review acts on. */
+  status: 'added' | 'deleted' | 'modified' | 'moved'
+}
+
+/** A Session's un-acknowledged changes: every turn recorded since the last acknowledgement, with their files merged by path. */
+export interface WorkspacePendingChanges {
+  /** Turns still un-acknowledged, oldest first. */
+  turns: number[]
+  /** Files any of those turns changed, one entry per path, in `display` order. */
+  files: WorkspacePendingFile[]
+}
+
 /** Serves the summaries and file comparisons the recorder keeps for live Sessions. */
 export interface WorkspaceChanges {
   /**
@@ -94,6 +126,72 @@ export interface WorkspaceChanges {
    * @throws when a snapshot read fails for a live Session.
    */
   diff(sessionId: SessionId, seq: number, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+  /**
+   * Write a recorded turn's turn-start content back for the listed files it
+   * changed. A file whose current content differs from what the turn left
+   * behind is treated as edited since and is kept rather than overwritten,
+   * unless `options.force` is set.
+   * @param sessionId - the Session that appended the event.
+   * @param seq - the event's sequence number.
+   * @param indexes - indexes in the summary's `files` to restore; every listed file when omitted.
+   * @param options - `force` restores files that changed after the turn ended.
+   * @param signal - cancels the writes between files.
+   * @returns what each selected file's restore did, or undefined for an unknown sequence, index, or disposed Session.
+   */
+  restore(
+    sessionId: SessionId,
+    seq: number,
+    indexes: readonly number[] | undefined,
+    options: { force?: boolean },
+    signal: AbortSignal,
+  ): Promise<WorkspaceRestoreResult | undefined>
+  /**
+   * The Session's un-acknowledged changes, merged by path across every turn
+   * recorded since the last {@link WorkspaceChanges.acknowledge}, so a reader
+   * reviews the accumulated list instead of one turn at a time.
+   * @param sessionId - the Session to read.
+   * @returns the accumulated changes, or undefined when nothing is pending or the Session is gone.
+   */
+  pending(sessionId: SessionId): WorkspacePendingChanges | undefined
+  /**
+   * Compare one file of {@link WorkspaceChanges.pending} from its earliest
+   * un-acknowledged turn-start content to its latest recorded content.
+   * @param sessionId - the Session to read.
+   * @param index - the file's index in the pending `files`.
+   * @param signal - cancels the reads.
+   * @returns the comparison, or undefined when nothing is pending or no file has that index.
+   */
+  pendingDiff(sessionId: SessionId, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+  /**
+   * Mark every turn recorded so far as reviewed, so the pending list starts
+   * over from the next recorded turn.
+   * @param sessionId - the Session to acknowledge.
+   * @returns true when some turn was still un-acknowledged.
+   */
+  acknowledge(sessionId: SessionId): boolean
+  /**
+   * Accept accumulated changes so they leave the pending list without touching
+   * the files; a later turn that changes the path lists it again.
+   * @param sessionId - the Session to accept.
+   * @param paths - the pending files' `display` paths, or every pending file when omitted.
+   * @returns how many files left the list.
+   */
+  acceptPending(sessionId: SessionId, paths?: readonly string[]): number
+  /**
+   * Write the accumulated turn-start content back for pending files, keeping a
+   * file that changed after its last turn unless `options.force` is set.
+   * @param sessionId - the Session to restore.
+   * @param indexes - indexes in the pending `files` to restore, or every pending file when omitted.
+   * @param options - `force` restores files that changed since their last turn ended.
+   * @param signal - cancels the writes between files.
+   * @returns what each selected file's restore did, or undefined while nothing is pending.
+   */
+  restorePending(
+    sessionId: SessionId,
+    indexes: readonly number[] | undefined,
+    options: { force?: boolean },
+    signal: AbortSignal,
+  ): Promise<WorkspaceRestoreResult | undefined>
 }
 
 declare module '@deepseek-ai/dsh-session/types' {

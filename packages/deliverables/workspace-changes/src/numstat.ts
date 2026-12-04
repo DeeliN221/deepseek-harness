@@ -50,3 +50,34 @@ export function parseNumstat(output: string): NumstatEntry[] {
   }
   return entries
 }
+
+/** How one tree comparison changed a path: the file-level fact a turn adds or removes, separate from its line counts. */
+export type TreeChange = 'added' | 'deleted' | 'moved'
+
+/**
+ * Parse NUL-terminated `--name-status` records.
+ * @param output - complete stdout of `git diff-tree -r -M -z --name-status`.
+ * @returns the added, deleted, and moved paths, keyed by the path that exists after the change.
+ * @throws when a record is malformed, which indicates truncated output.
+ */
+export function parseNameStatus(output: string): Map<string, TreeChange> {
+  const queue = output.split('\0')
+  if (queue.at(-1) !== '') throw new Error('name-status output is not NUL-terminated')
+  queue.pop()
+  const changes = new Map<string, TreeChange>()
+  while (queue.length > 0) {
+    const status = queue.shift() as string
+    if (status.startsWith('R') || status.startsWith('C')) {
+      const oldPath = queue.shift()
+      const newPath = queue.shift()
+      if (oldPath === undefined || newPath === undefined) throw new Error('malformed name-status rename record')
+      if (status.startsWith('R')) changes.set(newPath, 'moved')
+      continue
+    }
+    const path = queue.shift()
+    if (path === undefined) throw new Error(`malformed name-status record: ${status}`)
+    if (status.startsWith('A')) changes.set(path, 'added')
+    else if (status.startsWith('D')) changes.set(path, 'deleted')
+  }
+  return changes
+}

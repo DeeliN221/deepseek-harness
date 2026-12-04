@@ -22,6 +22,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { changesReviewAddress } from '../changes.ts'
 import { ChangesDiffStore } from './changes-diff.ts'
 import { ChangesSummaryStore } from './changes-summary.ts'
+import { PendingStore } from './pending-store.ts'
+import { PendingDock, type PendingDockInjected } from './PendingDock.tsx'
 import { PresentedOpenController } from './present-open.ts'
 import { PresentRow } from './PresentRow.tsx'
 import { DeliverablesTail, type DeliverablesInjected } from './Deliverables.tsx'
@@ -53,11 +55,13 @@ export function apply(ctx: ClientContext): void {
   const opener = new PresentedOpenController()
   const summaries = new ChangesSummaryStore()
   const diffs = new ChangesDiffStore()
-  ctx.effect(() => () => Promise.all([opener.dispose(), summaries.dispose(), diffs.dispose()]))
+  const pendings = new PendingStore()
+  ctx.effect(() => () => Promise.all([opener.dispose(), summaries.dispose(), diffs.dispose(), pendings.dispose()]))
   ctx.on('connection/reset', () => {
     opener.resetHost()
     summaries.reset()
     diffs.reset()
+    pendings.reset()
   })
   ctx.uiConversation.events.register(deliverablesDefinition)
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-deliverables: dictionaries')
@@ -82,6 +86,19 @@ export function apply(ctx: ClientContext): void {
       }),
     }, DeliverablesTail),
   )
+  ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+    name: 'conversation.composer.dock',
+    id: '@deepseek-ai/dsh-client-ui-deliverables/pending',
+    order: 10,
+    locale: NS,
+    inject: (): PendingDockInjected => ({
+      hooks: { pending: pendings.state },
+      loadPending: sessionId => pendings.load(sessionId),
+      acceptPending: (sessionId, paths) => pendings.accept(sessionId, paths),
+      revertPending: (sessionId, indexes) => pendings.revert(sessionId, indexes),
+      acknowledgePending: sessionId => pendings.acknowledge(sessionId),
+    }),
+  }, PendingDock))
   ctx.slots.inject('tool.call.toolview', () => ctx.slots.register(
     { name: 'tool.call.toolview', key: 'present', locale: NS }, PresentRow,
   ))
