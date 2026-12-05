@@ -28,6 +28,9 @@ export const PENDING_ACCEPT_PATH = '/api/changes.pending.accept'
 /** Authenticated POST route writing pending files' turn-start content back. */
 export const PENDING_RESTORE_PATH = '/api/changes.pending.restore'
 
+/** Authenticated POST route undoing the last restore, writing the files it replaced back. */
+export const PENDING_UNDO_PATH = '/api/changes.pending.undo'
+
 /**
  * Browser-relative form of {@link CHANGED_FILES_PATH}; see
  * .agents/notes/implemented/architecture/2026-09-14-web-document-relative-app-routes.md.
@@ -54,6 +57,9 @@ export const PENDING_ACCEPT_ROUTE = PENDING_ACCEPT_PATH.slice(1)
 
 /** Browser-relative form of {@link PENDING_RESTORE_PATH}. */
 export const PENDING_RESTORE_ROUTE = PENDING_RESTORE_PATH.slice(1)
+
+/** Browser-relative form of {@link PENDING_UNDO_PATH}. */
+export const PENDING_UNDO_ROUTE = PENDING_UNDO_PATH.slice(1)
 
 /** Resource-address prefix of a turn's review tab in the right Sidebar. */
 export const CHANGES_REVIEW_ADDRESS = 'dsh-resource://changes-review/session/'
@@ -128,8 +134,20 @@ export function isChangesDiff(value: unknown): value is ChangesDiff {
     && Array.isArray(hunks) && hunks.every(isHunk)
 }
 
-/** The accumulated changes the pending route serves. */
-export type PendingChanges = WorkspacePendingChanges
+/**
+ * The undo a Host advertises after a restore wrote files back. A reader sees
+ * the action only when this field arrives, so a Host that never implemented
+ * the undo route simply offers no action.
+ */
+export interface PendingUndoAvailability {
+  /** Present only when the Host can replay the last restore. */
+  available: true
+  /** Display paths the last restore wrote back, which the undo would put back. */
+  files: string[]
+}
+
+/** The accumulated changes the pending route serves, plus the undo a Host may advertise after a restore. */
+export type PendingChanges = WorkspacePendingChanges & { undo?: PendingUndoAvailability }
 
 /** The comparison of one pending file, as the Host computed it. */
 export type PendingDiff = WorkspaceFileDiff
@@ -147,15 +165,42 @@ export function isPendingFile(value: unknown): value is WorkspacePendingFile {
 }
 
 /**
- * Validate the pending list read from the pending route.
+ * Validate the pending list read from the pending route. The optional `undo`
+ * field is checked separately by {@link pendingUndoOf}, so a Host regression
+ * there cannot hide the list itself.
  * @param value - decoded JSON.
  * @returns whether the value names at least one turn and a complete file list.
  */
-export function isPendingChanges(value: unknown): value is PendingChanges {
+export function isPendingChanges(value: unknown): value is WorkspacePendingChanges {
   if (!isRecord(value)) return false
   const { turns, files } = value
   return Array.isArray(turns) && turns.length > 0 && turns.every(turn => Number.isSafeInteger(turn) && (turn as number) >= 1)
     && Array.isArray(files) && files.every(isPendingFile)
+}
+
+/**
+ * Read the undo availability a pending payload advertises.
+ * @param value - decoded pending payload.
+ * @returns the availability when the Host names the files its last restore wrote back, or undefined for any other shape.
+ */
+export function pendingUndoOf(value: unknown): PendingUndoAvailability | undefined {
+  if (!isRecord(value)) return undefined
+  const undo = value.undo
+  if (!isRecord(undo) || undo.available !== true) return undefined
+  const files = undo.files
+  return Array.isArray(files) && files.every(file => typeof file === 'string') ? { available: true, files } : undefined
+}
+
+/**
+ * Read a pending payload, keeping only the undo it actually advertises.
+ * @param value - decoded JSON.
+ * @returns the listed changes with the validated undo, or undefined when the required shape is missing.
+ */
+export function pendingChangesOf(value: unknown): PendingChanges | undefined {
+  if (!isPendingChanges(value)) return undefined
+  const undo = pendingUndoOf(value)
+  // Always rebuild, so a malformed undo field never reaches a reader as an offer.
+  return undo === undefined ? { turns: value.turns, files: value.files } : { turns: value.turns, files: value.files, undo }
 }
 
 /**
@@ -220,6 +265,15 @@ export function pendingRestoreUrl(sessionId: SessionId, indexes?: readonly numbe
   for (const index of indexes ?? []) query.append('index', String(index))
   if (force) query.set('force', '1')
   return `${PENDING_RESTORE_ROUTE}?${query}`
+}
+
+/**
+ * Build authenticated coordinates for undoing the last restore of pending files.
+ * @param sessionId - owning Session.
+ * @returns document-relative pending undo route.
+ */
+export function pendingUndoUrl(sessionId: SessionId): string {
+  return `${PENDING_UNDO_ROUTE}?${new URLSearchParams({ sessionId })}`
 }
 
 /**
