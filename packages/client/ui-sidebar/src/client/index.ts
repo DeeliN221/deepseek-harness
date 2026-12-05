@@ -82,10 +82,6 @@ export function apply(ctx: ClientContext): void {
     subscribe: (listener: () => void) => ctx.slots.subscribe(name, listener),
   })
   const settingsSeats = seatOccupancy('sidebar.settings')
-  const footerActions = seatOccupancy('sidebar.footer.action')
-  // 设置入口在大屏时让位给工作区段头（见 SidebarSectionOwnerProps.headerLeading），
-  // 座位本身不搬动；这个快照只用来判断段头是否存在、能否接住它。
-  const workspacesSeats = seatOccupancy('sidebar.workspaces')
   const entryActions = {
     getSnapshot: () => ctx.slots.entriesOfSlot('sidebar.panellist.actions').length > 0,
     subscribe: (listener: () => void) => ctx.slots.subscribe('sidebar.panellist.actions', listener),
@@ -105,8 +101,6 @@ export function apply(ctx: ClientContext): void {
       entryPins: panelPins.unpinned,
       entryActions,
       settingsSeats,
-      footerActions,
-      workspacesSeats,
     },
   })
   ctx.slots.inject('sidebar', function* () {

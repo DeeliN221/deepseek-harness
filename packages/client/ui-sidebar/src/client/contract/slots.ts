@@ -8,7 +8,7 @@
  * `sidebar.settings` registrant's (ui-settings) and the optional actions in
  * `sidebar.footer.action`.
  */
-import type { ReactNode, RefCallback } from 'react'
+import type { RefCallback } from 'react'
 import type {
   InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, SlotHookFactory,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -195,18 +195,6 @@ export interface SidebarSectionOwnerProps {
   wide: boolean
   /** Ensure the sidebar is visible; safe to call while already expanded. */
   expandSidebar: () => void
-  /**
-   * Shell-owned controls the occupant renders at the leading edge of its own
-   * section header, immediately before the search control — the settings gear
-   * rides here instead of the logo row, which cannot fit a seventh launcher in
-   * a phone-width drawer. The shell supplies the renderer rather than the nodes
-   * because the gear lives and dies with the column: it opens the parked
-   * `sidebar.settings` seat through the shell's own ref, so the occupant must
-   * not hold the returned element across renders. Absent while the sidebar
-   * renders its 56px rail, on the 智能体团队 view, and while this hole has no
-   * occupant; the shell keeps the gear in its tool strip in those states.
-   */
-  headerLeading?: () => ReactNode
 }
 
 /** Sidebar viewport capability handed to the `sidebar.workspaces` occupant. */
@@ -290,15 +278,8 @@ export type SidebarRootInjected = {
     entryPins: ObservableSnapshot<readonly string[]>
     /** Whether `sidebar.panellist.actions` has registrations. */
     entryActions: ObservableSnapshot<boolean>
-    /** Whether `sidebar.settings` has an occupant (the strip's settings gear). */
+    /** Whether `sidebar.settings` has an occupant (the logo row's settings gear). */
     settingsSeats: ObservableSnapshot<boolean>
-    /** Whether `sidebar.footer.action` has registrations (the strip's achievements gear). */
-    footerActions: ObservableSnapshot<boolean>
-    /**
-     * Whether `sidebar.workspaces` has an occupant — the region whose section
-     * header can carry the settings gear while the sidebar is wide.
-     */
-    workspacesSeats: ObservableSnapshot<boolean>
   }
 }
 
