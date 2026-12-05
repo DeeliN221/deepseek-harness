@@ -46,11 +46,6 @@
   margin-top: 6px;
 }
 
-[data-window-drag]:has(> .dshsn-toolsWrap[data-wide="false"]) [data-dshsn-plugins] {
-  width: 36px;
-  height: 36px;
-}
-
 /* 可发现的溢出提示：只在被隐藏的那一侧显示渐隐。 */
 .dshsn-toolsWrap::before,
 .dshsn-toolsWrap::after {
@@ -459,6 +454,18 @@ html[data-sidebar-collapsed='true'] .dshsn-tools {
   display: inline-flex;
 }
 
+/* 顶部行三段（2026-12-05）：设置齿轮在左、折叠按钮在右，上下文洞察居中。
+   常驻组吃掉两者之间的全部剩余宽度并居中自己；工具行没有入口时不占位，
+   否则一枚空壳容器会把居中的入口推向一侧。 */
+[data-window-drag]:has(> .dshsn-toolsWrap[data-wide='true']) > .dshsn-lead.dshsn-lead {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+[data-window-drag]:has(> .dshsn-toolsWrap[data-wide='true'] > .dshsn-tools:empty) > .dshsn-toolsWrap {
+  display: none;
+}
+
 /* 窄屏收口第一档：抽屉只有 280px，常驻入口与折叠按钮之间的间距按 4px 走，
    工具行保底一枚 28px 入口，其余靠自己横向滚动。 */
 @media (width <= 380px) {
@@ -476,10 +483,9 @@ html[data-sidebar-collapsed='true'] .dshsn-tools {
   }
 }
 
-/* 窄屏收口第二档：320px 级手机的抽屉只剩 ~230px，插件入口与折叠按钮
-   收到 36px（与 rail 同档，仍是好点的大小），行内 4px 间距。 */
+/* 窄屏收口第二档：320px 级手机的抽屉只剩 ~230px，折叠按钮收到 36px
+   （与 rail 同档，仍是好点的大小），行内 4px 间距。 */
 @media (width <= 340px) and (pointer: coarse) {
-  [data-window-drag]:has(> .dshsn-toolsWrap) > [data-dshsn-plugins],
   [data-window-drag]:has(> .dshsn-toolsWrap) > [data-sidebar-toggle] {
     inline-size: 36px;
     block-size: 36px;

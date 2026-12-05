@@ -26,10 +26,10 @@ describe('sidebar panel order', () => {
     expect(rest.map(panel => panel.id)).toEqual(['task-board', 'dsh-task-center'])
   })
 
-  it('keeps the two groups disjoint and the achievements seat out of both', () => {
+  it('keeps the two groups disjoint and the settings gear out of both', () => {
     expect(LEAD_PANEL_IDS.filter(id => REST_PANEL_IDS.includes(id))).toEqual([])
     expect([...LEAD_PANEL_IDS, ...REST_PANEL_IDS]).toEqual(['dsh-context', 'dsh-task-center', 'task-board'])
-    // 成就是 parked 的页脚动作代理，不是面板：它由座位占用快照驱动，不进这里。
-    expect([...LEAD_PANEL_IDS, ...REST_PANEL_IDS]).not.toContain('dsh-achievements')
+    // 设置是 parked 的座位代理，不是面板：它由座位占用快照驱动，不进这里。
+    expect([...LEAD_PANEL_IDS, ...REST_PANEL_IDS]).not.toContain('settings')
   })
 })

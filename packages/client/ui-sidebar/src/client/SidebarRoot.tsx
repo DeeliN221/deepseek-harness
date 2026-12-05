@@ -6,9 +6,9 @@
  * mid-slide. At settle the wide-only content unmounts and the upper
  * controls enter the 56px rail from the same horizontal offset (one icon each,
  * same top-down order) on one fade that ends with the slide. Settings and
- * footer actions stay mounted off-screen (parkedSeats) while the strip's
- * resident tools drive their triggers, so their own providers keep their
- * dialog, account and achievement state. The workspace/session browsing region
+ * footer actions stay mounted off-screen (parkedSeats) while the row's own
+ * launcher drives its trigger, so their providers keep their dialog and
+ * account state. The workspace/session browsing region
  * between the global panel row and the foot is the `sidebar.workspaces`
  * registrant's — and, on the 智能体团队 view, the `sidebar.teams` registrant's;
  * the shell hands both the wide flag (plus an expand request callback for the
@@ -31,7 +31,6 @@ import {
 import type {
   SidebarPanelMetadata, SidebarRootComponentProps, SidebarSectionHookContext,
 } from './contract/slots.ts'
-import { FIXED_PANEL_ID } from './panel-pins.ts'
 import { splitToolPanels } from './panel-order.ts'
 import { NavGlyph } from './nav-icons.tsx'
 import { createScrollHandoff } from './scroll-handoff.ts'
@@ -52,12 +51,9 @@ export function SidebarRoot({
   animating,
   toggleSidebar,
   selectPanel,
-  trackEntryClick,
   useRemoteAccess,
   usePanels,
   useSettingsSeats,
-  useFooterActions,
-  useWorkspacesSeats,
   useShortcuts,
   usePanelInfo,
   t,
@@ -66,20 +62,14 @@ export function SidebarRoot({
 }: SidebarRootComponentProps) {
   const panels = usePanels(snapshot => snapshot)
   const activePanelId = usePanelInfo(info => info.activePanelId)
-  const pluginsPanel = panels.find(({ id }) => id === FIXED_PANEL_ID)
-  // Logo row, left to right: 「成就」→「上下文洞察」→ 插件 tab → 工具行 → 折叠按钮.
-  // 前两个是常驻入口（不随工具行滚动），排在插件 tab 左侧；工具行只放其余
-  // 面板入口，按注册顺序跟在插件 tab 后面。「成就」不是面板而是 parked 的
-  // 页脚动作代理（hasFooterAction），所以它不出现在 splitToolPanels 里。
+  // Logo row, left to right: 设置齿轮（品牌位）→「上下文洞察」→ 工具行 → 折叠
+  // 按钮. 上下文洞察是常驻入口（不随工具行滚动）；工具行只放其余面板入口，
+  // 按注册顺序排在它后面。
   const { lead: leadPanels, rest: restPanels } = splitToolPanels(panels)
-  // 设置/成就的常驻入口只在座位真有注册者时才渲染（槽订阅的布尔快照），
-  // 设置还额外跟随访问快照——工具行绝不出现点不到东西的图标。
+  // 设置齿轮只在座位真有注册者、且访问快照允许时才渲染（槽订阅的布尔快照），
+  // 顶部行绝不出现点不到东西的图标。
   const canSettings = useRemoteAccess('settings/describe')
   const hasSettingsSeat = useSettingsSeats(occupied => occupied)
-  const hasFooterAction = useFooterActions(occupied => occupied)
-  // 宽栏时设置齿轮交给工作区段头（段头就在它旁边，顶部行因此少一枚入口），
-  // 段头不存在时仍留在工具行。
-  const hasWorkspacesSeat = useWorkspacesSeats(occupied => occupied)
   const toolsRef = useRef<HTMLElement | null>(null)
   const [toolsOverflow, setToolsOverflow] = useState<'none' | 'start' | 'end' | 'both'>('none')
   useEffect(() => {
@@ -103,7 +93,7 @@ export function SidebarRoot({
       observer.disconnect()
       node.removeEventListener('scroll', update)
     }
-  }, [canSettings, hasFooterAction, hasSettingsSeat, panels, width])
+  }, [canSettings, hasSettingsSeat, panels, width])
   const shortcut = useShortcuts(rows => rows.find(row => row.id === 'sidebar.left.toggle'))
   const toggleLabel = collapsed ? t('toggle.open') : t('toggle.collapse')
   // Wide content stays mounted while the collapse animates (fading via
@@ -232,26 +222,14 @@ export function SidebarRoot({
     }
   }, [])
 
-  // 设置与成就的座位保持挂载但移出可视流（parkedSeats）：SettingsRoot 的
-  // 对话框、AccountMenu 的登录态与成就浮层都由它们自己持有，工具行只代理
-  // 点一下它们的触发按钮，绝不为了「看起来常驻」把座位搬到工具行里重挂载。
+  // 设置与页脚动作的座位保持挂载但移出可视流（parkedSeats）：SettingsRoot 的
+  // 对话框与 AccountMenu 的登录态都由它们自己持有，顶部行只代理点一下设置的
+  // 触发按钮，绝不为了「看起来常驻」把座位搬到顶部行里重挂载。
   const parked = useRef<HTMLDivElement>(null)
-  /**
-   * Click the trigger of one parked seat.
-   * @param seat - slot key of the parked seat.
-   * @param labels - candidate names for a list seat; a single-seat hole needs none.
-   */
-  const clickParked = (seat: 'sidebar.settings' | 'sidebar.footer.action', labels: readonly string[]): void => {
-    const scope = parked.current?.querySelector<HTMLElement>(`[data-slot="${seat}"]`)
-    const buttons = [...(scope?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
-    const named = buttons.find((button) => {
-      const name = button.getAttribute('aria-label') || button.textContent || ''
-      return labels.some(label => name.toLocaleLowerCase().includes(label.toLocaleLowerCase()))
-    })
-    // 单座槽（设置）只有一个触发器；列表槽（页脚动作）可能有多个，按名字定位，
-    // 仅当只剩一个时才回退到它，避免点开别人的动作。
-    const target = named ?? (buttons.length === 1 ? buttons[0] : undefined)
-    target?.click()
+  /** Click the trigger of the parked settings seat. */
+  const clickParkedSettings = (): void => {
+    const scope = parked.current?.querySelector<HTMLElement>('[data-slot="sidebar.settings"]')
+    scope?.querySelector<HTMLButtonElement>('button')?.click()
   }
 
   /**
@@ -282,26 +260,10 @@ export function SidebarRoot({
     </button>
   )
 
-  // 插件 tab 左侧的两个常驻入口：成就（parked 页脚动作代理）+ 上下文洞察。
-  // 两者都不进下面的滚动画廊，窄屏时也不会被插件 tab 挤走。
-  const leadTools = (hasFooterAction || leadPanels.length > 0) && (
+  // 插件 tab 左侧的常驻入口：上下文洞察。它不进下面的滚动画廊，窄屏时也不会
+  // 被插件 tab 挤走。
+  const leadTools = leadPanels.length > 0 && (
     <div className="dshsn-lead">
-      {hasFooterAction && (
-        <Tooltip label={t('tools.achievements')} delayMs={400} side="bottom">
-          <button
-            type="button"
-            className="dshsn-icon"
-            aria-label={t('tools.achievements')}
-            data-dshsn-tool="achievements"
-            onFocus={(event) => { event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }}
-            onClick={() => { clickParked('sidebar.footer.action', [t('tools.achievements'), '成就']) }}
-          >
-            <span className="dshsn-glyph" aria-hidden="true">
-              <NavGlyph name="achievements" size={16} />
-            </span>
-          </button>
-        </Tooltip>
-      )}
       {leadPanels.map(panelButton)}
     </div>
   )
@@ -323,8 +285,8 @@ export function SidebarRoot({
     if (next === 'workspace' && activePanelId != null) selectPanel(null)
   }
   // 设置齿轮：座位永远停在 parkedSeats 里（对话框与账号状态跟着它），这里只做代理。
-  // 宽栏且工作区段头在场时把它交给段头渲染，否则留在工具行（折叠 rail、团队视图、
-  // 以及没有段头承载的部署）。
+  // 宽栏时它顶替 logo 行的品牌图标（DeepSeek 鲸鱼）常驻在最左侧；折叠 rail 没有
+  // 品牌位，仍回到工具行末端。
   const settingsTool = canSettings && hasSettingsSeat
     ? (
       <Tooltip label={t('tools.settings')} delayMs={400} side="bottom">
@@ -333,7 +295,7 @@ export function SidebarRoot({
           className="dshsn-icon"
           aria-label={t('tools.settings')}
           data-dshsn-tool="settings"
-          onClick={() => { clickParked('sidebar.settings', []) }}
+          onClick={() => { clickParkedSettings() }}
         >
           <span className="dshsn-glyph" aria-hidden="true">
             <NavGlyph name="settings" size={16} />
@@ -342,12 +304,11 @@ export function SidebarRoot({
       </Tooltip>
     )
     : null
-  const settingsInSectionHeader = settingsTool !== null && wide
-    && sidebarView === 'workspace' && hasWorkspacesSeat
+  const settingsInBrandMark = settingsTool !== null && wide
 
   // The scrollable strip behind the Plugins launcher: the remaining tools, plus
-  // the settings gear while its section-header seat is not carrying it. The tab
-  // row is built separately (below).
+  // the settings gear while the logo row's brand seat is not carrying it (the
+  // 56px rail). The tab row is built separately (below).
   const toolsNav = (
     <div
       className="dshsn-toolsWrap"
@@ -361,7 +322,7 @@ export function SidebarRoot({
         data-wide={wide ? 'true' : 'false'}
       >
         {restPanels.map(panelButton)}
-        {settingsInSectionHeader ? null : settingsTool}
+        {settingsInBrandMark ? null : settingsTool}
       </nav>
     </div>
   )
@@ -412,9 +373,10 @@ export function SidebarRoot({
     >
       {/* macOS hiddenInset titlebar: retain traffic-light clearance and the collapsed toggle. */}
       {darwinDesktop && <div className={css.topStrip} data-window-drag>{!wide && toggle}</div>}
-      {/* Logo row order (2026-11-30): 成就 → 上下文洞察 → 插件 tab → 工具行 → 折叠。
+      {/* Logo row order: 设置（品牌位）→ 上下文洞察 → 工具行 → 折叠. 插件面板
+          不再常驻入口：设置页的「插件」条目会直接跳过去（pluginNavigation）。
           The arrow-key walk spans the whole row (not just the strip) so the
-          resident lead buttons stay reachable from the keyboard. */}
+          resident lead button stays reachable from the keyboard. */}
       <div
         className={css.logoRow}
         data-window-drag
@@ -432,10 +394,14 @@ export function SidebarRoot({
         }}
       >
         {wide && (
-          <span className={css.brand} aria-hidden="true">
+          // 品牌位：设置齿轮顶替 DeepSeek 图标常驻在最左侧；设置座位缺席（没装
+          // 设置插件，或访问快照不允许）时仍回退到品牌图标。
+          <span className={css.brand} aria-hidden={settingsInBrandMark ? undefined : true}>
             <span className={css.brandIdentity}>
               <span className={css.brandMark}>
-                {renderSlot('sidebar.brand.mark', { size: 24 }, { fallback: <FishLogo size={24} /> })}
+                {settingsInBrandMark
+                  ? settingsTool
+                  : renderSlot('sidebar.brand.mark', { size: 24 }, { fallback: <FishLogo size={24} /> })}
               </span>
               <span className={css.brandName}>
                 {renderSlot('sidebar.brand.name', {})}
@@ -444,25 +410,6 @@ export function SidebarRoot({
           </span>
         )}
         {leadTools}
-        {pluginsPanel !== undefined && (
-          <Tooltip label={pluginsPanel.label} delayMs={500} side="bottom" portal>
-            <button
-              type="button"
-              className={clsx(css.iconButton, css.pluginsButton)}
-              data-dshsn-plugins="true"
-              aria-label={pluginsPanel.label}
-              aria-current={activePanelId === pluginsPanel.id ? 'page' : undefined}
-              onClick={() => {
-                trackEntryClick({ menu_name: 'plugin', position: 'sidebar' })
-                selectPanel(pluginsPanel.id)
-              }}
-            >
-              <span className={css.panelGlyph} aria-hidden="true">
-                {renderFactorySlot('sidebar.panel.icon', { id: pluginsPanel.id, size: 16, active: activePanelId === pluginsPanel.id })}
-              </span>
-            </button>
-          </Tooltip>
-        )}
         {toolsNav}
         {(!darwinDesktop || wide) && toggle}
       </div>
@@ -472,9 +419,8 @@ export function SidebarRoot({
 
       {/* The label fades before the hover/focus shortcut, including on translucent backgrounds. */}
 
-      {/* Settings and footer actions (achievements) stay mounted in their own
-          column context, out of flow; the strip's resident tools open them
-          through their own triggers. */}
+      {/* Settings and footer actions stay mounted in their own column context,
+          out of flow; the logo row's brand seat opens the settings trigger. */}
       <div ref={parked} className={css.parkedSeats} aria-hidden="true">
         {renderSlot('sidebar.settings', { wide })}
         {renderSlot('sidebar.footer.action', { wide })}
@@ -494,9 +440,6 @@ export function SidebarRoot({
               ? renderSlot('sidebar.workspaces', {
                 wide,
                 expandSidebar: () => { if (collapsed) toggleSidebar() },
-                // Spreading only when carried keeps the optional owner fact
-                // absent (exactOptionalPropertyTypes) instead of `undefined`.
-                ...(settingsInSectionHeader ? { headerLeading: () => settingsTool } : {}),
               }, { hookContext: sectionHookContext })
               : renderSlot('sidebar.teams', {
                 wide,
