@@ -251,5 +251,6 @@ describe('SidebarRoot.module.css', () => {
     expect(rail("[data-sidebar-collapsed='true'] .dshsn-lead")?.get('display')).toBe('none')
     expect(rail("[data-sidebar-collapsed='true'] .dshsn-tools")?.get('flex-wrap')).toBe('nowrap')
     expect(rail("[data-sidebar-collapsed='true'] .dshsn-toolsWrap")?.get('order')).toBe('0')
+    expect(rail("[data-sidebar-collapsed='true'] [data-window-drag] > [data-sidebar-toggle]")?.get('order')).toBe('-1')
   })
 })
