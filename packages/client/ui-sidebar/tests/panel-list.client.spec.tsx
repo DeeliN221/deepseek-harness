@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 /**
- * The sidebar's logo row draws the resident entries (成就 → 上下文洞察) in front
- * of the Plugins launcher and the remaining tool strip behind it, plus the
- * settings seat. This suite covers dynamic membership, selection, locale
- * refresh, disposal, analytics, the row's DOM order and its arrow-key walk
- * through the production slot renderer.
+ * The sidebar's logo row draws the settings gear in the brand seat, the
+ * resident entry (上下文洞察) in front of the Plugins launcher, and the
+ * remaining tool strip behind it. This suite covers dynamic membership,
+ * selection, locale refresh, disposal, analytics, the row's DOM order and its
+ * arrow-key walk through the production slot renderer.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -147,7 +147,7 @@ function strip(view: ReturnType<SlotTestRuntime['renderRoot']>) {
   return nav
 }
 
-/** The resident group in front of the Plugins launcher (成就 + 上下文洞察). */
+/** The resident group in front of the Plugins launcher (上下文洞察). */
 function lead(view: ReturnType<SlotTestRuntime['renderRoot']>) {
   const group = view.container.querySelector<HTMLElement>('.dshsn-lead')
   if (group === null) throw new Error('lead group not rendered')
@@ -171,22 +171,20 @@ function logoRow(view: ReturnType<SlotTestRuntime['renderRoot']>) {
 function launcherOrder(view: ReturnType<SlotTestRuntime['renderRoot']>) {
   return [...logoRow(view).querySelectorAll<HTMLElement>('button')]
     .map(button => button.getAttribute('data-dshsn-tool')
-      ?? button.getAttribute('data-dshsn-panel')
-      ?? (button.hasAttribute('data-dshsn-plugins') ? PLUGINS : null))
+      ?? button.getAttribute('data-dshsn-panel'))
     .filter((id): id is string => id !== null)
 }
 
 /**
- * Mount the parked seats a deployment's plugins claim: the settings seat and
- * the achievements footer action (list seat). Every entry is optional so a
- * spec can assert the row before and after a registrant appears.
+ * Mount the parked seats a deployment's plugins claim: the settings seat, plus
+ * an optional footer action. Every entry is optional so a spec can assert the
+ * row before and after a registrant appears.
  * @param runtime - slot test runtime.
  * @param on - click handlers for the seat triggers.
  * @returns the mounted registration, disposable as one unit.
  */
 async function mountSeats(runtime: SlotTestRuntime, on: {
   settings?: () => void
-  footer?: () => void
 } = {}) {
   return runtime.mount({
     inject: ['slots'],
@@ -194,26 +192,32 @@ async function mountSeats(runtime: SlotTestRuntime, on: {
       ctx.slots.inject('sidebar.settings', () => ctx.slots.register({ name: 'sidebar.settings' }, () => (
         <button type="button" aria-label="Settings seat" onClick={on.settings}>gear</button>
       )))
+    },
+  })
+}
+
+/** Mount a footer-action registrant (a parked list seat with no logo-row entry). */
+async function mountFooterAction(runtime: SlotTestRuntime) {
+  return runtime.mount({
+    inject: ['slots'],
+    apply(ctx: Context) {
       ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
-        name: 'sidebar.footer.action', id: 'achievements',
-      }, () => <button type="button" aria-label="Achievements seat" onClick={on.footer}>trophy</button>))
+        name: 'sidebar.footer.action', id: 'usage',
+      }, () => <button type="button" aria-label="Usage seat">usage</button>))
     },
   })
 }
 
 /**
- * Mount the browsing region a deployment fills `sidebar.workspaces` with — the
- * one hole whose section header can carry the shell's leading control.
+ * Mount the browsing region a deployment fills `sidebar.workspaces` with.
  * @param runtime - slot test runtime.
  * @returns the mounted registration, disposable as one unit.
  */
 async function mountSection(runtime: SlotTestRuntime) {
-  function Section({ wide, headerLeading }: PropsRuntime<'sidebar.workspaces'>) {
+  function Section({ wide }: PropsRuntime<'sidebar.workspaces'>) {
     return (
-      <div data-testid="workspaces">
-        {wide && headerLeading !== undefined && (
-          <header data-testid="section-header">{headerLeading()}</header>
-        )}
+      <div data-testid="workspaces" data-wide={wide}>
+        <header data-testid="section-header" />
       </div>
     )
   }
@@ -332,19 +336,11 @@ describe('sidebar fixed tool strip', () => {
     // Remounting restores both strip members in the shell's order ranking.
     expect(runtime.slots.entries('sidebar.panellist').map(entry => entry.options.id)).toEqual([TASK_BOARD, TASK_CENTER])
   })
-
-  it('shows the Plugins launcher in the logo row without joining the strip', async () => {
-    const { runtime, view } = await bench()
-    await mountPanel(runtime, { id: PLUGINS, heading: 'Plugins content', label: 'Plugins' })
-    const plugins = await view.findByRole('button', { name: 'Plugins' })
-    expect(plugins.getAttribute('data-dshsn-panel')).toBeNull()
-    expect(within(strip(view)).queryByRole('button', { name: 'Plugins' })).toBeNull()
-  })
 })
 
 describe('sidebar logo row layout', () => {
   it.each([false, true])(
-    'orders 成就 → 上下文洞察 → 插件 → 工具行 in the logo row (collapsed=%s)',
+    'orders 设置 → 上下文洞察 → 工具行 in the logo row (collapsed=%s)',
     async (collapsed) => {
       const { runtime, locale, view } = await bench(collapsed)
       await mountStrip(runtime, locale)
@@ -352,49 +348,44 @@ describe('sidebar logo row layout', () => {
       await mountPanel(runtime, { id: PLUGINS, heading: 'Plugins content', label: 'Plugins' })
       await mountSeats(runtime)
 
-      // 2026-11-30 user requirement: the two resident entries sit to the LEFT of
-      // the Plugins tab, and the settings seat stays last.
-      expect(launcherOrder(view)).toEqual([
-        'achievements', CONTEXT, PLUGINS, TASK_BOARD, TASK_CENTER, 'settings',
-      ])
-      // The resident group is exactly those two, in that order.
+      // 2026-12-01 user requirement: the settings gear replaces the brand icon
+      // at the head of the wide row; the rail has no brand seat, so the gear
+      // stays at the strip's end there. The Plugins page keeps no launcher: the
+      // settings entry opens it (2026-12-05).
+      expect(launcherOrder(view)).toEqual(collapsed
+        ? [CONTEXT, TASK_BOARD, TASK_CENTER, 'settings']
+        : ['settings', CONTEXT, TASK_BOARD, TASK_CENTER])
+      // The resident group is exactly the context entry.
       expect(within(lead(view)).getAllByRole('button').map(button => button.getAttribute('aria-label')))
-        .toEqual(['Achievements', 'Context insight'])
-      // …and neither of them joins the scrollable strip behind the Plugins tab.
+        .toEqual(['Context insight'])
+      // …and it does not join the scrollable strip behind it.
       expect([...strip(view).querySelectorAll('[data-dshsn-panel]')].map(node => node.getAttribute('data-dshsn-panel')))
         .toEqual([TASK_BOARD, TASK_CENTER])
-      // The Plugins launcher keeps its own identity: a logo-row button, not a strip row.
-      const plugins = within(logoRow(view)).getByRole('button', { name: 'Plugins' })
-      expect(plugins.hasAttribute('data-dshsn-plugins')).toBe(true)
-      expect(plugins.getAttribute('data-dshsn-panel')).toBeNull()
+      // The Plugins page is registered but never gets a logo-row launcher.
+      expect(within(logoRow(view)).queryByRole('button', { name: 'Plugins' })).toBeNull()
     },
   )
 
-  it('renders the achievements entry only while the footer-action seat has a registrant', async () => {
-    const footer = vi.fn()
+  it('draws no logo-row entry for a footer-action registrant', async () => {
     const { runtime, view } = await bench()
     await mountPanel(runtime, { id: CONTEXT, heading: 'Context content', label: 'Context insight' })
-    // No footer-action registrant: the achievements entry is not drawn at all.
-    expect(view.container.querySelector('[data-dshsn-tool="achievements"]')).toBeNull()
+    const before = launcherOrder(view)
+
+    // The achievements proxy is gone: a footer action stays in its parked seat
+    // and never claims a launcher of its own in the logo row.
+    const footer = await mountFooterAction(runtime)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-slot="sidebar.footer.action"]')).not.toBeNull()
+    })
+    expect(launcherOrder(view)).toEqual(before)
     expect(within(lead(view)).getAllByRole('button').map(button => button.getAttribute('aria-label')))
       .toEqual(['Context insight'])
 
-    const seats = await mountSeats(runtime, { footer })
+    await footer.dispose()
     await waitFor(() => {
-      expect(within(lead(view)).getAllByRole('button').map(button => button.getAttribute('aria-label')))
-        .toEqual(['Achievements', 'Context insight'])
+      expect(view.container.querySelector('[data-slot="sidebar.footer.action"]')?.textContent).toBe('')
     })
-    // The resident entry proxies the parked seat's own trigger.
-    fireEvent.click(within(lead(view)).getByRole('button', { name: 'Achievements' }))
-    expect(footer).toHaveBeenCalledTimes(1)
-
-    // Disposing the registrant takes the entry back out with it.
-    await seats.dispose()
-    await waitFor(() => {
-      expect(view.container.querySelector('[data-dshsn-tool="achievements"]')).toBeNull()
-    })
-    expect(within(lead(view)).getAllByRole('button').map(button => button.getAttribute('aria-label')))
-      .toEqual(['Context insight'])
+    expect(launcherOrder(view)).toEqual(before)
   })
 
   it('walks the whole row with the arrow keys, across the lead group and the strip', async () => {
@@ -425,34 +416,30 @@ describe('sidebar logo row layout', () => {
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
   })
 
-  it('hands the settings entry to the browsing region header once that hole is filled', async () => {
+  it('keeps the settings gear in the brand seat while the browsing region is mounted', async () => {
     const { runtime, view } = await bench()
-    await mountSeats(runtime)
-    // No browsing region yet: the strip keeps the gear, so it stays reachable.
-    expect(within(strip(view)).getByRole('button', { name: 'Settings' })).toBeTruthy()
-
     await mountSection(runtime)
-    const header = await view.findByTestId('section-header')
-    // 2026-12-01 user requirement: the gear sits in the section header row
-    // (beside search) and leaves the logo row, which cannot fit it on a phone.
+    await mountSeats(runtime)
+
+    // The gear replaces the brand icon at the head of the row and stays there:
+    // the browsing region's own section header carries no shell control.
     await waitFor(() => {
-      expect(within(header).getByRole('button', { name: 'Settings' })).toBeTruthy()
+      expect(within(logoRow(view)).getByRole('button', { name: 'Settings' })).toBeTruthy()
     })
+    expect(launcherOrder(view)[0]).toBe('settings')
     expect(within(strip(view)).queryByRole('button', { name: 'Settings' })).toBeNull()
-    expect(launcherOrder(view)).not.toContain('settings')
-    // The parked seat keeps its own trigger: the header button only proxies it.
+    // The parked seat keeps its own trigger: the row button only proxies it.
     expect(view.container.querySelector('[data-slot="sidebar.settings"]')).not.toBeNull()
   })
 
-  it('keeps the settings entry in the rail strip while the region is mounted', async () => {
+  it('keeps the settings entry in the rail strip', async () => {
     const { runtime, view } = await bench(true)
-    await mountSeats(runtime)
     await mountSection(runtime)
-    // The rail has no section header, so the strip must keep carrying the gear.
+    await mountSeats(runtime)
+    // The rail has no brand seat, so the strip must keep carrying the gear.
     await waitFor(() => {
       expect(within(strip(view)).getByRole('button', { name: 'Settings' })).toBeTruthy()
     })
-    expect(view.queryByTestId('section-header')).toBeNull()
   })
 })
 
@@ -525,18 +512,19 @@ describe('sidebar view tabs', () => {
 })
 
 describe('sidebar entry click analytics', () => {
-  it('reports the Plugins launcher and leaves strip icons unreported', async () => {
+  it('leaves logo-row entries unreported', async () => {
     const track = vi.fn<TrackProductEvent>()
     const { runtime, locale, layout, view } = await bench(false, track)
     await mountStrip(runtime, locale)
+    await mountPanel(runtime, { id: CONTEXT, heading: 'Context content', label: 'Context insight', order: 30 })
     await mountPanel(runtime, { id: PLUGINS, heading: 'Plugins content', label: 'Plugins' })
-    fireEvent.click(await view.findByRole('button', { name: 'Plugins' }))
-    for (const name of ['Alpha panel', 'Task board']) {
-      fireEvent.click(within(strip(view)).getByRole('button', { name }))
+    for (const name of ['Context insight', 'Alpha panel', 'Task board']) {
+      fireEvent.click(await view.findByRole('button', { name }))
     }
-    expect(track.mock.calls).toEqual([['sidebar_menu_click', { menu_name: 'plugin', position: 'sidebar' }]])
-    expect(layout.selectPanel.mock.calls).toEqual([[PLUGINS], [TASK_CENTER], [TASK_BOARD]])
-    expect(track.mock.invocationCallOrder[0]).toBeLessThan(layout.selectPanel.mock.invocationCallOrder[0]!)
+    // Panel launchers report nothing; the removed Plugins launcher was the only
+    // sidebar entry that did.
+    expect(track).not.toHaveBeenCalled()
+    expect(layout.selectPanel.mock.calls).toEqual([[CONTEXT], [TASK_CENTER], [TASK_BOARD]])
   })
 })
 

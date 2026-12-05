@@ -25,7 +25,6 @@ export type NavGlyphName =
   | 'bot-team'
   | 'plugins'
   | 'settings'
-  | 'achievements'
   | 'workspace'
 
 /** Presentation props shared by every nav glyph. */
@@ -240,35 +239,6 @@ export function SettingsGlyph({ size, panelId }: NavGlyphProps) {
 }
 
 /**
- * 成就: a trophy whose cup pops and whose pale shine sweeps across on hover.
- * @param props - requested size and optional panel identity.
- * @returns the achievements glyph.
- */
-export function AchievementsGlyph({ size, panelId }: NavGlyphProps) {
-  return (
-    <Glyph name="achievements" size={size} panelId={panelId}>
-      <g data-l="all">
-        <g data-l="0" data-layer="main">
-          <path d="M 5.4 3.2 Q 5.5 7.6 8 7.6 Q 10.5 7.6 10.6 3.2 Z" />
-        </g>
-        <g data-l="1" data-layer="main">
-          <path d="M 7.35 7.4 L 8.65 7.4 L 8.65 10.3 L 7.35 10.3 Z" />
-          <path d="M 5.8 10.4 L 10.2 10.4 L 10.2 12 Q 10.2 12.5 9.7 12.5 L 6.3 12.5 Q 5.8 12.5 5.8 12 Z" />
-        </g>
-        <g data-l="2" data-layer="detail">
-          <path d="M 5.35 3.9 C 3.75 4 3.7 6.1 5.3 6.3" strokeWidth="1.05" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M 10.65 3.9 C 12.25 4 12.3 6.1 10.7 6.3" strokeWidth="1.05" strokeLinecap="round" strokeLinejoin="round" />
-        </g>
-        <g data-l="3" data-layer="soft">
-          <path d="M 6.15 4.2 L 6.95 4.2 L 6.95 5.7 Q 6.95 6.25 6.55 6.25 Q 6.15 6.25 6.15 5.7 Z" />
-        </g>
-      </g>
-    </Glyph>
-  )
-}
-
-
-/**
  * 工作区: Kubai `folder` — the section glyph the browsing region never had; its
  * body lifts while the front panel settles when the header is hovered.
  * @param props - requested size.
@@ -317,7 +287,6 @@ export function NavGlyph({ name, ...props }: NavGlyphProps & { name: NavGlyphNam
     case 'bot-team': return <BotTeamGlyph {...props} />
     case 'plugins': return <PluginsGlyph {...props} />
     case 'settings': return <SettingsGlyph {...props} />
-    case 'achievements': return <AchievementsGlyph {...props} />
     case 'workspace': return <WorkspaceGlyph {...props} />
   }
 }
