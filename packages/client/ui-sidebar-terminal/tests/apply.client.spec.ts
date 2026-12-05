@@ -14,7 +14,6 @@ import type { SidebarRightCloseHandler } from '@deepseek-ai/dsh-client-ui-sideba
 import type { SidebarRightOpenTab } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { apply, inject } from '../src/client/index.ts'
 import { apply as hostApply } from '../src/index.ts'
-import { TerminalGuide, type TerminalGuideInjected } from '../src/client/TerminalGuide.tsx'
 import { LazyTerminalBody } from '../src/client/LazyTerminalBody.tsx'
 import { TerminalTitle } from '../src/client/TerminalTitle.tsx'
 import { AgentTerminalOpener, type AgentTerminalOpenerInjected } from '../src/client/AgentTerminalOpener.tsx'
@@ -50,7 +49,6 @@ async function mountPlugin() {
   const releaseRoster = vi.fn()
   const terminals = {
     retainTabs: vi.fn(), view: vi.fn(() => model), close: vi.fn(), closeFailures: {}, retryClose: vi.fn(),
-    launchShells: vi.fn(async () => ({ shells: [], selectedShell: undefined })), selectShell: vi.fn(),
     recover: vi.fn(async (_sessionId: SessionId): Promise<WebTerminalInfo[]> => []),
     watch: vi.fn((sessionId: SessionId, listener: (terminals: readonly WebTerminalInfo[]) => void) => {
       rosterListeners.set(sessionId, listener)
@@ -60,7 +58,7 @@ async function mountPlugin() {
     bind: vi.fn((_sessionId: SessionId, contentId: string, id: WebTerminalId) => { represented.add(id); bound.set(contentId, id) }),
     boundTerminal: vi.fn((_sessionId: SessionId, contentId: string) => bound.get(contentId)),
   }
-  let params: { terminalId: WebTerminalId } | { shellPath: string } | undefined
+  let params: { terminalId: WebTerminalId } | undefined
   const occurrence = vi.fn(() => ({ navigation: { getSnapshot: () => ({ params, address: 'sidebar://terminal/content' }) } }))
   const sidebarTabs: { id: string; kind: string; contentId: string }[] = []
   let adopted = true
@@ -108,7 +106,8 @@ it('registers terminal views and the agent terminal opener without recovery or c
   try {
     const definition = h.tabs.get('terminal')!
     expect(definition.title('sidebar://terminal')).toBe('title')
-    expect(definition.guide?.map(entry => [entry.order, entry.title(), entry.description?.()])).toEqual([[20, 'new', 'description']])
+    expect(definition.guide?.map(entry => [entry.order, entry.title(), entry.description?.(), entry.commandId]))
+      .toEqual([[20, 'new', 'description', 'terminal.new']])
     const Icon = definition.guide?.[0]?.icon
     if (Icon === undefined) throw new Error('Terminal guide icon was not registered')
     expect(renderToStaticMarkup(createElement(Icon, { size: 22 }))).toContain('width="22"')
@@ -116,31 +115,20 @@ it('registers terminal views and the agent terminal opener without recovery or c
     expect(definition.multiple).toBe(true)
     expect(h.dictionaries.get('sidebarTerminal')).toEqual({ en, zh, ja, es, fr, de, ru, pt })
     expect(h.entries.map(entry => [entry.name, entry.component, entry.locale])).toEqual([
-      ['sidebar.right.tab.guide.entry', TerminalGuide, 'sidebarTerminal'],
       ['sidebar.right.pane.tab', LazyTerminalBody, 'sidebarTerminal'],
       ['sidebar.right.pane.tab.title', TerminalTitle, 'sidebarTerminal'],
       ['conversation.session.header.actions', AgentTerminalOpener, 'sidebarTerminal'],
     ])
     const sessionId = 'session' as SessionId
-    const launcher = h.entries[0]!.inject(sessionId) as TerminalGuideInjected
-    const signal = new AbortController().signal
-    await launcher.loadShells(signal)
-    expect(h.terminals.launchShells).toHaveBeenCalledWith(sessionId, signal)
-    launcher.selectShell('/bin/bash')
-    expect(h.terminals.selectShell).toHaveBeenCalledWith('/bin/bash')
-    const face = h.entries[1]!.inject(sessionId) as TerminalInjected
+    const face = h.entries[0]!.inject(sessionId) as TerminalInjected
     // The body reads the application theme through the global `useTheme` standard prop, not an injected source.
     expect(face).not.toHaveProperty('hooks')
     expect(face.view('tab')).toBe(h.model)
-    expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'tab', 'sidebar://terminal/content', undefined, undefined)
+    expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'tab', 'sidebar://terminal/content', undefined)
     const terminalId = 'retained' as WebTerminalId
     h.setParams({ terminalId })
-    h.setParams({ shellPath: '/bin/bash' })
-    face.view('tab')
-    expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'tab', 'sidebar://terminal/content', undefined, '/bin/bash')
-    h.setParams({ terminalId })
     expect(face.keyedHooks.terminal('tab')).toBe(h.model.state)
-    expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'tab', 'sidebar://terminal/content', terminalId, undefined)
+    expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'tab', 'sidebar://terminal/content', terminalId)
     expect(h.occurrence).toHaveBeenLastCalledWith(sessionId, { id: 'tab' })
     if (h.closeHandler === undefined) throw new Error('Terminal close handler was not registered')
     h.closeHandler(sessionId, { id: 'tab', contentId: 'sidebar://terminal/content' } as Parameters<SidebarRightCloseHandler>[1])

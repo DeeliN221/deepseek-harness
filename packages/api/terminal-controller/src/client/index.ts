@@ -7,8 +7,7 @@ import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client
 import { TerminalView, type TerminalRemote } from './model.ts'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
-import type { TerminalShell, WebTerminalId, WebTerminalInfo } from '../types.ts'
-import { preferredShell, rememberShell } from './shell-preference.ts'
+import type { WebTerminalId, WebTerminalInfo } from '../types.ts'
 import { TerminalCloseRequests, type TerminalCloseRequest } from './close-requests.ts'
 import { TerminalWindowHold } from './retention.ts'
 import { TerminalBindings } from './bindings.ts'
@@ -23,12 +22,6 @@ declare module '@deepseek-ai/cordis' {
     /** React-free browser terminal views and explicit process cleanup. */
     webTerminals: ClientTerminals
   }
-}
-
-/** Host-discovered shell menu with the browser's remembered available choice. */
-export interface TerminalLaunchShells {
-  readonly shells: readonly TerminalShell[]
-  readonly selectedShell: string | undefined
 }
 
 /** A failed background close that can be retried without restoring its tab. */
@@ -98,10 +91,9 @@ export class ClientTerminals extends Service {
    * @param key - sidebar occurrence key.
    * @param contentId - globally unique content identity; layout-local tab ids are not persistence keys.
    * @param terminalId - existing Host identity when restoring a listed terminal; otherwise reuse the saved content identity.
-   * @param shellPath - explicit shell for a new terminal; restored terminals retain their own shell.
    * @returns its observable state and terminal commands.
    */
-  view(sessionId: SessionId, key: string, contentId: string, terminalId?: WebTerminalId, shellPath?: string): TerminalView {
+  view(sessionId: SessionId, key: string, contentId: string, terminalId?: WebTerminalId): TerminalView {
     let views = this.views.get(sessionId)
     if (views === undefined) { views = new Map(); this.views.set(sessionId, views) }
     let view = views.get(key)
@@ -109,7 +101,7 @@ export class ClientTerminals extends Service {
       const saved = terminalId ?? this.bindings.get(sessionId, contentId)
       const id = saved ?? randomUUID() as WebTerminalId
       this.bindings.set(sessionId, contentId, id)
-      view = new TerminalView(sessionId, this.remote, this.ctx.remote, this.inventory(sessionId), id, saved === undefined, shellPath,
+      view = new TerminalView(sessionId, this.remote, this.ctx.remote, this.inventory(sessionId), id, saved === undefined,
         signal => this.hold(sessionId, id).ready(signal))
       views.set(key, view)
       this.reconcileHolds()
@@ -170,25 +162,6 @@ export class ClientTerminals extends Service {
     }
     return inventory
   }
-
-  /**
-   * Discover available launch choices on demand without allocating a PTY.
-   * @param sessionId - target Session.
-   * @param signal - the menu request lifetime.
-   * @returns installed shells and the currently usable browser preference.
-   */
-  async launchShells(sessionId: SessionId, signal: AbortSignal): Promise<TerminalLaunchShells> {
-    const result = await this.remote.shells(sessionId, signal)
-    if (!result.ok) throw new Error(result.error.message)
-    const previous = preferredShell()
-    return { shells: result.value, selectedShell: result.value.find(shell => shell.path === previous)?.path ?? result.value[0]?.path }
-  }
-
-  /**
-   * Remember the guide selection before allocating its terminal tab.
-   * @param path - shell selected from Host discovery.
-   */
-  selectShell(path: string): void { rememberShell(path) }
 
   /**
    * Save a close intent and release the tab immediately; cleanup outlives DOM unmount and reload.
