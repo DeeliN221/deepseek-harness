@@ -353,21 +353,23 @@
 }
 
 /* ── rail (0.2.9): one horizontal strip, scrolled sideways ───────────────
+   The collapsed flag lives on AppFrame's frame element as `data-sidebar-collapsed`;
+   it is not set on `<html>`, so every rail rule below must key on that ancestor.
    Master reflows the tool row into a vertical block once the column is the
    56px rail. The navigation must stay a single row there too, so the whole
    logo row becomes the scroller and the tools keep their inline flow. */
-html[data-sidebar-collapsed='true'] .logoRow {
+[data-sidebar-collapsed='true'] .logoRow {
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
 }
 
-html[data-sidebar-collapsed='true'] .logoRow::-webkit-scrollbar {
+[data-sidebar-collapsed='true'] .logoRow::-webkit-scrollbar {
   display: none;
 }
 
-html[data-sidebar-collapsed='true'] .dshsn-toolsWrap,
-html[data-sidebar-collapsed='true'] .dshsn-toolsWrap[data-wide='false'] {
+[data-sidebar-collapsed='true'] .dshsn-toolsWrap,
+[data-sidebar-collapsed='true'] .dshsn-toolsWrap[data-wide='false'] {
   flex: 0 0 auto;
   order: 0;
   margin-top: 0;
@@ -377,17 +379,17 @@ html[data-sidebar-collapsed='true'] .dshsn-toolsWrap[data-wide='false'] {
 /* rail 只有 56px：0.2.14 新加的「成就 + 上下文洞察」整组是横向 inline-flex，
    放进 rail 会把这行撑宽，把折叠按钮挤出可视区（折叠后点不回去）。rail 下隐藏该组，
    展开后自动恢复；折叠态仍保留插件入口与工具行本来的一组。 */
-html[data-sidebar-collapsed='true'] .dshsn-lead {
+[data-sidebar-collapsed='true'] .dshsn-lead {
   display: none;
 }
 
 /* 第二行的「工作区 / 智能体团队」分段开关在 56px rail 里会把中文竖排成两列，
    既占地方又不可读；折叠态直接收起，展开后恢复。 */
-html[data-sidebar-collapsed='true'] .dshsn-switch {
+[data-sidebar-collapsed='true'] .dshsn-switch {
   display: none;
 }
 
-html[data-sidebar-collapsed='true'] .dshsn-tools {
+[data-sidebar-collapsed='true'] .dshsn-tools {
   flex: 0 0 auto;
   flex-wrap: nowrap;
   overflow: visible;

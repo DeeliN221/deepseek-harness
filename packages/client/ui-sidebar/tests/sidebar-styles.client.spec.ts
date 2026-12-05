@@ -6,6 +6,7 @@ import { transform } from 'lightningcss'
 import { describe, expect, it } from 'vitest'
 
 const css = readFileSync(fileURLToPath(new URL('../src/client/SidebarRoot.module.css', import.meta.url)), 'utf8')
+const navCss = readFileSync(fileURLToPath(new URL('../src/client/sidebar-nav.css', import.meta.url)), 'utf8')
 
 /**
  * Split a selector list at its top-level commas, keeping commas inside `:is()`, `:where()` and `:not()`.
@@ -32,10 +33,11 @@ function selectorsOf(list: string): string[] {
 /**
  * Declarations of one exact selector, keyed by property.
  * @param selector - exact selector text.
+ * @param sheet - stylesheet text to read; defaults to the CSS Module.
  * @returns the normalized declarations, or undefined when absent.
  */
-function declarations(selector: string): Map<string, string> | undefined {
-  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, ' ')
+function declarations(selector: string, sheet = css): Map<string, string> | undefined {
+  const withoutComments = sheet.replace(/\/\*[\s\S]*?\*\//g, ' ')
   for (const [, selectorList = '', body = ''] of withoutComments.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (!selectorsOf(selectorList).includes(selector)) continue
     const found = new Map<string, string>()
@@ -239,5 +241,15 @@ describe('SidebarRoot.module.css', () => {
     expect(collapsed?.get('position')).toBe('absolute')
     expect(collapsed?.get('right')).toBe('5px')
     expect(collapsed?.get('top')).toBe('5px')
+  })
+
+  it('collapses the segmented view switch and the resident lead group into the rail', () => {
+    // AppFrame publishes the flag on its frame element, not on `<html>`.
+    expect(navCss).not.toMatch(/html\[data-sidebar-collapsed/)
+    const rail = (selector: string): Map<string, string> | undefined => declarations(selector, navCss)
+    expect(rail("[data-sidebar-collapsed='true'] .dshsn-switch")?.get('display')).toBe('none')
+    expect(rail("[data-sidebar-collapsed='true'] .dshsn-lead")?.get('display')).toBe('none')
+    expect(rail("[data-sidebar-collapsed='true'] .dshsn-tools")?.get('flex-wrap')).toBe('nowrap')
+    expect(rail("[data-sidebar-collapsed='true'] .dshsn-toolsWrap")?.get('order')).toBe('0')
   })
 })
