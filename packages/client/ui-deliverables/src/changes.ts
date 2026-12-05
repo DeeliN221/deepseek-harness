@@ -165,20 +165,6 @@ export function isPendingFile(value: unknown): value is WorkspacePendingFile {
 }
 
 /**
- * Validate the pending list read from the pending route. The optional `undo`
- * field is checked separately by {@link pendingUndoOf}, so a Host regression
- * there cannot hide the list itself.
- * @param value - decoded JSON.
- * @returns whether the value names at least one turn and a complete file list.
- */
-export function isPendingChanges(value: unknown): value is WorkspacePendingChanges {
-  if (!isRecord(value)) return false
-  const { turns, files } = value
-  return Array.isArray(turns) && turns.length > 0 && turns.every(turn => Number.isSafeInteger(turn) && (turn as number) >= 1)
-    && Array.isArray(files) && files.every(isPendingFile)
-}
-
-/**
  * Read the undo availability a pending payload advertises.
  * @param value - decoded pending payload.
  * @returns the availability when the Host names the files its last restore wrote back, or undefined for any other shape.
@@ -189,6 +175,23 @@ export function pendingUndoOf(value: unknown): PendingUndoAvailability | undefin
   if (!isRecord(undo) || undo.available !== true) return undefined
   const files = undo.files
   return Array.isArray(files) && files.every(file => typeof file === 'string') ? { available: true, files } : undefined
+}
+
+/**
+ * Validate the pending list read from the pending route. The optional `undo`
+ * field is checked separately by {@link pendingUndoOf}, so a Host regression
+ * there cannot hide the list itself. Turns are the un-acknowledged ones, so a
+ * list may name none only while the Host still advertises an undo it serves for
+ * them; an emptied list without one is not a payload this reader accepts.
+ * @param value - decoded JSON.
+ * @returns whether the value names a turn list and a complete file list.
+ */
+export function isPendingChanges(value: unknown): value is WorkspacePendingChanges {
+  if (!isRecord(value)) return false
+  const { turns, files } = value
+  return Array.isArray(turns) && turns.every(turn => Number.isSafeInteger(turn) && (turn as number) >= 1)
+    && (turns.length > 0 || pendingUndoOf(value) !== undefined)
+    && Array.isArray(files) && files.every(isPendingFile)
 }
 
 /**

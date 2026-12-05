@@ -6,7 +6,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PendingChanges, PendingRestoreOutcome } from '../src/changes.ts'
-import { pendingChangesUrl, pendingUndoUrl } from '../src/changes.ts'
+import { pendingChangesOf, pendingChangesUrl, pendingUndoUrl } from '../src/changes.ts'
 import { PendingDock } from '../src/client/PendingDock.tsx'
 import { PendingStore } from '../src/client/pending-store.ts'
 import { en } from '../src/client/locales.ts'
@@ -231,6 +231,26 @@ it('keeps the dock when the payload offers an undo and lists no pending file', (
   const view = render(<PendingDock {...value} />)
   expect(view.getByRole('button', { name: 'Undo last revert' })).toBeTruthy()
   expect(view.queryByRole('button', { name: 'Expand' })).toBeTruthy()
+})
+
+it('accepts an emptied list that still advertises an undo, and offers that undo', async () => {
+  const emptied: PendingChanges = { turns: [], files: [], undo: { available: true, files: ['packages/a/src/one.ts'] } }
+  // The store's decode decides what is a well-formed payload, so read it through the real route shape.
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => emptied })))
+  const store = new PendingStore()
+  await store.load(sessionId)
+  const state = store.state.getSnapshot()[pendingChangesUrl(sessionId)]
+  expect(state).toEqual(emptied)
+  await store.dispose()
+  vi.unstubAllGlobals()
+
+  // Acknowledging every turn leaves no turn listed, yet the Service still advertises the undo it serves.
+  const view = render(<PendingDock {...props(state as PendingChanges).value} />)
+  expect(view.getByText('Unreviewed changes')).toBeTruthy()
+  expect(view.getByRole('button', { name: 'Undo last revert' })).toBeTruthy()
+  // The tolerance is tied to the undo: an emptied list without one stays malformed, and turns stay positive.
+  expect(pendingChangesOf({ turns: [], files: [] })).toBeUndefined()
+  expect(pendingChangesOf({ turns: [-1], files: [], undo: { available: true, files: [] } })).toBeUndefined()
 })
 
 it('posts the undo to the pending undo route and returns the restore-shaped answer', async () => {
