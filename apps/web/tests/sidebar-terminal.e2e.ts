@@ -19,7 +19,7 @@ async function openTerminal(page: Page, waitForShell = true): Promise<void> {
   if (await expand.isVisible()) await expand.click()
   const entry = page.locator('[data-sidebar-right-guide-entry="terminal"]')
   if (!await entry.isVisible()) await page.locator('[data-dockkit-add-tab]').click()
-  await entry.getByRole('button', { name: /^New terminal/u }).click()
+  await entry.click()
   if (waitForShell) await expect.poll(async () => await page.locator('.xterm-rows:visible').innerText()).toContain('bash-')
 }
 
@@ -384,46 +384,25 @@ describe.skipIf(process.platform === 'win32')('Web sidebar terminal', () => {
     expect(tripwire.pageErrors).toEqual([])
   })
 
-  it('chooses a shell from the guide menu, opens it directly, and remembers it after reload', async () => {
-    onTestFailed(() => saveFailureShot(page, 'sidebar-terminal-shell-choice'))
+  it('starts the Host default shell from the guide card without a shell menu', async () => {
+    onTestFailed(() => saveFailureShot(page, 'sidebar-terminal-default-shell'))
     await page.locator('[data-sidebar-right-expand]').click()
     const entry = page.locator('[data-sidebar-right-guide-entry="terminal"]')
     await page.locator('[data-sidebar-right-guide]').screenshot({ path: `${shots}/terminal-guide.png`, animations: 'disabled' })
-    const selector = entry.getByRole('button', { name: 'Choose shell', exact: true })
-    const titleBox = (await entry.getByText('New terminal', { exact: true }).boundingBox())!
-    const triggerBox = (await selector.boundingBox())!
-    expect(triggerBox.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width)
-    expect(triggerBox.x - titleBox.x - titleBox.width).toBeLessThan(8)
-    await page.emulateMedia({ colorScheme: 'dark' })
-    await selector.click()
-    await page.getByRole('menuitem', { name: 'bash', exact: true }).waitFor()
-    expect(handles).toHaveLength(0)
+    expect(await entry.locator('button').count()).toBe(0)
     await compareOrRefreshGolden(fileURLToPath(new URL('./expected/sidebar-terminal/guide.expected.md', import.meta.url)),
       await entry.ariaSnapshot(), webSnapshotMode())
-    await compareOrRefreshGolden(fileURLToPath(new URL('./expected/sidebar-terminal/shell-menu.expected.md', import.meta.url)),
-      await page.getByRole('menu').ariaSnapshot(), webSnapshotMode())
-    await page.screenshot({ path: `${shots}/shell-menu.png`, fullPage: true })
-    await page.keyboard.press('Escape')
-    expect(handles).toHaveLength(0)
-    await selector.click()
-    await page.getByRole('menuitem', { name: 'sh', exact: true }).click()
-    expect(await page.evaluate(() => localStorage.getItem('dsh.terminal.shell'))).toBe('/bin/sh')
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await entry.click()
     await page.locator('.xterm-helper-textarea:visible').waitFor()
-    await command(page, "printf 'CHOSEN_SHELL:%s\\n' \"$0\"")
+    await expect.poll(() => handles.length).toBe(1)
+    expect(await page.evaluate(() => localStorage.getItem('dsh.terminal.shell'))).toBe(null)
+    const agent = scaffold.ctx.agents.list()[0]!
+    expect(scaffold.ctx.terminalController.list(agent.id).map(info => info.shell.path)).toEqual(['/bin/bash'])
+    await command(page, "printf 'DEFAULT_SHELL:%s\\n' \"$0\"")
     const screen = page.locator('.xterm-rows:visible')
-    await expect.poll(() => screen.innerText()).toContain('CHOSEN_SHELL:/bin/sh')
-    const retained = processIdentity(0)
-    await page.reload({ waitUntil: 'load' })
-    await page.locator('.xterm-helper-textarea:visible').waitFor()
-    expect(alive(retained)).toBe(true)
-    await page.locator('[data-dockkit-add-tab]').click()
-    await selector.click()
-    await page.getByRole('menuitem', { name: 'sh', exact: true }).waitFor()
-    expect(await page.getByRole('menuitem', { name: 'sh', exact: true }).locator('svg').count()).toBe(1)
-    await page.keyboard.press('Escape')
-    await entry.getByRole('button', { name: /^New terminal/u }).click()
-    await expect.poll(() => handles.length).toBe(2)
-    expect(scaffold.ctx.terminalController.list(scaffold.ctx.agents.list()[0]!.id).map(info => info.shell.path)).toEqual(['/bin/sh', '/bin/sh'])
+    await expect.poll(() => screen.innerText()).toContain('DEFAULT_SHELL:/bin/bash')
+    await page.screenshot({ path: `${shots}/default-shell.png`, fullPage: true })
     expect(tripwire.pageErrors).toEqual([])
   })
 
