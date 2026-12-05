@@ -8,7 +8,6 @@ import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
-import type { WorkspaceRestoreResult } from '@deepseek-ai/dsh-workspace-changes/types'
 import {
   CHANGES_DIFF_PATH, CHANGES_OPEN_PATH, CHANGED_FILES_PATH, PENDING_ACCEPT_PATH, PENDING_ACKNOWLEDGE_PATH, PENDING_CHANGES_PATH,
   PENDING_DIFF_PATH, PENDING_RESTORE_PATH, PENDING_UNDO_PATH,
@@ -237,19 +236,12 @@ async function handlePendingRestore(ctx: Context, request: Request): Promise<Res
   }
 }
 
-/** The undo capability the Host-side change-tracking service adds for a completed restore. */
-interface PendingUndoService {
-  undoRestore?(sessionId: SessionId, signal: AbortSignal): Promise<WorkspaceRestoreResult | undefined>
-}
-
 /** Undo the last restore, writing back the content it replaced; 404 while the Host keeps no undo. */
 async function handlePendingUndo(ctx: Context, request: Request): Promise<Response> {
   const id = new URL(request.url).searchParams.get('sessionId')
   if (!id) return new Response('Invalid pending undo coordinates.', { status: 400 })
-  // TODO(integration): 去掉断言，Host 合并后类型已就绪
-  const { undoRestore } = ctx.workspaceChanges as typeof ctx.workspaceChanges & PendingUndoService
   try {
-    const outcome = await undoRestore?.(id as SessionId, request.signal)
+    const outcome = await ctx.workspaceChanges.undoRestore(id as SessionId, request.signal)
     if (outcome === undefined) return new Response('Pending undo unavailable.', { status: 404 })
     return Response.json(outcome, { headers: { 'cache-control': 'no-store' } })
   } catch (error: unknown) {
