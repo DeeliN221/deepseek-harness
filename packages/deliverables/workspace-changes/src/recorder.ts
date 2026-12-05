@@ -377,7 +377,7 @@ export class TurnRecorder {
 
   /**
    * The Session's un-acknowledged changes, merged by path across every turn recorded since the last acknowledgement.
-   * @returns the accumulated changes, or undefined when nothing is pending.
+   * @returns the accumulated changes, or undefined when nothing is pending and no restore is undoable.
    */
   pending(): WorkspacePendingChanges | undefined {
     const entries = [...this.records.entries()].filter(([seq]) => seq > this.ackedSeq).sort((a, b) => a[0] - b[0])
@@ -428,8 +428,8 @@ export class TurnRecorder {
       })
     }
     this.pendingEntries = kept.sort((a, b) => compareDisplay(a.file, b.file))
-    // Every remaining change was accepted or restored, so nothing is left to review.
-    if (this.pendingEntries.length === 0) return undefined
+    // Every remaining change was accepted or restored; a restore that is still undoable keeps serving the payload.
+    if (this.pendingEntries.length === 0 && this.undoBatch === undefined) return undefined
     return {
       turns,
       files: this.pendingEntries.map(entry => entry.file),

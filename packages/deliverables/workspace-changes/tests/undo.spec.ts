@@ -64,7 +64,12 @@ describe('workspace-changes undo', () => {
     expect(await ctx.workspaceChanges.undoRestore(session.id, signal)).toBeUndefined()
     expect(await ctx.workspaceChanges.restorePending(session.id, undefined, {}, signal))
       .toEqual({ restored: ['a.txt', 'b.txt', 'new.txt'], kept: [], unsupported: [] })
-    expect(ctx.workspaceChanges.pending(session.id)).toBeUndefined()
+    // Restoring every file empties the list while the payload still carries the undo.
+    expect(ctx.workspaceChanges.pending(session.id)).toEqual({
+      turns: [1],
+      files: [],
+      undo: { available: true, files: ['a.txt', 'b.txt', 'new.txt'] },
+    })
 
     expect(await ctx.workspaceChanges.undoRestore(session.id, signal))
       .toEqual({ restored: ['a.txt', 'b.txt', 'new.txt'], kept: [], unsupported: [] })
@@ -78,6 +83,32 @@ describe('workspace-changes undo', () => {
     expect(pending?.undo).toBeUndefined()
     expect(await ctx.workspaceChanges.undoRestore(session.id, signal)).toBeUndefined()
     expect(await ctx.workspaceChanges.undoRestore(brandString<SessionId>('elsewhere'), signal)).toBeUndefined()
+  })
+
+  it('serves the empty pending list while its restore is undoable and drops it once undone', async () => {
+    const cwd = await repository()
+    const ctx = await boot()
+    const session = ctx.sessions.create(brandString<SessionId>('undo-empty'), { meta: { cwd } })
+    await record(ctx, session, 1, async () => {
+      await writeFile(join(cwd, 'a.txt'), 'l1\nl2 model\nl3\n')
+      await rm(join(cwd, 'b.txt'))
+    })
+
+    expect(await ctx.workspaceChanges.restorePending(session.id, undefined, {}, signal))
+      .toEqual({ restored: ['a.txt', 'b.txt'], kept: [], unsupported: [] })
+    // No file is left to review, but the payload keeps naming the undo that would put them back.
+    expect(ctx.workspaceChanges.pending(session.id)).toEqual({
+      turns: [1],
+      files: [],
+      undo: { available: true, files: ['a.txt', 'b.txt'] },
+    })
+
+    expect(await ctx.workspaceChanges.undoRestore(session.id, signal))
+      .toEqual({ restored: ['a.txt', 'b.txt'], kept: [], unsupported: [] })
+    // The undo puts the review back, so the empty payload with its undo is gone.
+    const pending = ctx.workspaceChanges.pending(session.id)
+    expect(pending?.undo).toBeUndefined()
+    expect(pending?.files.map(file => file.display)).toEqual(['a.txt', 'b.txt'])
   })
 
   it('keeps a file edited after its restore and puts the pending payload back', async () => {
