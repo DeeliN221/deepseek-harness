@@ -118,31 +118,12 @@ describe.skipIf(process.platform === 'win32')('Web sidebar shortcuts', () => {
       await page.keyboard.press(`${primary}+Shift+,`)
       await panel.waitFor()
 
-      const terminalGuide = panel.locator('[data-sidebar-right-guide-entry="terminal"]').getByRole('button').first()
+      const terminalGuide = panel.locator('[data-sidebar-right-guide-entry="terminal"]')
       await terminalGuide.hover()
       expect(await page.getByRole('tooltip').count()).toBe(0)
       await page.mouse.move(10, 10)
       await terminalGuide.focus()
       expect(await page.getByRole('tooltip').count()).toBe(0)
-
-      const terminalEntry = panel.locator('[data-sidebar-right-guide-entry="terminal"]')
-      const shellMenu = terminalEntry.getByRole('button', { name: 'Choose shell', exact: true })
-      // Sample both rectangles in one layout instead of crossing the panel's transition frames.
-      await expect.poll(() => terminalEntry.evaluate((entry) => {
-        const title = [...entry.querySelectorAll('span[aria-hidden="true"]')].find(element => element.textContent === 'New terminal')
-        const arrow = entry.querySelector('button[aria-label="Choose shell"]')
-        if (title === undefined || arrow === null) return null
-        const titleBounds = title.getBoundingClientRect()
-        const arrowBounds = arrow.getBoundingClientRect()
-        const gap = arrowBounds.left - titleBounds.right
-        return { ordered: gap >= 0, adjacent: gap < 8 }
-      })).toEqual({ ordered: true, adjacent: true })
-      await shellMenu.click()
-      await page.getByRole('menu').waitFor()
-      expect(await panel.locator('[data-sidebar-terminal]').count()).toBe(0)
-      await page.keyboard.press('Escape')
-      await page.getByRole('menu').waitFor({ state: 'detached' })
-      expect(await shellMenu.evaluate(element => element === document.activeElement)).toBe(true)
 
       await bind(page, primary, 'Browser', 'Toggle right sidebar')
       const browserGuide = panel.locator('[data-sidebar-right-guide-entry="browser"]')
