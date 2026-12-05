@@ -429,30 +429,15 @@
 /* Rail logo swap: collapsed, the toggle rests as the whale mark (brand ink,
    no hover circle) and hovering reveals the panel icon — the expand
    affordance (figma sidebar-hover flow). Expanded it is a plain panel icon. */
+/* Rail always keeps the panel icon: it is the expand affordance. A resting
+   brand mark left touch without a recognizable way back and made the collapsed
+   button read as decoration. */
 .collapsed .toggle .panelIcon {
+  display: inline;
+}
+
+.collapsed .toggle .railMark {
   display: none;
-}
-
-@media (hover: hover) {
-  .collapsed .toggle:hover .panelIcon {
-    display: inline;
-  }
-
-  .collapsed .toggle:hover .railMark {
-    display: none;
-  }
-}
-
-/* Touch has no hover to reveal the panel icon, so the rail would rest on the
-   brand mark alone with no visible expand affordance. Keep the panel icon. */
-@media (pointer: coarse) {
-  .collapsed .toggle .panelIcon {
-    display: inline;
-  }
-
-  .collapsed .toggle .railMark {
-    display: none;
-  }
 }
 
 .railMark {

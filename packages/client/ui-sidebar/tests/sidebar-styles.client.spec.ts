@@ -252,5 +252,7 @@ describe('SidebarRoot.module.css', () => {
     expect(rail("[data-sidebar-collapsed='true'] .dshsn-tools")?.get('flex-wrap')).toBe('nowrap')
     expect(rail("[data-sidebar-collapsed='true'] .dshsn-toolsWrap")?.get('order')).toBe('0')
     expect(rail("[data-sidebar-collapsed='true'] [data-window-drag] > [data-sidebar-toggle]")?.get('order')).toBe('-1')
+    expect(declarations('.collapsed .toggle .panelIcon')?.get('display')).toBe('inline')
+    expect(declarations('.collapsed .toggle .railMark')?.get('display')).toBe('none')
   })
 })

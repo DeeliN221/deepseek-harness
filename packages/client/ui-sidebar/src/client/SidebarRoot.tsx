@@ -166,9 +166,9 @@ export function SidebarRoot({
   }
 
   const darwinDesktop = isDarwinDesktop()
-  // Rail resting state is the whale mark; hovering swaps in the panel icon
-  // (the expand affordance, figma sidebar-hover flow). Expanded it is a plain
-  // panel icon.
+  // The rail keeps the panel icon, the expand affordance, on every pointer:
+  // the brand mark resting there left the collapsed button unreadable as a
+  // toggle and offered touch no hover to swap it.
   const toggle = (
     <Tooltip label={toggleLabel} shortcutKeys={shortcut?.keys} delayMs={500} side={captionTooltipSide} portal={drawer}>
       <button
