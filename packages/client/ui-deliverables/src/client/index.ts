@@ -23,12 +23,13 @@ import { changesReviewAddress } from '../changes.ts'
 import { ChangesDiffStore } from './changes-diff.ts'
 import { ChangesSummaryStore } from './changes-summary.ts'
 import { PendingStore } from './pending-store.ts'
-import { PendingDock, type PendingDockInjected } from './PendingDock.tsx'
+import { PendingTab, type PendingDockInjected } from './PendingDock.tsx'
 import { PresentedOpenController } from './present-open.ts'
 import { PresentRow } from './PresentRow.tsx'
 import { DeliverablesTail, type DeliverablesInjected } from './Deliverables.tsx'
 import { ReviewTab, type ReviewInjected } from './ReviewTab.tsx'
 import { CHANGES_REVIEW_ID, changesReviewDefinition } from './review-definition.ts'
+import { PENDING_ID, pendingDefinition } from './pending-definition.ts'
 import { createReviewStore } from './review-store.ts'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type DeliverablesKey } from './locales.ts'
 import {
@@ -86,24 +87,22 @@ export function apply(ctx: ClientContext): void {
       }),
     }, DeliverablesTail),
   )
-  ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
-    name: 'conversation.composer.dock',
-    id: '@deepseek-ai/dsh-client-ui-deliverables/pending',
-    order: 10,
-    locale: NS,
-    inject: (): PendingDockInjected => ({
-      hooks: { pending: pendings.state },
-      loadPending: sessionId => pendings.load(sessionId),
-      acceptPending: (sessionId, paths) => pendings.accept(sessionId, paths),
-      revertPending: (sessionId, indexes) => pendings.revert(sessionId, indexes),
-      undoPending: sessionId => pendings.undo(sessionId),
-      acknowledgePending: sessionId => pendings.acknowledge(sessionId),
-    }),
-  }, PendingDock))
+  const pendingFace = (): PendingDockInjected => ({
+    hooks: { pending: pendings.state },
+    loadPending: sessionId => pendings.load(sessionId),
+    acceptPending: (sessionId, paths) => pendings.accept(sessionId, paths),
+    revertPending: (sessionId, indexes) => pendings.revert(sessionId, indexes),
+    undoPending: sessionId => pendings.undo(sessionId),
+    acknowledgePending: sessionId => pendings.acknowledge(sessionId),
+  })
   ctx.slots.inject('tool.call.toolview', () => ctx.slots.register(
     { name: 'tool.call.toolview', key: 'present', locale: NS }, PresentRow,
   ))
   const t = ctx.locale.bind(NS)
+  ctx.effect(() => ctx.sidebarRightTabs.register(pendingDefinition(t)), 'ui-deliverables: changes-pending type')
+  ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
+    { name: 'sidebar.right.pane.tab', key: PENDING_ID, locale: NS, inject: pendingFace }, PendingTab,
+  )), 'ui-deliverables: changes-pending body')
   ctx.effect(() => ctx.sidebarRightTabs.register(changesReviewDefinition(t)), 'ui-deliverables: changes-review type')
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
     {

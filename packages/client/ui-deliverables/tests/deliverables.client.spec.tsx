@@ -892,7 +892,12 @@ describe('plugin registration', () => {
     } as never, () => null)
     const registerTab = vi.fn(() => () => { registered = undefined })
     let registered: unknown
-    ctx.provide('sidebarRightTabs', { register: (definition: unknown) => { registered = definition; return registerTab() } } as never)
+    const definitions: Array<{ kind?: string; title(address: string): string }> = []
+    ctx.provide('sidebarRightTabs', { register: (definition: unknown) => {
+      definitions.push(definition as { kind?: string; title(address: string): string })
+      registered = definition
+      return registerTab()
+    } } as never)
     const openResource = vi.fn()
     ctx.provide('sidebarRight', { openResource } as never)
     // ui-theme's Appearance row binds a durable scope through these two.
@@ -914,9 +919,13 @@ describe('plugin registration', () => {
     expect(entry).toBeDefined()
     expect(ctx.slots.entries('tool.call.toolview')).toHaveLength(1)
     expect(entry?.inject).toBeDefined()
-    expect(registered).toMatchObject({ kind: 'changes-review', patterns: ['dsh-resource://changes-review/**'] })
-    const [tabEntry] = ctx.slots.entries('sidebar.right.pane.tab')
-    expect(tabEntry?.options.key).toBe('@deepseek-ai/dsh-client-ui-deliverables')
+    expect(registered).toMatchObject({ kind: 'changes-review' })
+    expect(definitions.map(definition => definition.kind)).toEqual(['changes-pending', 'changes-review'])
+    const tabKeys = ctx.slots.entries('sidebar.right.pane.tab').map(entry => entry.options.key)
+    expect(tabKeys).toContain('@deepseek-ai/dsh-client-ui-deliverables')
+    expect(tabKeys).toContain('@deepseek-ai/dsh-client-ui-deliverables/pending')
+    const tabEntry = ctx.slots.entries('sidebar.right.pane.tab')
+      .find(entry => entry.options.key === '@deepseek-ai/dsh-client-ui-deliverables')
 
     // The prose face is live while the plugin is: a produced turn yields a
     // resolver whose matches open through the owner-supplied opener.
@@ -979,7 +988,8 @@ describe('plugin registration', () => {
     expect(face.hooks.presentedOpen.getSnapshot()['api/changes.open?sessionId=child-session&seq=5&index=0']).toBeUndefined()
     face.openChangesReview({ sessionId: brandString<SessionId>('child-session'), seq: 5, turn: 3 }, 1)
     expect(openResource).toHaveBeenCalledWith('dsh-resource://changes-review/session/child-session/5/3', { params: { index: 1 } })
-    expect((registered as { title(address: string): string }).title('dsh-resource://changes-review/session/child-session/5/3')).toBe('Review · turn 3')
+    const reviewDefinition = definitions.find(definition => definition.kind === 'changes-review')
+    expect(reviewDefinition?.title('dsh-resource://changes-review/session/child-session/5/3')).toBe('Review · turn 3')
     const tabFace: ReviewInjected = tabEntry!.inject!(brandString<SessionId>('child-session') as never) as Record<string, unknown> & ReviewInjected
     fetcher.mockResolvedValueOnce(Response.json({ turn: 3, cwd: '/workspace', files: [], total: 0, added: 0, deleted: 0 }))
     await tabFace.loadChangesSummary(brandString<SessionId>('child-session'), 6)

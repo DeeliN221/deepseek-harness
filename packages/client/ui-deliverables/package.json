@@ -40,8 +40,7 @@
         "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-client-ui-context-menu"
       ],
-      "platform": "web",
-      "immediately": true
+      "platform": "web"
     }
   },
   "scripts": {
