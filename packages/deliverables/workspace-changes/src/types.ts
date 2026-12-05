@@ -76,12 +76,12 @@ export type WorkspaceFileDiff =
   | { kind: 'oversized'; path: string; display: string }
 
 /**
- * What one restore did to the listed files it was asked for, by `display`
- * path, so a reader can tell a written-back file from one left alone and one
- * it could not touch.
+ * What one restore — or the undo of one — did to the files it was asked for,
+ * by `display` path, so a reader can tell a written-back file from one left
+ * alone and one it could not touch.
  */
 export interface WorkspaceRestoreResult {
-  /** Files whose turn-start content was written back, in the summary's order. */
+  /** Files whose previous content was written back, in the order the restore or its undo handled them. */
   restored: string[]
   /** Files left untouched because they changed after the turn ended; `force` restores them too. */
   kept: string[]
@@ -99,12 +99,28 @@ export interface WorkspacePendingFile {
   status: 'added' | 'deleted' | 'modified' | 'moved'
 }
 
-/** A Session's un-acknowledged changes: every turn recorded since the last acknowledgement, with their files merged by path. */
+/**
+ * A Session's un-acknowledged changes: every turn recorded since the last
+ * acknowledgement, with their files merged by path. The payload is still served
+ * when `turns` and `files` are both empty, as long as a restore of this Session
+ * can be undone, so an empty list is not by itself "nothing to do".
+ */
 export interface WorkspacePendingChanges {
-  /** Turns still un-acknowledged, oldest first. */
+  /** Turns still un-acknowledged, oldest first; empty once every recorded turn was acknowledged. */
   turns: number[]
-  /** Files any of those turns changed, one entry per path, in `display` order. */
+  /**
+   * Files any of those turns changed, one entry per path, in `display` order.
+   * Empty once every change was accepted or restored, which the payload still
+   * reports for its {@link WorkspacePendingChanges.undo}.
+   */
   files: WorkspacePendingFile[]
+  /** Present while the Session's latest restore can still be undone; absent once nothing is undoable. */
+  undo?: {
+    /** Always true: an absent `undo` field is what reports that there is nothing to undo. */
+    available: true
+    /** `display` paths an undo puts back, in the order the restore wrote them. */
+    files: string[]
+  }
 }
 
 /** Serves the summaries and file comparisons the recorder keeps for live Sessions. */
@@ -130,7 +146,10 @@ export interface WorkspaceChanges {
    * Write a recorded turn's turn-start content back for the listed files it
    * changed. A file whose current content differs from what the turn left
    * behind is treated as edited since and is kept rather than overwritten,
-   * unless `options.force` is set.
+   * unless `options.force` is set. A file the turn renamed goes back to its old
+   * path and the path the turn left behind is removed, unless the old path
+   * holds another turn's content by now. What the restore overwrote is kept in
+   * memory, so {@link WorkspaceChanges.undoRestore} can put it back.
    * @param sessionId - the Session that appended the event.
    * @param seq - the event's sequence number.
    * @param indexes - indexes in the summary's `files` to restore; every listed file when omitted.
@@ -179,7 +198,9 @@ export interface WorkspaceChanges {
   acceptPending(sessionId: SessionId, paths?: readonly string[]): number
   /**
    * Write the accumulated turn-start content back for pending files, keeping a
-   * file that changed after its last turn unless `options.force` is set.
+   * file that changed after its last turn unless `options.force` is set. A path
+   * the window renamed is put back at the earliest un-acknowledged old path,
+   * and every path the window passed through is removed.
    * @param sessionId - the Session to restore.
    * @param indexes - indexes in the pending `files` to restore, or every pending file when omitted.
    * @param options - `force` restores files that changed since their last turn ended.
@@ -192,6 +213,17 @@ export interface WorkspaceChanges {
     options: { force?: boolean },
     signal: AbortSignal,
   ): Promise<WorkspaceRestoreResult | undefined>
+  /**
+   * Put back what the Session's latest restore overwrote: a path that restore
+   * created is removed again, one it rewrote gets its previous content, and a
+   * rename is put back on both ends. A file edited after the restore is kept
+   * rather than overwritten, and one undo consumes the batch, so a second call
+   * has nothing to do.
+   * @param sessionId - the Session whose restore to undo.
+   * @param signal - cancels the writes between files.
+   * @returns what each restored file's undo did, or undefined when no restore of that Session is undoable.
+   */
+  undoRestore(sessionId: SessionId, signal: AbortSignal): Promise<WorkspaceRestoreResult | undefined>
 }
 
 declare module '@deepseek-ai/dsh-session/types' {
