@@ -137,17 +137,6 @@
    auto margin so it lands directly beside the search control instead of
    floating between the label and the actions; the two auto margins are never
    live together, and expanding search still grows the slot past both. */
-.headerLeading {
-  flex: none;
-  display: flex;
-  align-items: center;
-  margin-left: auto;
-}
-
-.sectionHeader:has(> .headerLeading) .searchSlot {
-  margin-left: 0;
-}
-
 .searchSlotExpanded {
   max-width: 100%;
   padding-left: 0;

@@ -25,7 +25,6 @@
   --nav-color-plugins: #12a594;
   --nav-color-plugins-to: #35d0a8;
   --nav-color-settings: #7d8797;
-  --nav-color-achievements: #e2a512;
   --nav-color-workspace: #4c8dff;
 }
 
@@ -58,10 +57,6 @@
 
 .icon[data-anim-icon='settings'] {
   --nav-ink: var(--nav-color-settings);
-}
-
-.icon[data-anim-icon='achievements'] {
-  --nav-ink: var(--nav-color-achievements);
 }
 
 .icon[data-anim-icon='workspace'] {
@@ -139,10 +134,6 @@
     animation: nav-idle-turn 11s var(--ds-ease-in-out, ease-in-out) -7.2s infinite;
   }
 
-  .icon[data-anim-icon='achievements'] [data-l='3'] {
-    animation: nav-idle-glow 8s var(--ds-ease-in-out, ease-in-out) -1.4s infinite;
-  }
-
   .icon[data-anim-icon='workspace'] [data-l='0'] {
     animation: nav-idle-sway 11s var(--ds-ease-in-out, ease-in-out) -4.6s infinite;
   }
@@ -197,10 +188,6 @@
 
   :global(button):is(:hover, :focus-visible, [data-nav-tap]) .icon[data-anim-icon='settings'] [data-l='all'] {
     animation: nav-turn 640ms var(--ds-ease-in-out, ease-in-out) both;
-  }
-
-  :global(button):is(:hover, :focus-visible, [data-nav-tap]) .icon[data-anim-icon='achievements'] [data-l='all'] {
-    animation: nav-pulse 520ms var(--ds-ease-in-out, ease-in-out) both;
   }
 }
 
@@ -384,17 +371,6 @@
   to {
     opacity: 1;
     transform: scale(1);
-  }
-}
-
-@keyframes nav-pulse {
-  0%,
-  100% {
-    transform: scale(1);
-  }
-
-  45% {
-    transform: scale(1.14);
   }
 }
 
