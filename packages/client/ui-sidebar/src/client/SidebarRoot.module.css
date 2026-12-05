@@ -443,6 +443,18 @@
   }
 }
 
+/* Touch has no hover to reveal the panel icon, so the rail would rest on the
+   brand mark alone with no visible expand affordance. Keep the panel icon. */
+@media (pointer: coarse) {
+  .collapsed .toggle .panelIcon {
+    display: inline;
+  }
+
+  .collapsed .toggle .railMark {
+    display: none;
+  }
+}
+
 .railMark {
   display: inline-flex;
   align-items: center;

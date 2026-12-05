@@ -396,6 +396,12 @@
   max-height: none;
 }
 
+/* rail 的 logo 行是一条横向滚动条：折叠按钮在 DOM 里排在工具行之后，56px 里被
+   工具行挤出可视区，折叠后就没有入口能展开了。折叠态把它提回第一位。 */
+[data-sidebar-collapsed='true'] [data-window-drag] > [data-sidebar-toggle] {
+  order: -1;
+}
+
 /* ── 工作区 / 智能体团队 segmented switch (0.2.12) ───────────────────────── */
 .dshsn-switch {
   display: flex;
