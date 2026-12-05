@@ -99,11 +99,20 @@ export interface WorkspacePendingFile {
   status: 'added' | 'deleted' | 'modified' | 'moved'
 }
 
-/** A Session's un-acknowledged changes: every turn recorded since the last acknowledgement, with their files merged by path. */
+/**
+ * A Session's un-acknowledged changes: every turn recorded since the last
+ * acknowledgement, with their files merged by path. The payload is still served
+ * when `turns` and `files` are both empty, as long as a restore of this Session
+ * can be undone, so an empty list is not by itself "nothing to do".
+ */
 export interface WorkspacePendingChanges {
-  /** Turns still un-acknowledged, oldest first. */
+  /** Turns still un-acknowledged, oldest first; empty once every recorded turn was acknowledged. */
   turns: number[]
-  /** Files any of those turns changed, one entry per path, in `display` order. */
+  /**
+   * Files any of those turns changed, one entry per path, in `display` order.
+   * Empty once every change was accepted or restored, which the payload still
+   * reports for its {@link WorkspacePendingChanges.undo}.
+   */
   files: WorkspacePendingFile[]
   /** Present while the Session's latest restore can still be undone; absent once nothing is undoable. */
   undo?: {

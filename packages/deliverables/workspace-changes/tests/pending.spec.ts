@@ -158,7 +158,12 @@ describe('workspace-changes accumulated review', () => {
     })
     expect(await ctx.workspaceChanges.restorePending(session.id, undefined, {}, signal))
       .toEqual({ restored: ['a.txt'], kept: [], unsupported: [] })
-    expect(ctx.workspaceChanges.pending(session.id)).toBeUndefined()
+    // The list is empty, but the restore it consumed is still undoable.
+    expect(ctx.workspaceChanges.pending(session.id)).toEqual({
+      turns: [1],
+      files: [],
+      undo: { available: true, files: ['a.txt'] },
+    })
   })
 
   it('restores a rename chain to the first path of the window', async () => {
