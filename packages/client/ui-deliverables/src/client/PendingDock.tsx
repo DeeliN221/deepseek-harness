@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   Button, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCloseOutlineRegular,
-  IconDeliverDocRegular, IconFolderCloseRegular, IconFolderOpenRegular,
+  IconDeliverDocRegular, IconFolderCloseRegular, IconFolderOpenRegular, IconRefreshOutlineRegular, RiskConfirmation,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   InjectFace, PropsLocale, PropsRuntime, SessionStandardProps,
@@ -24,6 +24,8 @@ export interface PendingDockInjected {
   acceptPending: (sessionId: SessionId, paths?: readonly string[]) => Promise<number>
   /** Restore pending files, or every pending file when `indexes` is omitted. */
   revertPending: (sessionId: SessionId, indexes?: readonly number[]) => Promise<PendingRestoreOutcome>
+  /** Undo the last restore, putting back the content it replaced. */
+  undoPending: (sessionId: SessionId) => Promise<PendingRestoreOutcome>
   /** Mark every recorded turn reviewed. */
   acknowledgePending: (sessionId: SessionId) => Promise<boolean>
 }
@@ -45,6 +47,17 @@ interface TreeNode {
   file?: WorkspacePendingFile
   /** Number of files below a directory. */
   count: number
+}
+
+/** A revert waiting on the reader's confirmation: the selected indexes, or every pending file when omitted. */
+interface RevertRequest {
+  indexes?: readonly number[]
+}
+
+/** What one restore or undo did, kept beside the mode that produced it so the copy can name the action. */
+interface RestoreFeedback {
+  mode: 'revert' | 'undo'
+  outcome: PendingRestoreOutcome
 }
 
 /** Build the directory tree the flat display paths describe. */
@@ -83,9 +96,11 @@ function statusLetter(file: WorkspacePendingFile): { letter: string; className: 
 
 /**
  * Render the accumulated review: a collapsed bar that expands into the file tree, where a file or a
- * whole directory is selected before accepting or reverting it.
+ * whole directory is selected before accepting or reverting it. Reverting writes file contents back,
+ * so it asks once with the file count; the outcome names what was written, kept, and skipped, and a
+ * Host that keeps an undo offers it beside the outcome.
  * @param props - the Session, the pending observable, its actions, and the localized copy.
- * @returns the dock entry, or null while nothing is pending.
+ * @returns the dock entry, or null while nothing is pending and no undo is offered.
  */
 export function PendingDock(props: PendingDockProps) {
   const { sessionId, t } = props
@@ -95,19 +110,27 @@ export function PendingDock(props: PendingDockProps) {
   const [collapsed, setCollapsed] = useState<readonly string[]>([])
   const [selected, setSelected] = useState<readonly string[]>([])
   const [busy, setBusy] = useState(false)
+  const [confirmation, setConfirmation] = useState<RevertRequest | undefined>(undefined)
+  const [acknowledged, setAcknowledged] = useState(false)
+  const [feedback, setFeedback] = useState<RestoreFeedback | undefined>(undefined)
+  const [feedbackFiles, setFeedbackFiles] = useState(false)
   const loadPending = props.loadPending
   useEffect(() => { void loadPending(sessionId) }, [sessionId, loadPending])
 
-  const files = state === undefined || state === 'loading' || state === 'missing' ? [] : state.files
+  const listed = state === undefined || state === 'loading' || state === 'missing' ? undefined : state
+  const files = listed?.files ?? []
+  const undo = listed?.undo
   const tree = useMemo(() => buildTree(files), [files])
-  if (files.length === 0) return null
+  // A Host that keeps an undo, and the outcome of the action that emptied the list, still deserve a bar.
+  if (files.length === 0 && undo === undefined && feedback === undefined) return null
 
-  const run = async (action: () => Promise<unknown>): Promise<void> => {
+  const run = async <T,>(action: () => Promise<T>): Promise<T> => {
     setBusy(true)
     try {
-      await action()
+      const result = await action()
       setSelected([])
-      await props.loadPending(sessionId)
+      await loadPending(sessionId)
+      return result
     } finally {
       setBusy(false)
     }
@@ -128,6 +151,47 @@ export function PendingDock(props: PendingDockProps) {
     added: files.filter(file => file.status === 'added').length,
     deleted: files.filter(file => file.status === 'deleted').length,
   }
+
+  /** Ask once before a revert writes file contents back; nothing is written until the reader confirms. */
+  const askRevert = (indexes?: readonly number[]): void => {
+    setAcknowledged(false)
+    setConfirmation(indexes === undefined ? {} : { indexes })
+  }
+  const dismissConfirmation = (): void => {
+    setAcknowledged(false)
+    setConfirmation(undefined)
+  }
+  const confirmRevert = async (): Promise<void> => {
+    const indexes = confirmation?.indexes
+    dismissConfirmation()
+    try {
+      const outcome = await run(() => props.revertPending(sessionId, indexes))
+      setFeedback({ mode: 'revert', outcome })
+      setFeedbackFiles(false)
+    } catch {
+      // A refused revert wrote nothing; the next read publishes whatever the Host still lists.
+      await loadPending(sessionId).catch(() => {})
+    }
+  }
+  const undoLastRevert = async (): Promise<void> => {
+    try {
+      const outcome = await run(() => props.undoPending(sessionId))
+      setFeedback({ mode: 'undo', outcome })
+      setFeedbackFiles(false)
+    } catch {
+      await loadPending(sessionId).catch(() => {})
+    }
+  }
+
+  const restored = feedback?.outcome.restored ?? []
+  const kept = feedback?.outcome.kept ?? []
+  const unsupported = feedback?.outcome.unsupported ?? []
+  const resultText = feedback === undefined ? '' : [
+    t(feedback.mode === 'revert' ? 'pending.result.revert' : 'pending.result.undo', { count: restored.length }),
+    t('pending.result.kept', { count: kept.length }),
+    t('pending.result.unsupported', { count: unsupported.length }),
+  ].join(' · ')
+  const listedOutcomeFiles = [...kept, ...unsupported]
 
   const rows: React.ReactNode[] = []
   const draw = (nodes: readonly TreeNode[], depth: number): void => {
@@ -167,12 +231,17 @@ export function PendingDock(props: PendingDockProps) {
         {open ? <IconChevronDownOutlineRegular size={12} /> : <IconChevronRightOutlineRegular size={12} />}
       </button>
       <span className={css.title}>{t('pending.title')}</span>
-      <span className={css.meta}>{t('pending.files', { count: files.length })}</span>
-      {counts.added > 0 && <span className={css.meta}>{t('pending.added', { count: counts.added })}</span>}
-      {counts.deleted > 0 && <span className={css.meta}>{t('pending.deleted', { count: counts.deleted })}</span>}
+      {files.length > 0 && <>
+        <span className={css.meta}>{t('pending.files', { count: files.length })}</span>
+        {counts.added > 0 && <span className={css.meta}>{t('pending.added', { count: counts.added })}</span>}
+        {counts.deleted > 0 && <span className={css.meta}>{t('pending.deleted', { count: counts.deleted })}</span>}
+      </>}
       <span className={css.grow} />
-      {selected.length === 0
+      {files.length > 0 && (selected.length === 0
         ? <>
+          <Button size="sm" variant="ghost" className={css.revertAll} onClick={() => { askRevert() }} disabled={busy}>
+            {t('pending.revertAll')}
+          </Button>
           <Button size="sm" onClick={() => { void run(() => props.acceptPending(sessionId)) }} disabled={busy}>{t('pending.acceptAll')}</Button>
           <Button size="sm" variant="primary" onClick={() => { void run(() => props.acknowledgePending(sessionId)) }} disabled={busy}>
             {t('pending.confirm')}
@@ -182,15 +251,59 @@ export function PendingDock(props: PendingDockProps) {
           <span className={css.meta}>{t('pending.selected', { count: selected.length })}</span>
           <Button size="sm" onClick={() => { setSelected([]) }} disabled={busy}>{t('pending.cancel')}</Button>
           <button type="button" className={css.revertButton} aria-label={t('pending.revertSelected')} disabled={busy}
-            onClick={() => { void run(() => props.revertPending(sessionId, selectedIndexes())) }}>
+            onClick={() => { askRevert(selectedIndexes()) }}>
             <IconCloseOutlineRegular size={12} />
           </button>
           <button type="button" className={css.acceptButton} aria-label={t('pending.acceptSelected')} disabled={busy}
             onClick={() => { void run(() => props.acceptPending(sessionId, selected)) }}>
             <IconCheckOutlineRegular size={12} />
           </button>
-        </>}
+        </>)}
     </div>
-    {open && <div className={css.tree}>{rows}</div>}
+    {(feedback !== undefined || undo !== undefined) && <div className={css.statusRow}>
+      {feedback !== undefined && <>
+        <span className={css.result}>{resultText}</span>
+        {listedOutcomeFiles.length > 0 && <button type="button" className={css.resultToggle} aria-expanded={feedbackFiles}
+          title={listedOutcomeFiles.join('\n')} onClick={() => { setFeedbackFiles(!feedbackFiles) }}>
+          {feedbackFiles ? t('pending.result.hideFiles') : t('pending.result.showFiles')}
+        </button>}
+        {kept.length > 0 && <span className={css.note}>{t(feedback.mode === 'revert' ? 'pending.result.keptNote' : 'pending.result.keptNoteUndo')}</span>}
+        {unsupported.length > 0 && <span className={css.note}>{t('pending.result.unsupportedNote')}</span>}
+        <button type="button" className={css.iconButton} aria-label={t('pending.result.dismiss')} disabled={busy}
+          onClick={() => { setFeedback(undefined); setFeedbackFiles(false) }}>
+          <IconCloseOutlineRegular size={12} />
+        </button>
+      </>}
+      <span className={css.grow} />
+      {undo !== undefined && <Button size="sm" variant="ghost" className={css.undoButton} disabled={busy}
+        icon={<IconRefreshOutlineRegular size={12} />} onClick={() => { void undoLastRevert() }}>
+        {t('pending.undo')}
+      </Button>}
+    </div>}
+    {feedback !== undefined && feedbackFiles && listedOutcomeFiles.length > 0 && <div className={css.resultFiles}>
+      {kept.length > 0 && <div className={css.resultGroup}>
+        <span className={css.resultGroupLabel}>{t('pending.result.keptFiles')}</span>
+        {kept.map(path => <span key={`k:${path}`} className={css.resultPath}>{path}</span>)}
+      </div>}
+      {unsupported.length > 0 && <div className={css.resultGroup}>
+        <span className={css.resultGroupLabel}>{t('pending.result.unsupportedFiles')}</span>
+        {unsupported.map(path => <span key={`u:${path}`} className={css.resultPath}>{path}</span>)}
+      </div>}
+    </div>}
+    {open && files.length > 0 && <div className={css.tree}>{rows}</div>}
+    <RiskConfirmation
+      open={confirmation !== undefined}
+      title={t('pending.revertConfirm.title', { count: confirmation?.indexes?.length ?? files.length })}
+      description={t('pending.revertConfirm.description')}
+      acknowledgeLabel={t('pending.revertConfirm.acknowledge')}
+      cancelLabel={t('pending.revertConfirm.keep')}
+      closeLabel={t('pending.revertConfirm.close')}
+      confirmLabel={t('pending.revertConfirm.confirm')}
+      acknowledged={acknowledged}
+      disabled={busy}
+      onAcknowledgedChange={setAcknowledged}
+      onCancel={dismissConfirmation}
+      onConfirm={() => { void confirmRevert() }}
+    />
   </div>
 }

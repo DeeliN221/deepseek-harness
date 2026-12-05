@@ -1,7 +1,7 @@
-/** Reads the Session's accumulated un-reviewed changes and performs the file-level accepts and restores beside them. */
+/** Reads the Session's accumulated un-reviewed changes and performs the file-level accepts, restores, and undo beside them. */
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import {
-  isPendingChanges, isPendingRestoreOutcome, pendingAcceptUrl, pendingAcknowledgeUrl, pendingChangesUrl, pendingRestoreUrl,
+  isPendingRestoreOutcome, pendingAcceptUrl, pendingAcknowledgeUrl, pendingChangesOf, pendingChangesUrl, pendingRestoreUrl, pendingUndoUrl,
   type PendingChanges, type PendingRestoreOutcome,
 } from '../changes.ts'
 import { HostReadStore } from './host-read-store.ts'
@@ -20,7 +20,7 @@ export class PendingStore extends HostReadStore<PendingState> {
       decode: async (response) => {
         if (!response.ok) return 'missing'
         const value: unknown = await response.json()
-        return isPendingChanges(value) ? value : 'missing'
+        return pendingChangesOf(value) ?? 'missing'
       },
     })
   }
@@ -57,11 +57,17 @@ export class PendingStore extends HostReadStore<PendingState> {
    * @throws when the Host refuses the request.
    */
   async revert(sessionId: SessionId, indexes?: readonly number[]): Promise<PendingRestoreOutcome> {
-    const response = await fetch(pendingRestoreUrl(sessionId, indexes), { method: 'POST' })
-    if (!response.ok) throw new Error(`pending restore failed: ${response.status}`)
-    const value: unknown = await response.json()
-    if (!isPendingRestoreOutcome(value)) throw new Error('pending restore response is malformed')
-    return value
+    return this.outcomeOf(await fetch(pendingRestoreUrl(sessionId, indexes), { method: 'POST' }), 'restore')
+  }
+
+  /**
+   * Undo the last restore, putting back the content that restore replaced.
+   * @param sessionId - the Session to undo in.
+   * @returns what each file's undo did, in the restore's outcome shape.
+   * @throws when the Host refuses the request or keeps no undo.
+   */
+  async undo(sessionId: SessionId): Promise<PendingRestoreOutcome> {
+    return this.outcomeOf(await fetch(pendingUndoUrl(sessionId), { method: 'POST' }), 'undo')
   }
 
   /**
@@ -76,5 +82,13 @@ export class PendingStore extends HostReadStore<PendingState> {
     const body: unknown = await response.json()
     const acknowledged = typeof body === 'object' && body !== null && 'acknowledged' in body ? body.acknowledged : undefined
     return acknowledged === true
+  }
+
+  /** Read one restore-shaped answer, naming the route in the failures it reports. */
+  private async outcomeOf(response: Response, route: 'restore' | 'undo'): Promise<PendingRestoreOutcome> {
+    if (!response.ok) throw new Error(`pending ${route} failed: ${response.status}`)
+    const value: unknown = await response.json()
+    if (!isPendingRestoreOutcome(value)) throw new Error(`pending ${route} response is malformed`)
+    return value
   }
 }
