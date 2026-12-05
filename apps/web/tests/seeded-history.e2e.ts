@@ -740,7 +740,7 @@ describe('web e2e: seeded history renders through cold resume', () => {
   it.skipIf(MODE === 'record' || process.platform === 'win32')('offers explicit terminal replacement after restoring the recorded Session', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-seeded-terminal-unavailable'))
     await page.locator('[data-dockkit-add-tab]').click()
-    await page.locator('[data-sidebar-right-guide-entry="terminal"]').getByRole('button', { name: /^New terminal/u }).click()
+    await page.locator('[data-sidebar-right-guide-entry="terminal"]').click()
     const sessionId = brandString<SessionId>(SEED_ID)
     const terminals = () => scaffold.ctx.terminalController.list(sessionId)
     await expect.poll(() => terminals().length).toBe(1)

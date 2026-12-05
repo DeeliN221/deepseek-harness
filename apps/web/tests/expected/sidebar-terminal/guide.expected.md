@@ -1,2 +1,3 @@
-- button "New terminal Run commands in the Session workspace"
-- button "Choose shell" [expanded]
+- button "New terminal Run commands in the Session workspace":
+  - img
+  - text: New terminal Run commands in the Session workspace

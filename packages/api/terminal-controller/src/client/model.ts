@@ -1,5 +1,4 @@
 /** React-free browser terminal state and reconnecting Remote-stream ownership. */
-import { preferredShell, rememberShell } from './shell-preference.ts'
 import type { TerminalInventory } from './inventory.ts'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { Deque } from '@deepseek-ai/dsh-deque'
@@ -87,7 +86,6 @@ export class TerminalView {
    * @param inventory - Session-owned terminal list shared by all views.
    * @param id - Host terminal identity, reused when recovering an item from its Session list.
    * @param createWhenMissing - allow allocation only for a new tab, never a listed terminal.
-   * @param shellPath - explicit shell chosen at the guide; omission uses the remembered available shell.
    * @param retain - window hold acknowledgement required before output attachment.
    */
   constructor(
@@ -97,7 +95,6 @@ export class TerminalView {
     private readonly inventory: TerminalInventory,
     readonly id: WebTerminalId,
     private createWhenMissing = true,
-    private readonly shellPath?: string,
     private readonly retain?: (signal: AbortSignal) => Promise<void>,
   ) {}
 
@@ -136,17 +133,7 @@ export class TerminalView {
       this.patch({ environment: valueOf(environment) })
       const info = available?.get(this.id)
       if (info !== undefined) this.adopt(info)
-      else if (this.createWhenMissing) {
-        let path = this.shellPath
-        if (path === undefined) {
-          const shells = valueOf(await this.remote.shells(this.sessionId, this.lifetime.signal))
-          const previous = preferredShell()
-          path = shells.find(shell => shell.path === previous)?.path ?? shells[0]?.path
-        }
-        if (this.stopped()) return
-        if (path !== undefined) rememberShell(path)
-        await this.create(valueOf(environment), path)
-      }
+      else if (this.createWhenMissing) await this.create(valueOf(environment))
       else throw new TerminalViewError('missingTerminal')
     })().catch((error: unknown) => { this.fail(error) }).finally(() => { this.loading = undefined })
     return this.loading
@@ -154,11 +141,11 @@ export class TerminalView {
 
   private stopped(): boolean { return this.lifetime.signal.aborted || this.closing !== undefined }
 
-  private async create(environment: TerminalEnvironment, shellPath?: string): Promise<void> {
+  private async create(environment: TerminalEnvironment): Promise<void> {
     this.patch({ phase: 'creating', error: undefined, issue: undefined })
     this.creation = (async () => {
       const info = valueOf(await this.remote.create(this.sessionId, {
-        id: this.id, ...shellPath === undefined ? {} : { shellPath },
+        id: this.id,
         cols: Math.min(80, environment.maxCols), rows: Math.min(24, environment.maxRows),
       }, this.lifetime.signal))
       if (!this.lifetime.signal.aborted) {

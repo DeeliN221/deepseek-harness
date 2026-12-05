@@ -208,7 +208,7 @@ it('starts automatically and deduplicates overlapping mounts and refreshes', asy
   expect(model.refresh()).toBe(loading)
   await expect.poll(() => h.remote.create).toHaveBeenCalledOnce()
   const remounting = model.refresh()
-  expect(vi.mocked(h.remote.create).mock.calls[0]?.[1]).toEqual({ id: info.id, shellPath: info.shell.path, cols: 80, rows: 24 })
+  expect(vi.mocked(h.remote.create).mock.calls[0]?.[1]).toEqual({ id: info.id, cols: 80, rows: 24 })
   creation.resolve(success(info))
   await loading
   await remounting
@@ -467,7 +467,7 @@ it('persists occurrence identities before allocation and removes them on close w
   expect(JSON.parse(data.get(key)!)).toBe(model.id)
   await model.refresh()
   expect(model.id).toMatch(/^[0-9a-f-]{36}$/)
-  expect([...data.keys()]).toEqual([key, 'dsh.terminal.shell'])
+  expect([...data.keys()]).toEqual([key])
   const pending = Promise.withResolvers<RemoteResult<void>>()
   vi.mocked(h.remote.close).mockReturnValueOnce(pending.promise)
   service.close(sessionId, 'new-tab', 'new-tab')
@@ -475,7 +475,7 @@ it('persists occurrence identities before allocation and removes them on close w
   expect(data.has(key)).toBe(false)
   expect(data.get(`dsh.terminal.close.v1.${model.id}`)).toBe(JSON.stringify(request))
   pending.resolve(success(undefined))
-  await expect.poll(() => [...data.keys()]).toEqual(['dsh.terminal.shell'])
+  await expect.poll(() => [...data.keys()]).toEqual([])
 })
 
 it('restores the same terminal in the same occurrence after reload without opening a recovery duplicate', async () => {
@@ -606,8 +606,7 @@ it.each(['saved', 'view'] as const)('clears a %s close request after the Host co
   }
   await expect.poll(() => vi.mocked(h.remote.close).mock.calls.length).toBe(1)
   await dispose()
-  expect([...data.entries()]).toEqual(source === 'view'
-    ? [['dsh.terminal.shell', info.shell.path]] : [])
+  expect([...data.entries()]).toEqual([])
   expect(service.closeFailures.getSnapshot()).toEqual([])
   expect(new TerminalCloseRequests().pending()).toEqual([])
   await h.service()
@@ -657,74 +656,17 @@ it('waits for both active and detached stream finalizers during plugin disposal 
   expect(h.remote.close).not.toHaveBeenCalled()
 })
 
-it('discovers menu choices without creating a process and remembers a choice before opening its tab', async () => {
-  const data = storage()
-  const h = fixture()
-  const alternate = { name: 'bash', path: '/bin/bash', args: ['-i'] }
-  vi.mocked(h.remote.shells).mockResolvedValue(success([info.shell, alternate]))
-  const { service } = await h.service()
-  expect(await service.launchShells(sessionId, new AbortController().signal)).toEqual({
-    shells: [info.shell, alternate], selectedShell: info.shell.path,
-  })
-  service.selectShell(alternate.path)
-  expect(data.get('dsh.terminal.shell')).toBe(alternate.path)
-  expect(h.remote.create).not.toHaveBeenCalled()
-  expect((await service.launchShells(sessionId, new AbortController().signal)).selectedShell).toBe(alternate.path)
-  const model = service.view(sessionId, 'chosen', 'chosen', undefined, alternate.path)
-  await model.refresh()
-  expect(h.remote.create).toHaveBeenLastCalledWith(
-    sessionId, expect.objectContaining({ shellPath: alternate.path }), expect.any(AbortSignal),
-  )
-  expect(h.remote.shells).toHaveBeenCalledTimes(2)
-  await h.view().refresh()
-  expect(h.remote.create).toHaveBeenLastCalledWith(
-    sessionId, expect.objectContaining({ shellPath: alternate.path }), expect.any(AbortSignal),
-  )
-  vi.mocked(h.remote.shells).mockResolvedValue(success([info.shell]))
-  await h.view().refresh()
-  expect(h.remote.create).toHaveBeenLastCalledWith(
-    sessionId, expect.objectContaining({ shellPath: info.shell.path }), expect.any(AbortSignal),
-  )
-  vi.mocked(h.remote.shells).mockResolvedValueOnce(failure('host offline'))
-  await expect(service.launchShells(sessionId, new AbortController().signal)).rejects.toThrow('host offline')
-  vi.mocked(h.remote.shells).mockResolvedValue(success([]))
-  expect((await service.launchShells(sessionId, new AbortController().signal)).selectedShell).toBeUndefined()
-  await h.view().refresh()
-  expect(vi.mocked(h.remote.create).mock.calls.at(-1)?.[1]).not.toHaveProperty('shellPath')
-})
-
-it('retains the last selection across a failed automatic launch', async () => {
-  const data = storage()
+it('keeps a failed automatic launch retryable and stops launching after close', async () => {
   const h = fixture()
   vi.mocked(h.remote.create).mockResolvedValueOnce(failure('shell disappeared'))
   const model = h.view()
   await model.refresh()
-  expect(data.get('dsh.terminal.shell')).toBe(info.shell.path)
   expect(model.state.getSnapshot().error).toBe('shell disappeared')
   await model.refresh()
   expect(h.remote.create).toHaveBeenCalledTimes(2)
   await model.close()
   await model.refresh()
   expect(h.remote.create).toHaveBeenCalledTimes(2)
-})
-
-it('keeps launch usable when browser storage is denied and stops late shell discovery after close', async () => {
-  vi.stubGlobal('localStorage', undefined)
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new Error('denied') } })
-  const h = fixture()
-  const model = h.view()
-  await model.refresh()
-  expect(model.state.getSnapshot().info).toBeDefined()
-  const delayed = h.view()
-  const shells = Promise.withResolvers<Awaited<ReturnType<TerminalRemote['shells']>>>()
-  vi.mocked(h.remote.shells).mockReturnValueOnce(shells.promise)
-  const loading = delayed.refresh()
-  await expect.poll(() => h.remote.shells).toHaveBeenCalledTimes(2)
-  await delayed.close()
-  shells.resolve(success([info.shell]))
-  await loading
-  expect(delayed.state.getSnapshot().phase).toBe('closed')
-  expect(h.remote.create).toHaveBeenCalledOnce()
 })
 
 it('retains only open saved occurrences across inactive Sessions and deduplicates their Host identities', async () => {
@@ -836,7 +778,7 @@ it('ignores a delayed retention failure after the restored view was disposed', a
   const gateway: Pick<ClientRemote, '$stream'> = { $stream: options => new RemoteStream({ generation: createSnapshotStore(undefined) }, options) }
   const inventory = new TerminalInventory(() => h.remote.list(sessionId))
   cleanups.push(() => inventory.dispose())
-  const model = new TerminalView(sessionId, h.remote, gateway, inventory, info.id, false, undefined, () => retained.promise)
+  const model = new TerminalView(sessionId, h.remote, gateway, inventory, info.id, false, () => retained.promise)
   cleanups.push(() => model.dispose())
   await model.refresh()
   await model.dispose()
