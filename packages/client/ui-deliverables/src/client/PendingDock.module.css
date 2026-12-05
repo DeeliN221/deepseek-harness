@@ -1,6 +1,6 @@
 /** The accumulated review docked above the composer: a bar plus its collapsible file tree. */
 .dock { display: flex; flex-direction: column; gap: 8px; width: 100%; }
-.bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-card-fill); font-size: var(--dsw-font-xs-13); }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; row-gap: 6px; padding: 8px 10px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-card-fill); font-size: var(--dsw-font-xs-13); }
 .tree { border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-1); padding: 6px; }
 .title { color: var(--dsw-alias-label-primary); font-weight: 600; }
 .meta { color: var(--dsw-alias-label-secondary); font-size: 12px; }
@@ -25,3 +25,17 @@
 .acceptButton, .revertButton { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: var(--dsw-radius-sm); border: 0.5px solid var(--dsw-alias-border-l2); background: transparent; cursor: pointer; }
 .acceptButton { color: var(--dsw-alias-state-success-primary); }
 .revertButton { color: var(--dsw-alias-state-error-primary); }
+.statusRow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 10px; font-size: 12px; }
+.result { color: var(--dsw-alias-label-primary); font-weight: 600; }
+.resultToggle { padding: 0; border: none; background: transparent; color: var(--dsw-alias-link); font: inherit; cursor: pointer; text-decoration: underline; }
+.note { color: var(--dsw-alias-label-secondary); }
+.iconButton { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: none; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-tertiary); cursor: pointer; }
+@media (hover: hover) {
+  .iconButton:hover, .resultToggle:hover { color: var(--dsw-alias-label-primary); }
+}
+.resultFiles { display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-1); }
+.resultGroup { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.resultGroupLabel { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 600; }
+.resultPath { color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-markdown-code-block); font-size: 12px; }
+.revertAll { color: var(--dsw-alias-state-error-primary); }
+.undoButton { color: var(--dsw-alias-link); }
