@@ -1,5 +1,5 @@
 /** Restoring a recorded turn writes its turn-start content back, and a file edited after the turn is kept unless forced. */
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -61,6 +61,18 @@ async function recordedTurn(ctx: Context, cwd: string): Promise<{ session: Sessi
   return { session, seq: announcedSeq(session) }
 }
 
+/** Open a turn whose baseline is recorded, rename one tracked file inside it, and record the turn. */
+async function renamedTurn(ctx: Context, cwd: string, from: string, to: string): Promise<{ session: Session; seq: number }> {
+  const session = ctx.sessions.create(brandString<SessionId>('rename'), { meta: { cwd } })
+  startTurn(session, 1)
+  await settle(ctx, session)
+  git(cwd, 'mv', from, to)
+  toolCall(session, 1, 'bash', { command: 'rename' })
+  endTurn(session, 1)
+  await settle(ctx, session)
+  return { session, seq: announcedSeq(session) }
+}
+
 describe('workspace-changes restore', () => {
   it('writes the turn-start content back and removes the files the turn created', async () => {
     const cwd = await repository()
@@ -101,5 +113,50 @@ describe('workspace-changes restore', () => {
     expect(await ctx.workspaceChanges.restore(brandString<SessionId>('other'), seq, undefined, {}, signal)).toBeUndefined()
     expect(await ctx.workspaceChanges.restore(session.id, seq, [9], {}, signal))
       .toEqual({ restored: [], kept: [], unsupported: [] })
+  })
+
+  it('puts a renamed file back at its old path and removes the path the turn left', async () => {
+    const cwd = await repository()
+    const ctx = await boot()
+    const { session, seq } = await renamedTurn(ctx, cwd, 'b.txt', 'c.txt')
+
+    const result = await ctx.workspaceChanges.restore(session.id, seq, undefined, {}, signal)
+
+    expect(result).toEqual({ restored: ['c.txt'], kept: [], unsupported: [] })
+    expect(await readFile(join(cwd, 'b.txt'), 'utf8')).toBe('x\n')
+    await expect(readFile(join(cwd, 'c.txt'), 'utf8')).rejects.toThrow()
+  })
+
+  it('puts the baseline back at the old path of a rename that also changed its content', async () => {
+    const cwd = await repository()
+    // git only pairs a byte-similar pair as a rename, so the fixture file holds enough lines for one edited line to stay similar.
+    const lines = `${Array.from({ length: 12 }, (_, index) => `line ${index + 1}`).join('\n')}\n`
+    await writeFile(join(cwd, 'big.txt'), lines)
+    const ctx = await boot()
+    const session = ctx.sessions.create(brandString<SessionId>('rename-edit'), { meta: { cwd } })
+    startTurn(session, 1)
+    await settle(ctx, session)
+    await rename(join(cwd, 'big.txt'), join(cwd, 'moved.txt'))
+    await writeFile(join(cwd, 'moved.txt'), lines.replace('line 7\n', 'line 7 model\n'))
+    toolCall(session, 1, 'bash', { command: 'rename and edit' })
+    endTurn(session, 1)
+    await settle(ctx, session)
+
+    expect(await ctx.workspaceChanges.restore(session.id, announcedSeq(session), undefined, {}, signal))
+      .toEqual({ restored: ['moved.txt'], kept: [], unsupported: [] })
+    expect(await readFile(join(cwd, 'big.txt'), 'utf8')).toBe(lines)
+    await expect(readFile(join(cwd, 'moved.txt'), 'utf8')).rejects.toThrow()
+  })
+
+  it('keeps a renamed file whose new path was edited after the turn', async () => {
+    const cwd = await repository()
+    const ctx = await boot()
+    const { session, seq } = await renamedTurn(ctx, cwd, 'b.txt', 'c.txt')
+    await writeFile(join(cwd, 'c.txt'), 'hand edit\n')
+
+    expect(await ctx.workspaceChanges.restore(session.id, seq, undefined, {}, signal))
+      .toEqual({ restored: [], kept: ['c.txt'], unsupported: [] })
+    expect(await readFile(join(cwd, 'c.txt'), 'utf8')).toBe('hand edit\n')
+    await expect(readFile(join(cwd, 'b.txt'), 'utf8')).rejects.toThrow()
   })
 })
