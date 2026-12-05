@@ -31,7 +31,6 @@ import {
 import type {
   SidebarPanelMetadata, SidebarRootComponentProps, SidebarSectionHookContext,
 } from './contract/slots.ts'
-import { FIXED_PANEL_ID } from './panel-pins.ts'
 import { splitToolPanels } from './panel-order.ts'
 import { NavGlyph } from './nav-icons.tsx'
 import { createScrollHandoff } from './scroll-handoff.ts'
@@ -52,7 +51,6 @@ export function SidebarRoot({
   animating,
   toggleSidebar,
   selectPanel,
-  trackEntryClick,
   useRemoteAccess,
   usePanels,
   useSettingsSeats,
@@ -64,10 +62,9 @@ export function SidebarRoot({
 }: SidebarRootComponentProps) {
   const panels = usePanels(snapshot => snapshot)
   const activePanelId = usePanelInfo(info => info.activePanelId)
-  const pluginsPanel = panels.find(({ id }) => id === FIXED_PANEL_ID)
-  // Logo row, left to right: 设置齿轮（品牌位）→「上下文洞察」→ 插件 tab →
-  // 工具行 → 折叠按钮. 上下文洞察是常驻入口（不随工具行滚动），排在插件 tab
-  // 左侧；工具行只放其余面板入口，按注册顺序跟在插件 tab 后面。
+  // Logo row, left to right: 设置齿轮（品牌位）→「上下文洞察」→ 工具行 → 折叠
+  // 按钮. 上下文洞察是常驻入口（不随工具行滚动）；工具行只放其余面板入口，
+  // 按注册顺序排在它后面。
   const { lead: leadPanels, rest: restPanels } = splitToolPanels(panels)
   // 设置齿轮只在座位真有注册者、且访问快照允许时才渲染（槽订阅的布尔快照），
   // 顶部行绝不出现点不到东西的图标。
@@ -376,9 +373,10 @@ export function SidebarRoot({
     >
       {/* macOS hiddenInset titlebar: retain traffic-light clearance and the collapsed toggle. */}
       {darwinDesktop && <div className={css.topStrip} data-window-drag>{!wide && toggle}</div>}
-      {/* Logo row order (2026-11-30): 成就 → 上下文洞察 → 插件 tab → 工具行 → 折叠。
+      {/* Logo row order: 设置（品牌位）→ 上下文洞察 → 工具行 → 折叠. 插件面板
+          不再常驻入口：设置页的「插件」条目会直接跳过去（pluginNavigation）。
           The arrow-key walk spans the whole row (not just the strip) so the
-          resident lead buttons stay reachable from the keyboard. */}
+          resident lead button stays reachable from the keyboard. */}
       <div
         className={css.logoRow}
         data-window-drag
@@ -412,25 +410,6 @@ export function SidebarRoot({
           </span>
         )}
         {leadTools}
-        {pluginsPanel !== undefined && (
-          <Tooltip label={pluginsPanel.label} delayMs={500} side="bottom" portal>
-            <button
-              type="button"
-              className={clsx(css.iconButton, css.pluginsButton)}
-              data-dshsn-plugins="true"
-              aria-label={pluginsPanel.label}
-              aria-current={activePanelId === pluginsPanel.id ? 'page' : undefined}
-              onClick={() => {
-                trackEntryClick({ menu_name: 'plugin', position: 'sidebar' })
-                selectPanel(pluginsPanel.id)
-              }}
-            >
-              <span className={css.panelGlyph} aria-hidden="true">
-                {renderFactorySlot('sidebar.panel.icon', { id: pluginsPanel.id, size: 16, active: activePanelId === pluginsPanel.id })}
-              </span>
-            </button>
-          </Tooltip>
-        )}
         {toolsNav}
         {(!darwinDesktop || wide) && toggle}
       </div>
