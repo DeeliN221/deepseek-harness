@@ -171,8 +171,7 @@ function logoRow(view: ReturnType<SlotTestRuntime['renderRoot']>) {
 function launcherOrder(view: ReturnType<SlotTestRuntime['renderRoot']>) {
   return [...logoRow(view).querySelectorAll<HTMLElement>('button')]
     .map(button => button.getAttribute('data-dshsn-tool')
-      ?? button.getAttribute('data-dshsn-panel')
-      ?? (button.hasAttribute('data-dshsn-plugins') ? PLUGINS : null))
+      ?? button.getAttribute('data-dshsn-panel'))
     .filter((id): id is string => id !== null)
 }
 
@@ -337,19 +336,11 @@ describe('sidebar fixed tool strip', () => {
     // Remounting restores both strip members in the shell's order ranking.
     expect(runtime.slots.entries('sidebar.panellist').map(entry => entry.options.id)).toEqual([TASK_BOARD, TASK_CENTER])
   })
-
-  it('shows the Plugins launcher in the logo row without joining the strip', async () => {
-    const { runtime, view } = await bench()
-    await mountPanel(runtime, { id: PLUGINS, heading: 'Plugins content', label: 'Plugins' })
-    const plugins = await view.findByRole('button', { name: 'Plugins' })
-    expect(plugins.getAttribute('data-dshsn-panel')).toBeNull()
-    expect(within(strip(view)).queryByRole('button', { name: 'Plugins' })).toBeNull()
-  })
 })
 
 describe('sidebar logo row layout', () => {
   it.each([false, true])(
-    'orders 设置 → 上下文洞察 → 插件 → 工具行 in the logo row (collapsed=%s)',
+    'orders 设置 → 上下文洞察 → 工具行 in the logo row (collapsed=%s)',
     async (collapsed) => {
       const { runtime, locale, view } = await bench(collapsed)
       await mountStrip(runtime, locale)
@@ -359,20 +350,19 @@ describe('sidebar logo row layout', () => {
 
       // 2026-12-01 user requirement: the settings gear replaces the brand icon
       // at the head of the wide row; the rail has no brand seat, so the gear
-      // stays at the strip's end there.
+      // stays at the strip's end there. The Plugins page keeps no launcher: the
+      // settings entry opens it (2026-12-05).
       expect(launcherOrder(view)).toEqual(collapsed
-        ? [CONTEXT, PLUGINS, TASK_BOARD, TASK_CENTER, 'settings']
-        : ['settings', CONTEXT, PLUGINS, TASK_BOARD, TASK_CENTER])
+        ? [CONTEXT, TASK_BOARD, TASK_CENTER, 'settings']
+        : ['settings', CONTEXT, TASK_BOARD, TASK_CENTER])
       // The resident group is exactly the context entry.
       expect(within(lead(view)).getAllByRole('button').map(button => button.getAttribute('aria-label')))
         .toEqual(['Context insight'])
-      // …and neither of them joins the scrollable strip behind the Plugins tab.
+      // …and it does not join the scrollable strip behind it.
       expect([...strip(view).querySelectorAll('[data-dshsn-panel]')].map(node => node.getAttribute('data-dshsn-panel')))
         .toEqual([TASK_BOARD, TASK_CENTER])
-      // The Plugins launcher keeps its own identity: a logo-row button, not a strip row.
-      const plugins = within(logoRow(view)).getByRole('button', { name: 'Plugins' })
-      expect(plugins.hasAttribute('data-dshsn-plugins')).toBe(true)
-      expect(plugins.getAttribute('data-dshsn-panel')).toBeNull()
+      // The Plugins page is registered but never gets a logo-row launcher.
+      expect(within(logoRow(view)).queryByRole('button', { name: 'Plugins' })).toBeNull()
     },
   )
 
@@ -522,18 +512,19 @@ describe('sidebar view tabs', () => {
 })
 
 describe('sidebar entry click analytics', () => {
-  it('reports the Plugins launcher and leaves strip icons unreported', async () => {
+  it('leaves logo-row entries unreported', async () => {
     const track = vi.fn<TrackProductEvent>()
     const { runtime, locale, layout, view } = await bench(false, track)
     await mountStrip(runtime, locale)
+    await mountPanel(runtime, { id: CONTEXT, heading: 'Context content', label: 'Context insight', order: 30 })
     await mountPanel(runtime, { id: PLUGINS, heading: 'Plugins content', label: 'Plugins' })
-    fireEvent.click(await view.findByRole('button', { name: 'Plugins' }))
-    for (const name of ['Alpha panel', 'Task board']) {
-      fireEvent.click(within(strip(view)).getByRole('button', { name }))
+    for (const name of ['Context insight', 'Alpha panel', 'Task board']) {
+      fireEvent.click(await view.findByRole('button', { name }))
     }
-    expect(track.mock.calls).toEqual([['sidebar_menu_click', { menu_name: 'plugin', position: 'sidebar' }]])
-    expect(layout.selectPanel.mock.calls).toEqual([[PLUGINS], [TASK_CENTER], [TASK_BOARD]])
-    expect(track.mock.invocationCallOrder[0]).toBeLessThan(layout.selectPanel.mock.invocationCallOrder[0]!)
+    // Panel launchers report nothing; the removed Plugins launcher was the only
+    // sidebar entry that did.
+    expect(track).not.toHaveBeenCalled()
+    expect(layout.selectPanel.mock.calls).toEqual([[CONTEXT], [TASK_CENTER], [TASK_BOARD]])
   })
 })
 
