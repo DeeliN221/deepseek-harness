@@ -151,10 +151,58 @@ describe('workspace-changes accumulated review', () => {
     expect(outcome).toEqual({ restored: ['b.txt'], kept: [], unsupported: [] })
     expect(await readFile(join(cwd, 'b.txt'), 'utf8')).toBe('x\n')
     expect(await readFile(join(cwd, 'a.txt'), 'utf8')).toBe('one\n')
-    expect(ctx.workspaceChanges.pending(session.id)).toEqual({ turns: [1], files: [{ path: 'a.txt', display: 'a.txt', status: 'modified' }] })
+    expect(ctx.workspaceChanges.pending(session.id)).toEqual({
+      turns: [1],
+      files: [{ path: 'a.txt', display: 'a.txt', status: 'modified' }],
+      undo: { available: true, files: ['b.txt'] },
+    })
     expect(await ctx.workspaceChanges.restorePending(session.id, undefined, {}, signal))
       .toEqual({ restored: ['a.txt'], kept: [], unsupported: [] })
     expect(ctx.workspaceChanges.pending(session.id)).toBeUndefined()
+  })
+
+  it('restores a rename chain to the first path of the window', async () => {
+    const cwd = await repository()
+    const ctx = await boot()
+    const session = ctx.sessions.create(brandString<SessionId>('chain'), { meta: { cwd } })
+
+    await record(ctx, session, 1, async () => { git(cwd, 'mv', 'b.txt', 'c.txt') })
+    await record(ctx, session, 2, async () => { git(cwd, 'mv', 'c.txt', 'd.txt') })
+
+    // The two records are one lineage: the earliest baseline, and the path that holds it now.
+    expect(ctx.workspaceChanges.pending(session.id)).toEqual({
+      turns: [1, 2],
+      files: [{ path: 'd.txt', display: 'd.txt', status: 'moved' }],
+    })
+
+    expect(await ctx.workspaceChanges.restorePending(session.id, undefined, {}, signal))
+      .toEqual({ restored: ['d.txt'], kept: [], unsupported: [] })
+    expect(await readFile(join(cwd, 'b.txt'), 'utf8')).toBe('x\n')
+    await expect(readFile(join(cwd, 'c.txt'), 'utf8')).rejects.toThrow()
+    await expect(readFile(join(cwd, 'd.txt'), 'utf8')).rejects.toThrow()
+  })
+
+  it('keeps a rename whose old path holds the content of a later turn', async () => {
+    const cwd = await repository()
+    const ctx = await boot()
+    const session = ctx.sessions.create(brandString<SessionId>('recreated'), { meta: { cwd } })
+
+    await record(ctx, session, 1, async () => { git(cwd, 'mv', 'b.txt', 'c.txt') })
+    await record(ctx, session, 2, () => writeFile(join(cwd, 'b.txt'), 'fresh\n'))
+
+    expect(ctx.workspaceChanges.pending(session.id)).toEqual({
+      turns: [1, 2],
+      files: [
+        { path: 'b.txt', display: 'b.txt', status: 'added' },
+        { path: 'c.txt', display: 'c.txt', status: 'moved' },
+      ],
+    })
+
+    // Putting the baseline back at b.txt would overwrite the file the later turn created there.
+    expect(await ctx.workspaceChanges.restorePending(session.id, [1], {}, signal))
+      .toEqual({ restored: [], kept: ['c.txt'], unsupported: [] })
+    expect(await readFile(join(cwd, 'b.txt'), 'utf8')).toBe('fresh\n')
+    expect(await readFile(join(cwd, 'c.txt'), 'utf8')).toBe('x\n')
   })
 
   it('starts over after acknowledgement', async () => {

@@ -127,6 +127,7 @@ export function apply(ctx: Context, config: Config): void {
     acceptPending: (sessionId, paths) => byId.get(sessionId)?.acceptPending(paths) ?? 0,
     restorePending: (sessionId, indexes, options, signal) =>
       byId.get(sessionId)?.restorePending(indexes, options, signal) ?? Promise.resolve(undefined),
+    undoRestore: (sessionId, signal) => byId.get(sessionId)?.undoRestore(signal) ?? Promise.resolve(undefined),
   }
   ctx.provide('workspaceChanges', service)
   let runner: Promise<GitRunner | null> | undefined
