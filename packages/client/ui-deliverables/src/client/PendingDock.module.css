@@ -39,3 +39,8 @@
 .resultPath { color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-markdown-code-block); font-size: 12px; }
 .revertAll { color: var(--dsw-alias-state-error-primary); }
 .undoButton { color: var(--dsw-alias-link); }
+
+/* Sidebar pane body: fill the pane and let the tree scroll inside it. */
+.tab { height: 100%; min-height: 0; padding: 8px; box-sizing: border-box; overflow: hidden; }
+.tab .tree { flex: 1; min-height: 0; overflow: auto; }
+.tab .bar { border-radius: var(--dsw-radius-md); }

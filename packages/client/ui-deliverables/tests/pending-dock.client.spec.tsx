@@ -78,10 +78,7 @@ it('summarizes the list and expands into the directory tree', () => {
   expect(view.getByText('Unreviewed changes')).toBeTruthy()
   expect(view.getByText('3 files')).toBeTruthy()
   expect(view.getByText('1 deleted')).toBeTruthy()
-  expect(view.queryByText('one.ts')).toBeNull()
-
-  fireEvent.click(view.getByRole('button', { name: 'Expand' }))
-
+  // The sidebar body opens expanded.
   expect(view.getByText('packages/')).toBeTruthy()
   expect(view.getByText('one.ts')).toBeTruthy()
   // A directory shows how many files it holds below it.
@@ -91,7 +88,6 @@ it('summarizes the list and expands into the directory tree', () => {
 it('collapses a directory by its own control', () => {
   const { value } = props(pending)
   const view = render(<PendingDock {...value} />)
-  fireEvent.click(view.getByRole('button', { name: 'Expand' }))
   expect(view.getByText('one.ts')).toBeTruthy()
   fireEvent.click(view.getByRole('button', { name: 'packages/a/src' }))
   expect(view.queryByText('one.ts')).toBeNull()
@@ -100,7 +96,6 @@ it('collapses a directory by its own control', () => {
 it('accepts the selected files and reports the selection', async () => {
   const { value, calls } = props(pending)
   const view = render(<PendingDock {...value} />)
-  fireEvent.click(view.getByRole('button', { name: 'Expand' }))
 
   fireEvent.click(view.getByText('one.ts'))
   fireEvent.click(view.getByText('two.ts'))
@@ -118,7 +113,6 @@ it('accepts the selected files and reports the selection', async () => {
 it('asks before reverting the selected files, then reverts them', async () => {
   const { value, calls } = props(pending)
   const view = render(<PendingDock {...value} />)
-  fireEvent.click(view.getByRole('button', { name: 'Expand' }))
 
   fireEvent.click(view.getByText('one.ts'))
   fireEvent.click(view.getByText('two.ts'))
@@ -137,7 +131,6 @@ it('asks before reverting the selected files, then reverts them', async () => {
 it('sends nothing when the revert confirmation is kept, and nothing before it is confirmed', () => {
   const { value, calls } = props(pending)
   const view = render(<PendingDock {...value} />)
-  fireEvent.click(view.getByRole('button', { name: 'Expand' }))
 
   // Reverting the whole list is asked about too, with every file counted.
   fireEvent.click(view.getByRole('button', { name: 'Revert all' }))
@@ -170,7 +163,6 @@ it('reports what a revert wrote back, kept, and skipped, and lists those files o
     unsupported: ['packages/b/three.ts'],
   })
   const view = render(<PendingDock {...value} />)
-  fireEvent.click(view.getByRole('button', { name: 'Expand' }))
   fireEvent.click(view.getByText('one.ts'))
   fireEvent.click(view.getByRole('button', { name: 'Revert selected' }))
   confirmRevert(view)
@@ -203,7 +195,6 @@ it('keeps reporting the outcome after the last pending file leaves the list', as
     return { restored: ['packages/a/src/one.ts'], kept: [], unsupported: [] }
   })
   const view = render(<PendingDock {...value} />)
-  fireEvent.click(view.getByRole('button', { name: 'Expand' }))
   fireEvent.click(view.getByText('one.ts'))
   fireEvent.click(view.getByRole('button', { name: 'Revert selected' }))
   confirmRevert(view)
@@ -230,7 +221,7 @@ it('keeps the dock when the payload offers an undo and lists no pending file', (
   const { value } = props({ turns: [1], files: [], undo: { available: true, files: ['packages/a/src/one.ts'] } })
   const view = render(<PendingDock {...value} />)
   expect(view.getByRole('button', { name: 'Undo last revert' })).toBeTruthy()
-  expect(view.queryByRole('button', { name: 'Expand' })).toBeTruthy()
+  expect(view.queryByRole('button', { name: 'Collapse' })).toBeTruthy()
 })
 
 it('accepts an emptied list that still advertises an undo, and offers that undo', async () => {
@@ -275,7 +266,6 @@ it('treats a Host without the undo route as offering none', async () => {
 it('selects a whole directory, accepts everything, and marks the list reviewed', async () => {
   const { value, calls } = props(pending)
   const view = render(<PendingDock {...value} />)
-  fireEvent.click(view.getByRole('button', { name: 'Expand' }))
 
   fireEvent.click(view.getByText('a/'))
   expect(view.getByText('2 selected')).toBeTruthy()

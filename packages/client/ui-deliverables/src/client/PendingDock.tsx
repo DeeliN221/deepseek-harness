@@ -5,7 +5,7 @@ import {
   IconDeliverDocRegular, IconFolderCloseRegular, IconFolderOpenRegular, IconRefreshOutlineRegular, RiskConfirmation,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
-  InjectFace, PropsLocale, PropsRuntime, SessionStandardProps,
+  InjectFace, PropsLocale, PropsRuntime,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -30,9 +30,8 @@ export interface PendingDockInjected {
   acknowledgePending: (sessionId: SessionId) => Promise<boolean>
 }
 
-/** Full props of the dock entry above the composer. */
-export type PendingDockProps = PropsRuntime<'conversation.composer.dock'>
-  & Pick<SessionStandardProps, 'sessionId'>
+/** The accumulated review's own props: the Session, its injected pending face, and the copy. */
+export type PendingDockProps = { sessionId: SessionId }
   & InjectFace<PendingDockInjected>
   & PropsLocale<typeof NS>
 
@@ -102,11 +101,20 @@ function statusLetter(file: WorkspacePendingFile): { letter: string; className: 
  * @param props - the Session, the pending observable, its actions, and the localized copy.
  * @returns the dock entry, or null while nothing is pending and no undo is offered.
  */
+export function PendingTab(props: PropsRuntime<'sidebar.right.pane.tab'> & InjectFace<PendingDockInjected> & PropsLocale<typeof NS>) {
+  return <PendingDock {...props} />
+}
+
+/**
+ * The sidebar body: the same review, filling the pane instead of a dock.
+ * @param props - the tab's standard props plus the injected pending face and copy.
+ * @returns the review.
+ */
 export function PendingDock(props: PendingDockProps) {
   const { sessionId, t } = props
   const url = pendingChangesUrl(sessionId)
   const state: PendingState | undefined = props.usePending(snapshot => snapshot[url])
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(true)
   const [collapsed, setCollapsed] = useState<readonly string[]>([])
   const [selected, setSelected] = useState<readonly string[]>([])
   const [busy, setBusy] = useState(false)
@@ -224,7 +232,7 @@ export function PendingDock(props: PendingDockProps) {
   }
   draw(tree, 0)
 
-  return <div className={css.dock}>
+  return <div className={`${css.dock} ${css.tab}`} data-pending-review>
     <div className={css.bar}>
       <button type="button" className={css.chevron} aria-label={open ? t('pending.collapse') : t('pending.expand')}
         aria-expanded={open} onClick={() => { setOpen(!open) }}>
