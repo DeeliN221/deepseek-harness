@@ -15,8 +15,8 @@ import * as deliverables from '../src/index.ts'
 import {
   changedFileUrl, changesDiffUrl, changesSummaryUrl, CHANGES_DIFF_PATH, CHANGES_OPEN_PATH, CHANGED_FILES_PATH, isChangedFile, isChangesDiff,
   isChangesEvent, isChangesSummary, isPendingChanges, isPendingFile, isPendingRestoreOutcome, PENDING_ACCEPT_PATH, PENDING_ACKNOWLEDGE_PATH,
-  PENDING_CHANGES_PATH, PENDING_DIFF_PATH, PENDING_RESTORE_PATH, pendingAcceptUrl, pendingAcknowledgeUrl, pendingChangesUrl, pendingDiffUrl,
-  pendingRestoreUrl,
+  PENDING_CHANGES_PATH, PENDING_DIFF_PATH, PENDING_RESTORE_PATH, PENDING_UNDO_PATH, pendingAcceptUrl, pendingAcknowledgeUrl,
+  pendingChangesOf, pendingChangesUrl, pendingDiffUrl, pendingRestoreUrl, pendingUndoOf, pendingUndoUrl,
 } from '../src/changes.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
@@ -83,7 +83,8 @@ async function fixture() {
   const restoreOutcome = { restored: ['src/b.ts'], kept: [], unsupported: [] }
   const restorePending = vi.fn(async (sessionId: SessionId, _indexes: readonly number[] | undefined,
     _options: { force?: boolean }, _signal: AbortSignal) => sessionId === 'owner' ? restoreOutcome : undefined)
-  ctx.provide('workspaceChanges', { summary, diff, pending, pendingDiff, acknowledge, acceptPending, restorePending })
+  const undoRestore = vi.fn(async (sessionId: SessionId, _signal: AbortSignal) => sessionId === 'owner' ? restoreOutcome : undefined)
+  ctx.provide('workspaceChanges', Object.assign({ summary, diff, pending, pendingDiff, acknowledge, acceptPending, restorePending }, { undoRestore }))
   const opener = vi.fn(async (_request: { path: string; action?: 'reveal' }, _signal: AbortSignal) => ({ opened: true as const }))
   const applications = vi.fn(async () => [{ id: 'player', name: 'Player', default: true, icon: null }])
   ctx.provide('sessionController', { workspacePathApplications: applications, openWorkspacePath: opener, workspaceDesktop: () => ({ name: 'desktop', available: true, fileManager: 'finder' }) } as never)
@@ -99,10 +100,11 @@ async function fixture() {
   const acknowledgePending = (query = '?sessionId=owner') => handler.fetch(new Request(`http://localhost${PENDING_ACKNOWLEDGE_PATH}${query}`, { method: 'POST' }), connection.browserPeer)
   const acceptFiles = (query = '?sessionId=owner&path=src%2Fb.ts') => handler.fetch(new Request(`http://localhost${PENDING_ACCEPT_PATH}${query}`, { method: 'POST' }), connection.browserPeer)
   const restoreFiles = (query = '?sessionId=owner&index=0') => handler.fetch(new Request(`http://localhost${PENDING_RESTORE_PATH}${query}`, { method: 'POST' }), connection.browserPeer)
+  const undoRestoreFiles = (query = '?sessionId=owner') => handler.fetch(new Request(`http://localhost${PENDING_UNDO_PATH}${query}`, { method: 'POST' }), connection.browserPeer)
   return {
     browserPeer: connection.browserPeer, handler, applications, root, cwd, ctx, data, readEvent, open, read, compare, comparison, diff,
     opener, outside, summary, pendingData, readPending, comparePending, acknowledgePending, acknowledge, acceptFiles, restoreFiles,
-    restoreOutcome, acceptPending, restorePending,
+    restoreOutcome, acceptPending, restorePending, undoRestore, undoRestoreFiles,
   }
 }
 
@@ -186,7 +188,7 @@ describe('pending changes routes', () => {
   })
 
   it('accepts named pending files and restores them through the pending routes', async () => {
-    const { acceptFiles, restoreFiles, restoreOutcome, acceptPending } = await fixture()
+    const { acceptFiles, restoreFiles, restoreOutcome, acceptPending, undoRestoreFiles, undoRestore } = await fixture()
     expect(pendingAcceptUrl(brandString<SessionId>('owner'), ['src/b.ts'])).toBe('api/changes.pending.accept?sessionId=owner&path=src%2Fb.ts')
     expect(pendingRestoreUrl(brandString<SessionId>('owner'), [0], true)).toBe('api/changes.pending.restore?sessionId=owner&index=0&force=1')
     const accepted = await acceptFiles()
@@ -201,6 +203,15 @@ describe('pending changes routes', () => {
     expect((await restoreFiles('?sessionId=other&index=0')).status).toBe(404)
     expect((await restoreFiles('?sessionId=owner&index=x')).status).toBe(400)
     expect((await restoreFiles('')).status).toBe(400)
+    // The undo route answers with the same restore-shaped outcome and calls the Host service once.
+    expect(pendingUndoUrl(brandString<SessionId>('owner'))).toBe('api/changes.pending.undo?sessionId=owner')
+    const undone = await undoRestoreFiles()
+    expect(undone.status).toBe(200)
+    expect(undone.headers.get('cache-control')).toBe('no-store')
+    expect(await undone.json()).toEqual(restoreOutcome)
+    expect(undoRestore).toHaveBeenLastCalledWith('owner', expect.any(AbortSignal))
+    expect((await undoRestoreFiles('?sessionId=other')).status).toBe(404)
+    expect((await undoRestoreFiles('')).status).toBe(400)
   })
 
   it('validates served pending lists and files', () => {
@@ -213,6 +224,15 @@ describe('pending changes routes', () => {
     expect(isPendingChanges({ turns: [1], files: [{ path: 'a' }] })).toBe(false)
     expect(isPendingRestoreOutcome({ restored: ['a'], kept: [], unsupported: [] })).toBe(true)
     expect(isPendingRestoreOutcome({ restored: ['a'], kept: 1, unsupported: [] })).toBe(false)
+    // The undo field is read on its own, so a Host regression there cannot hide the list.
+    expect(pendingUndoOf({ undo: { available: true, files: ['a'] } })).toEqual({ available: true, files: ['a'] })
+    expect(pendingUndoOf({ undo: { available: false, files: ['a'] } })).toBeUndefined()
+    expect(pendingUndoOf({ undo: { available: true, files: [1] } })).toBeUndefined()
+    expect(pendingUndoOf({})).toBeUndefined()
+    expect(pendingChangesOf({ turns: [1], files: [], undo: { available: true, files: ['a'] } }))
+      .toEqual({ turns: [1], files: [], undo: { available: true, files: ['a'] } })
+    expect(pendingChangesOf({ turns: [1], files: [], undo: { available: true } })).toEqual({ turns: [1], files: [] })
+    expect(pendingChangesOf({ turns: [1], files: [{ path: 'a' }] })).toBeUndefined()
   })
 })
 

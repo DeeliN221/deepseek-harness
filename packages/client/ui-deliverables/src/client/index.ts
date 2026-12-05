@@ -96,6 +96,7 @@ export function apply(ctx: ClientContext): void {
       loadPending: sessionId => pendings.load(sessionId),
       acceptPending: (sessionId, paths) => pendings.accept(sessionId, paths),
       revertPending: (sessionId, indexes) => pendings.revert(sessionId, indexes),
+      undoPending: sessionId => pendings.undo(sessionId),
       acknowledgePending: sessionId => pendings.acknowledge(sessionId),
     }),
   }, PendingDock))
