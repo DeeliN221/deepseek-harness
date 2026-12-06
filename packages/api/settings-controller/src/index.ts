@@ -23,6 +23,7 @@ import type { SettingsDocumentOpenValue } from './types.ts'
 
 export { CredentialsController } from './credentials.ts'
 export { ModelController } from './models.ts'
+export type { ModelCatalogSource } from './models.ts'
 export type * from './types.ts'
 
 const settingsNamespaceRequestSchema = z.object({ ns: z.string().min(1) })

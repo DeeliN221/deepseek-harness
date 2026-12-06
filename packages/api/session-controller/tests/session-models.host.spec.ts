@@ -26,6 +26,7 @@ import type { SessionPromptRequest, SessionRequestId } from '../src/types.ts'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { createSessionTestRemote } from './test-remote.ts'
+import { externalAgentCatalogSource } from '../src/external-agents.ts'
 
 function request<P>(payload: P): P {
   return payload
@@ -344,6 +345,47 @@ describe('Web session model selection', () => {
       reasoningEffort: 'max',
     })
     expect(await ctx.llm.isModelInCatalog('deepseek-official', 'private-preview')).toBe(false)
+    await ctx.fiber.dispose()
+  })
+
+  it('projects full-Agent runtime groups and failures for the shared model catalog', async () => {
+    const { ctx } = await harness()
+    ctx.llm.registerAdapter(['native'], new CatalogAdapter('Native', [
+      { provider: 'native', id: 'native-model', name: 'Native Model' },
+    ]))
+    // ACP engines never register an LLM provider; they advertise through the
+    // optional service, so this contribution is what keeps their groups visible.
+    ctx.provide('externalAgents', {
+      catalog: async () => ({
+        groups: [{
+          id: 'acp:agy',
+          name: 'Google Antigravity',
+          models: [{ id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }],
+        }],
+        failures: [{
+          id: 'acp:copilot',
+          name: 'GitHub Copilot',
+          message: '待登录：请完成此订阅的登录后重新加载模型列表',
+        }],
+      }),
+    } as never)
+
+    const contribution = await externalAgentCatalogSource(ctx)()
+    expect(contribution.groups.map(group => group.id)).toEqual(['acp:agy'])
+    expect(contribution.groups[0]?.models).toEqual([
+      { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
+    ])
+    expect(contribution.failures).toEqual([{
+      id: 'acp:copilot',
+      name: 'GitHub Copilot',
+      message: '待登录：请完成此订阅的登录后重新加载模型列表',
+    }])
+    await ctx.fiber.dispose()
+  })
+
+  it('contributes no catalog groups when no full-Agent runtime is installed', async () => {
+    const { ctx } = await harness()
+    expect(await externalAgentCatalogSource(ctx)()).toEqual({ groups: [], failures: [] })
     await ctx.fiber.dispose()
   })
 
