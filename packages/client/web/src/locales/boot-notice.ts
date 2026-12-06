@@ -75,6 +75,9 @@ const DICTIONARIES: Readonly<Record<string, Record<keyof typeof en, string>>> = 
  */
 export function bootNoticeTranslator(language: string): Translate<keyof typeof en> {
   const dictionary = DICTIONARIES[language.toLowerCase().split('-')[0] ?? ''] ?? en
-  return (key, params) => dictionary[key].replace(/\{(\w+)\}/g, (placeholder: string, name: string) =>
-    params?.[name] === undefined ? placeholder : String(params[name]))
+  return (key, params) => dictionary[key].replace(/\{(\w+)\}/g, (placeholder: string, name: string) => {
+    const value = params?.[name]
+    // Placeholders carry scalars; any other value leaves the token in place.
+    return typeof value === 'string' || typeof value === 'number' ? String(value) : placeholder
+  })
 }

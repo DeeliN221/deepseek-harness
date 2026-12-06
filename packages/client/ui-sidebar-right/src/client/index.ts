@@ -260,8 +260,8 @@ export function apply(ctx: ClientContext): void {
             try { controller.closeIn(sessionId, tabId) }
             catch (error) { console.error('Sidebar tab close failed:', error) }
           },
-          focusTab: tabId => controller.focusIn(sessionId, tabId),
-          toggleExpanded: () => controller.toggleExpanded(),
+          focusTab: (tabId) => { controller.focusIn(sessionId, tabId) },
+          toggleExpanded: () => { controller.toggleExpanded() },
           keyedHooks: { tabNavigation: key => controller.tabDomain.occurrence(sessionId, { id: key as TabId }).navigation },
           occurrence: tab => controller.tabDomain.occurrence(sessionId, tab),
         }),

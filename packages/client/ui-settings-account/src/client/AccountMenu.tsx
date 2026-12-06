@@ -1,5 +1,5 @@
 /** Sidebar settings entry that keeps the account notification lifecycle mounted. */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Toast, IconSettingsOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AccountSectionInjected } from './AccountSection.tsx'
@@ -32,9 +32,17 @@ export function AccountMenu({
   useEffect(() => subscribeModelSignInRequired?.(() => { setSignInNotice(value => value + 1) }), [subscribeModelSignInRequired])
   const [expiryNotice, setExpiryNotice] = useState(false)
   useEffect(() => subscribeSessionExpired?.(() => { setExpiryNotice(true) }), [subscribeSessionExpired])
+  const dismissSignInNotice = useCallback((): void => { setSignInNotice(0) }, [])
+  const dismissExpiryNotice = useCallback((): void => { setExpiryNotice(false) }, [])
+  const openSettingsEntry = useCallback((): void => { openSettings() }, [openSettings])
+  const closeSignIn = useCallback((): void => { showLogin(false) }, [showLogin])
+  const signInWithApiKey = useCallback((): void => {
+    showLogin(false)
+    openOnboarding('deepseek-official')
+  }, [openOnboarding, showLogin])
   return <div className={css.root} data-inset={signedIn && wide}>
-    {signInNotice > 0 && <Toast key={signInNotice} text={t('modelSignInRequired')} onDone={() => { setSignInNotice(0) }} />}
-    {expiryNotice && <Toast text={t('sessionExpired')} onDone={() => { setExpiryNotice(false) }} />}
+    {signInNotice > 0 && <Toast key={signInNotice} text={t('modelSignInRequired')} onDone={dismissSignInNotice} />}
+    {expiryNotice && <Toast text={t('sessionExpired')} onDone={dismissExpiryNotice} />}
     {/* The trigger is a Settings entry: one click opens the dialog, no menu. */}
     <button
       type="button"
@@ -45,12 +53,12 @@ export function AccountMenu({
       aria-haspopup="dialog"
       aria-expanded={settingsOpen}
       aria-keyshortcuts={settingsShortcut?.aria}
-      onClick={() => { openSettings() }}
+      onClick={openSettingsEntry}
     >
       <IconSettingsOutlineRegular size={wide ? 16 : 18} />
     </button>
     {account.loginVisible && !account.onboarding && <SignInDialog account={account} colorScheme={colorScheme}
       start={start} cancel={cancel} t={t}
-      close={() => { showLogin(false) }} useApiKey={() => { showLogin(false); openOnboarding('deepseek-official') }} />}
+      close={closeSignIn} useApiKey={signInWithApiKey} />}
   </div>
 }

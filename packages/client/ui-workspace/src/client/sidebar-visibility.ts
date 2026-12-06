@@ -43,6 +43,6 @@ export function sidebarSearch(items: readonly SessionSearchResultItem[], policy:
   const { hidden, covered } = policySets(policy)
   // The authenticated index includes exclusions for cold/archived sessions too.
   // Coverage fences the live roster, not the independent historical search index.
-  if (covered !== undefined && 'ready' in policy && policy.ready === false) return []
+  if (covered !== undefined && 'ready' in policy && !policy.ready) return []
   return items.filter(item => !hidden.has(item.sessionId))
 }

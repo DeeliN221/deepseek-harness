@@ -1,5 +1,5 @@
 /** Session dispatch preference contributed to the existing model menu. */
-import { useId, useRef, useState } from 'react'
+import { useCallback, useId, useRef, useState } from 'react'
 import { Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '../contract/model-menu.ts'
@@ -16,14 +16,13 @@ export function AsyncDispatchControl({ useSession, useProjection, useAccess, loc
   PropsRuntime<'conversation.input.model.options'> & PropsLocale<'conversation'> & AsyncDispatchInjected) {
   const checked = useProjection('asyncDispatch') === true
   const subagent = useSession(s => s.subagent) ?? null
-  const removed = useSession(s => s.removed) ?? false
-  const denied = useAccess('session/prompt') === false
+  const removed = useSession(s => s.removed)
+  const denied = !useAccess('session/prompt')
   const [saving, setSaving] = useState(false)
   const pending = useRef(false)
   const descriptionId = useId()
-  if (subagent !== null) return null
   const disabled = locked || removed || denied || saving
-  const change = async () => {
+  const change = useCallback(async (): Promise<void> => {
     if (disabled || pending.current) return
     pending.current = true
     setSaving(true)
@@ -36,13 +35,15 @@ export function AsyncDispatchControl({ useSession, useProjection, useAccess, loc
       pending.current = false
       setSaving(false)
     }
-  }
+  }, [checked, disabled, reportFailure, save, t])
+  const onChange = useCallback((): void => { void change() }, [change])
+  if (subagent !== null) return null
   return (
     <Tooltip label={t('dispatch.hint')} side="top" portal delayMs={500} focusDelayMs={500}>
       <div className={css.control} aria-busy={saving}>
         <span className={css.label}>{t('dispatch.label')}</span>
         <Switch className={css.toggle} checked={checked} disabled={disabled}
-          label={t('dispatch.label')} describedBy={descriptionId} onChange={() => { void change() }} />
+          label={t('dispatch.label')} describedBy={descriptionId} onChange={onChange} />
         <span id={descriptionId} className={css.description}>{t('dispatch.hint')}</span>
       </div>
     </Tooltip>

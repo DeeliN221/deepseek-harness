@@ -24,7 +24,7 @@ describe('sidebar provenance boundary',()=>{
     expect(sidebarList(list,[])).toBe(list)
   })
   it('keeps archive filters and ordinary fork unchanged across refresh',()=>{
-    const filtered=sidebarList(JSON.parse(JSON.stringify(list)),[id('internal'),id('archived-internal')])
+    const filtered=sidebarList(structuredClone(list),[id('internal'),id('archived-internal')])
     const state={ pinnedSessionIds:[],archivedSessionIds:[id('archived-user'),id('archived-internal')],archivedFilter:'only' as const }
     expect(deriveFlat(filtered,list.ids,state,new Map()).map(r=>r.id)).toEqual(['archived-user'])
     expect(deriveFlat(filtered,list.ids,{ ...state,archivedFilter:'default' },new Map()).map(r=>r.id)).toEqual(['user','fork'])

@@ -405,6 +405,7 @@ export class ClientEntries {
     await this.modules.prefetch(id)
     if (this.stopped) return
     await this.modules.import(id, '', {})
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- teardown can set `stopped` during the awaited import.
     if (this.stopped) return
     await this.create(loader, id)
     await loader.await()

@@ -162,7 +162,10 @@ export interface SidebarRightLeaveGuard {
 
 /** The actions one tab may take on itself; each acts on the session the tab is in. */
 export interface SidebarRightTabActions {
-  /** Replace the guard until tab disposal; survives body unmount. Rebind when dirty state changes to arm/disarm browser unload. Pass undefined to clear. */
+  /**
+   * Replace the guard until tab disposal; survives body unmount. Rebind when dirty state changes to arm/disarm browser unload.
+   * Pass undefined to clear.
+   */
   setLeaveGuard(guard: SidebarRightLeaveGuard | undefined): void
   /**
    * The latest live binding supplies the page operations. Releasing it restores the preceding live binding until the tab ends.

@@ -85,7 +85,7 @@ describe('loadSet', () => {
 
   it('rejects a roster entry without a sha256', async () => {
     const { directory } = await materialize('nopin', '{}')
-    const set = JSON.parse(await readFile(join(directory, SET_DESCRIPTOR), 'utf8'))
+    const set = JSON.parse(await readFile(join(directory, SET_DESCRIPTOR), 'utf8')) as { plugins: unknown }
     set.plugins = [{ name: 'dsh-bot-team', version: '1.3.2', sha256: '' }]
     await writeFile(join(directory, SET_DESCRIPTOR), JSON.stringify(set), 'utf8')
     await expect(loadSet(directory)).rejects.toThrow(/without a sha256/)

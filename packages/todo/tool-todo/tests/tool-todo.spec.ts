@@ -1,6 +1,6 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -8,10 +8,21 @@ import type { ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { Session, type SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { type SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session-store'
 import type { TodoItem } from '@deepseek-ai/dsh-tool-todo'
 import { type Agent } from '@deepseek-ai/dsh-agent'
+import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+
+/** A fresh Memory-backed provider owned by the calling test. */
+async function memoryFixtureContext(): Promise<Context> {
+  const fixtureCtx = new Context()
+  onTestFinished(() => fixtureCtx.fiber.dispose())
+  await fixtureCtx.plugin(MemorySessionDataService)
+  return fixtureCtx
+}
 
 import * as tool from '../src/index.ts'
 
@@ -26,13 +37,14 @@ const testToolSignal = new AbortController().signal
  */
 
 /** A parent Agent backed by a real Session — the tool reads `agent.session`. */
-function agentWithSession(id = 'parent-1'): Agent & { session: Session } {
-  const session = Session.create(brandString<SessionId>(id))
+async function agentWithSession(id = 'parent-1'): Promise<Agent & { session: Session }> {
+  const session = await createUnpublishedSession(await memoryFixtureContext(), { id: brandString<SessionId>(id) })
   return { id: brandString<SessionId>(id), session } as Agent & { session: Session }
 }
 
 async function setup(allowParallelInProgress: boolean): Promise<Context> {
   const ctx = new Context()
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
@@ -42,8 +54,8 @@ async function setup(allowParallelInProgress: boolean): Promise<Context> {
 }
 
 let callCounter = 0
-function callTodo(ctx: Context, args: unknown, over: { agent?: Agent | undefined } = {}) {
-  const agent = 'agent' in over ? over.agent : agentWithSession()
+async function callTodo(ctx: Context, args: unknown, over: { agent?: Agent | undefined } = {}) {
+  const agent = 'agent' in over ? over.agent : await agentWithSession()
   return executeToolFixture(ctx, {
     signal: testToolSignal,
     callId: brandString<ToolCallId>(`call-${++callCounter}`),
@@ -80,7 +92,7 @@ describe('dsh-tool-todo', () => {
 
   it('appends a todo/write event carrying the whole list to the calling session', async () => {
     const ctx = await setup(true)
-    const agent = agentWithSession('writer')
+    const agent = await agentWithSession('writer')
     const todos: TodoItem[] = [
       { content: 'plan', status: 'in_progress' },
       { content: 'build', status: 'pending' },
@@ -100,7 +112,7 @@ describe('dsh-tool-todo', () => {
 
   it('stores the trimmed content (the dedupe/length key), not the raw input', async () => {
     const ctx = await setup(true)
-    const agent = agentWithSession('trim')
+    const agent = await agentWithSession('trim')
     const result = await callTodo(ctx, { todos: [{ content: '  plan the work  ', status: 'pending' }] }, { agent })
     expect(result.isError).toBe(false)
 
@@ -110,7 +122,7 @@ describe('dsh-tool-todo', () => {
 
   it('replaces the list on a second call (last-write-wins on the log)', async () => {
     const ctx = await setup(true)
-    const agent = agentWithSession('writer-2')
+    const agent = await agentWithSession('writer-2')
     await callTodo(ctx, { todos: [{ content: 'a', status: 'pending' }] }, { agent })
     await callTodo(ctx, { todos: [
       { content: 'a', status: 'completed' },
@@ -138,7 +150,7 @@ describe('dsh-tool-todo', () => {
 
   it('accepts several in_progress items at once (parallel work)', async () => {
     const ctx = await setup(true)
-    const agent = agentWithSession('parallel')
+    const agent = await agentWithSession('parallel')
     const todos: TodoItem[] = [
       { content: 'run subagent a', status: 'in_progress' },
       { content: 'run subagent b', status: 'in_progress' },
@@ -162,7 +174,7 @@ describe('dsh-tool-todo', () => {
 
     it('false rejects a call marking several items in_progress', async () => {
       const ctx = await setup(false)
-      const agent = agentWithSession('single-active')
+      const agent = await agentWithSession('single-active')
       const result = await callTodo(ctx, { todos: parallel }, { agent })
       expect(result.isError).toBe(true)
       expect(text(result)).toContain('at most one task may be in_progress')
@@ -222,12 +234,14 @@ describe('dsh-tool-todo', () => {
   it('presents the call with a stable title and the list as raw input', async () => {
     const ctx = await setup(true)
     const def = ctx.tools.get('todo_write')!
+    expect(def.environment).toBe('independent')
     const todos = [{ content: 'a', status: 'pending' }]
     expect(def.presentCall?.({ todos })).toEqual({ card: 'generic', title: 'Update todo list', kind: 'other', rawInput: todos })
   })
 
   it('unregisters the tool when its contributing fiber is disposed (HMR-safety)', async () => {
     const ctx = new Context()
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
@@ -256,7 +270,7 @@ describe('dsh-tool-todo', () => {
 describe('eta (optional estimate)', () => {
   it('stores the trimmed estimate and echoes it in the tool result', async () => {
     const ctx = await setup(true)
-    const agent = agentWithSession('eta')
+    const agent = await agentWithSession('eta')
     const result = await callTodo(ctx, {
       todos: [{ content: 'write the panel', status: 'in_progress', eta: '  20-30m  ' }],
     }, { agent })
@@ -272,7 +286,7 @@ describe('eta (optional estimate)', () => {
 
   it('keeps the exact former item shape when no estimate is supplied', async () => {
     const ctx = await setup(true)
-    const agent = agentWithSession('no-eta')
+    const agent = await agentWithSession('no-eta')
     await callTodo(ctx, { todos: [{ content: 'a', status: 'pending' }] }, { agent })
     const [stored] = agent.session.snapshotEvents().findLast(e => e.type === 'todo/write')!.data.todos
     expect(stored).toEqual({ content: 'a', status: 'pending' })
@@ -281,7 +295,7 @@ describe('eta (optional estimate)', () => {
 
   it('treats a blank estimate as absent instead of logging an empty string', async () => {
     const ctx = await setup(true)
-    const agent = agentWithSession('blank-eta')
+    const agent = await agentWithSession('blank-eta')
     const result = await callTodo(ctx, { todos: [{ content: 'a', status: 'pending', eta: '   ' }] }, { agent })
     expect(result.isError).toBe(false)
     const [stored] = agent.session.snapshotEvents().findLast(e => e.type === 'todo/write')!.data.todos
@@ -290,7 +304,7 @@ describe('eta (optional estimate)', () => {
 
   it('accepts the 32-character bound and rejects one character more', async () => {
     const ctx = await setup(true)
-    const agent = agentWithSession('long-eta')
+    const agent = await agentWithSession('long-eta')
     const atBound = await callTodo(ctx, { todos: [{ content: 'a', status: 'pending', eta: 'x'.repeat(32) }] }, { agent })
     expect(atBound.isError).toBe(false)
 
@@ -304,8 +318,8 @@ describe('eta (optional estimate)', () => {
 })
 
 describe('todo/write event', () => {
-  it('appends the whole-list snapshot and isolates the log from later mutation', () => {
-    const session = Session.create(brandString<SessionId>('t1'))
+  it('appends the whole-list snapshot and isolates the log from later mutation', async () => {
+    const session = await createUnpublishedSession(await memoryFixtureContext(), { id: brandString<SessionId>('t1') })
     session.append('turn/start', { turn: 1 })
     const todos: TodoItem[] = [
       { content: 'plan the work', status: 'in_progress' },
@@ -325,8 +339,8 @@ describe('todo/write event', () => {
     ])
   })
 
-  it('is last-write-wins: the current list is the most recent todo/write', () => {
-    const session = Session.create(brandString<SessionId>('t2'))
+  it('is last-write-wins: the current list is the most recent todo/write', async () => {
+    const session = await createUnpublishedSession(await memoryFixtureContext(), { id: brandString<SessionId>('t2') })
     session.append('turn/start', { turn: 1 })
     session.append('todo/write', { todos: [{ content: 'first', status: 'pending' }] })
     session.append('todo/write', { todos: [
@@ -341,8 +355,8 @@ describe('todo/write event', () => {
     ])
   })
 
-  it('does not add a derived message or surface node', () => {
-    const session = Session.create(brandString<SessionId>('t3'))
+  it('does not add a derived message or surface node', async () => {
+    const session = await createUnpublishedSession(await memoryFixtureContext(), { id: brandString<SessionId>('t3') })
     session.append('turn/start', { turn: 1 })
     session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: 'q' }], source: { kind: 'user' },
@@ -354,12 +368,12 @@ describe('todo/write event', () => {
     expect(session.surface.nodes).not.toContain(session.seq - 1)
   })
 
-  it('round-trips through a seeded replay identically without surface metadata', () => {
-    const original = Session.create(brandString<SessionId>('t4'))
+  it('round-trips through a seeded replay identically without surface metadata', async () => {
+    const original = await createUnpublishedSession(await memoryFixtureContext(), { id: brandString<SessionId>('t4') })
     original.append('turn/start', { turn: 1 })
     original.append('todo/write', { todos: [{ content: 'only', status: 'completed' }] })
     original.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-    const replayed = Session.create(brandString<SessionId>('t4-replay'), original.snapshotEvents())
+    const replayed = await createUnpublishedSession(await memoryFixtureContext(), { id: brandString<SessionId>('t4-replay'), seed: original.snapshotEvents() })
 
     expect(replayed.snapshotEvents().findLast(e => e.type === 'todo/write')!.data.todos)
       .toEqual([{ content: 'only', status: 'completed' }])

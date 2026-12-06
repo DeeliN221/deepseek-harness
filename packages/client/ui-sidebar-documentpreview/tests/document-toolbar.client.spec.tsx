@@ -341,7 +341,7 @@ describe('document toolbar', () => {
       ...base,
       useTabInfo: () => ({ ...info, tab: { ...info.tab, contentId: address, navigation: { ...info.tab.navigation, address } } }),
       useDocumentPreviews: selector => selector([markdownDefinition(() => 'Markdown'), textBodyDefinition(() => 'viewer.text')]),
-    } as TextPreviewProps
+    }
     const view = render(<TextPreview {...props} />)
     await settle()
     expect(view.container.querySelector('[data-document-preview]')?.getAttribute('data-document-preview')).toBe(MARKDOWN_BODY_ID)

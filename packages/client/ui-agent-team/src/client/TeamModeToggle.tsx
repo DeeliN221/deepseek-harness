@@ -1,6 +1,6 @@
 /** Session-owned Agent Teams switch inside the model menu. */
 
-import { useId, useRef, useState } from 'react'
+import { useCallback, useId, useRef, useState } from 'react'
 import { Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
@@ -37,11 +37,10 @@ function RootTeamModeToggle({
   const [pending, setPending] = useState(false)
   const writing = useRef(false)
   const descriptionId = useId()
-  if (mode === undefined) return null
   const disabled = locked || pending || modelSelection === undefined
-  const select = (enabled: boolean): void => {
+  const select = useCallback((enabled: boolean): void => {
     if (disabled || writing.current) return
-    if (!enabled && modelSelection !== undefined && modelSelection.lastUsed !== null) {
+    if (!enabled && modelSelection.lastUsed !== null) {
       dismiss()
       requestDisableConfirmation()
       return
@@ -53,7 +52,8 @@ function RootTeamModeToggle({
     }, (error: unknown) => {
       reportFailure(t('mode.failed', { message: error instanceof Error ? error.message : String(error) }))
     }).finally(() => { writing.current = false; setPending(false) })
-  }
+  }, [disabled, dismiss, modelSelection, reportFailure, requestDisableConfirmation, selectTeamMode, t])
+  if (mode === undefined) return null
   return (
     <Tooltip label={t('mode.description')} side="top" portal delayMs={500} focusDelayMs={500}>
       <div className={css.row} aria-busy={pending}>

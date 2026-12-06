@@ -555,7 +555,7 @@ describe('composer placeholder visibility', () => {
     writeDraft(shell, draft)
     expect(placeholder()).toBeNull()
     expect(button.disabled).toBe(true)
-    composerEnter(textarea, { key: 'Enter', keyCode: 13, ctrlKey: true })
+    composerEnter(textarea, { key: 'Enter', ctrlKey: true })
     await act(async () => {})
     expect(sink).not.toHaveBeenCalled()
     fireEvent.blur(textarea)
@@ -943,7 +943,7 @@ describe('Enter semantics', () => {
 
   it('does not advertise desktop keyboard submission on mobile', () => {
     const device = vi.spyOn(uiPrimitives, 'isMobileDevice').mockReturnValue(true)
-    onTestFinished(() => device.mockRestore())
+    onTestFinished(() => { device.mockRestore() })
     // The fork advertises its own whole-queue gesture copy, which reaches mobile too.
     expect(bench({ running: true, queue: [row('q-1')], steerQueue: vi.fn() }).placeholder)
       .toBe('Alt+Enter 插话发送全部排队消息')
@@ -1183,6 +1183,7 @@ describe('Enter semantics', () => {
       composerEnter(textarea, { key: 'Enter', ctrlKey: true })
       expect(sink).not.toHaveBeenCalled()
       vi.advanceTimersByTime(20)
+      // oxlint-disable-next-line typescript/no-deprecated -- the keymap still reads the legacy keyCode 229 IME signal.
       composerEnter(textarea, { key: 'Enter', keyCode: 229, ctrlKey: true })
       expect(sink).not.toHaveBeenCalled()
       composerEnter(textarea, { key: 'Enter', ctrlKey: true })

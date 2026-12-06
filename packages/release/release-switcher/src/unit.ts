@@ -74,6 +74,7 @@ export function rewriteUnit(text: string, pin: UnitPin): string {
     }
     return line
   })
+  // oxlint-disable-next-line typescript/no-unnecessary-condition -- control-flow analysis misses the flags set inside the map callback.
   if (!sawCondition || !sawBin) throw new Error('unit changed while being rewritten; refusing to write it')
   return `${rewritten.join('\n')}${endsWithNewline ? '\n' : ''}`
 }

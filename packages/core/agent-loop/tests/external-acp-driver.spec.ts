@@ -8,8 +8,9 @@ import type { AgentDriverProvider, AssistantStreamFrame } from '@deepseek-ai/dsh
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { AssistantStreamAccumulator, BlockAssembler, createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { appendPluginRecord, type SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 
 type ExternalEvent = { id: string; type: string; data: Record<string, unknown> }
 

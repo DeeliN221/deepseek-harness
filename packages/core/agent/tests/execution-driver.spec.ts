@@ -1,13 +1,15 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import AgentRegistry, { AgentModel, modelSelectionProjectionDefinition, type AgentDriverProvider } from '@deepseek-ai/dsh-agent'
+import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { Session, type SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 
 async function harness() {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AgentRegistry)
   return ctx
@@ -18,11 +20,13 @@ const provider: AgentDriverProvider = { create: () => { throw new Error('unused 
 describe('external execution ownership', () => {
   it('reads durable ownership and retains it through replay and checkpoints', async () => {
     const ctx = await harness()
-    const session = Session.create(brandString<SessionId>('execution-binding'))
+    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('execution-binding') })
     expect(ctx.agents.executionOf(session)).toBeUndefined()
     session.append('execution/bound', { execution: 'acp' })
     expect(ctx.agents.executionOf(session)).toBe('acp')
-    const replay = Session.create(brandString<SessionId>('execution-replay'), session.snapshotEvents())
+    const replay = await createUnpublishedSession(ctx, {
+      id: brandString<SessionId>('execution-replay'), seed: session.snapshotEvents(),
+    })
     expect(ctx.agents.executionOf(replay)).toBe('acp')
     expect(ctx.sessionProjections.checkpoint(session).agentExecution).toMatchObject({ val: 'acp', ver: 1 })
   })
@@ -50,13 +54,14 @@ describe('external execution ownership', () => {
     await disposal
     expect(() => ctx.agents.acquireDriver('acp')).toThrow('not active')
     const unregister = ctx.agents.registerDriver('acp', provider)
+    // oxlint-disable-next-line typescript/await-thenable, typescript/no-confusing-void-expression -- awaitable disposer, typed void.
     await unregister()
   })
 
   it('confirms external models without request headers and keeps ACP pending across native headers', async () => {
     const ctx = await harness()
     const projection = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)
-    const session = Session.create(brandString<SessionId>('external-model'))
+    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('external-model') })
     const model = new AgentModel(projection.readerFor(session), session, {})
     const selected = { execution: 'acp' as const, provider: 'codex', model: 'gpt', displayName: 'GPT external' }
     model.select(selected)
@@ -68,7 +73,9 @@ describe('external execution ownership', () => {
     const count = session.snapshotEvents().length
     model.select({ ...selected, displayName: 'Another label' })
     expect(session.snapshotEvents()).toHaveLength(count)
-    const replay = Session.create(brandString<SessionId>('external-model-replay'), session.snapshotEvents())
+    const replay = await createUnpublishedSession(ctx, {
+      id: brandString<SessionId>('external-model-replay'), seed: session.snapshotEvents(),
+    })
     expect(projection.stateOf(replay)).toEqual(projection.stateOf(session))
     expect(ctx.sessionProjections.snapshot(session).values.modelSelection).toMatchObject({
       lastUsed: { execution: 'acp', displayName: 'GPT confirmed' },

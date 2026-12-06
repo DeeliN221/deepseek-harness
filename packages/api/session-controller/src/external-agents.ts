@@ -1,6 +1,7 @@
 /** Optional full-Agent execution integration; never an LLM adapter registration. */
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { ModelCatalogFailure, ModelProviderGroup, SessionPromptRequest, SessionSelectModelRequest, SessionSelectModelValue } from './types.ts'
+import type { ModelCatalogFailure, ModelProviderGroup } from '@deepseek-ai/dsh-api-settings-controller/types'
+import type { SessionPromptRequest, SessionSelectModelRequest, SessionSelectModelValue } from './types.ts'
 
 /** Full-Agent runtimes contributing catalog entries and confirmed selections. */
 export interface ExternalAgents {

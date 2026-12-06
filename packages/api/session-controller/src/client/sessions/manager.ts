@@ -416,18 +416,17 @@ export class SessionManager {
       return inflight.promise
     }
     inflight.waiters += 1
-    let waiting = inflight.promise
     let onAbort: (() => void) | undefined
-    if (signal !== undefined) {
-      const cancelled = new Promise<never>((_resolve, reject) => {
-        onAbort = () => reject(signal.reason)
-        signal.addEventListener('abort', onAbort, { once: true })
-        if (signal.aborted) onAbort()
-      })
-      waiting = Promise.race([inflight.promise, cancelled])
-    }
-    return waiting.finally(() => {
-      if (signal !== undefined && onAbort !== undefined) signal.removeEventListener('abort', onAbort)
+    const cancelled = new Promise<never>((_resolve, reject) => {
+      onAbort = () => {
+        const reason: unknown = signal.reason
+        reject(reason instanceof Error ? reason : new Error(String(reason)))
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      if (signal.aborted) onAbort()
+    })
+    return Promise.race([inflight.promise, cancelled]).finally(() => {
+      if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
       inflight.waiters -= 1
       if (signal.aborted && inflight.waiters === 0 && !inflight.hasUncancellableWaiter
         && this.projectionInflight.get(sessionId) === inflight) {

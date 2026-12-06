@@ -179,7 +179,7 @@ describe('Android dictation DOM events', () => {
     b.runtime.setDraft('前后')
     b.runtime.insertReference({ start: 1, end: 1 }, { source: 'file', ref: '/a', label: 'a', clipboardText: '@a' }, '后')
     const texts = b.root.querySelectorAll('[data-lexical-text]')
-    const end = texts[texts.length - 1]!.textContent!.length
+    const end = (texts[texts.length - 1]!.textContent ?? '').length
     await b.selectDOM(end, end, texts.length - 1)
     await b.composition('第一段', '第一段')
     await b.composition('第二段', '第二段')
@@ -236,7 +236,7 @@ describe('Android dictation DOM events', () => {
     const replacement = document.createElement('div')
     replacement.setAttribute('contenteditable', 'true')
     document.body.append(replacement)
-    onTestFinished(() => replacement.remove())
+    onTestFinished(() => { replacement.remove() })
     b.runtime.editor.setRootElement(replacement)
     await b.flush()
     expect(b.nodes().every(node => !node.unmergeable)).toBe(true)
@@ -371,7 +371,7 @@ describe('Android dictation DOM events', () => {
     b.runtime.setDraft('前后')
     b.runtime.insertReference({ start: 1, end: 1 }, { source: 'file', ref: '/a', label: 'a', clipboardText: '@a' }, '后')
     const texts = b.root.querySelectorAll('[data-lexical-text]')
-    const end = texts[texts.length - 1]!.textContent!.length
+    const end = (texts[texts.length - 1]!.textContent ?? '').length
     await b.selectDOM(end, end, texts.length - 1)
     b.root.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
     await b.flush()
@@ -554,7 +554,7 @@ function shellBench() {
   shell.editor.setRootElement(root)
   shell.setDraft('')
   root.focus()
-  onTestFinished(() => root.remove())
+  onTestFinished(() => { root.remove() })
   const flush = async () => {
     await Promise.resolve()
     shell.editor.update(() => {}, { discrete: true })

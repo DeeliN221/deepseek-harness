@@ -344,6 +344,11 @@ function SidebarPanel(panel: PanelProps & { width: number; panelRef: RefObject<H
   } else if (opening && !panel.active) {
     setOpening(false)
   }
+  const canAddTab = useCallback((paneId: PaneId): boolean => guideIn(surface.layout, paneId) === undefined,
+    [surface.layout])
+  const canDockCloseTab = useCallback((tabId: TabId): boolean => canCloseTab(surface, tabId), [surface])
+  const keepTabMounted = useCallback((tab: TabRecord): boolean =>
+    retainsBody(tab, types.find(type => type.kind === tab.kind)), [types])
   return (
     <div
       ref={panelRef}
@@ -366,14 +371,14 @@ function SidebarPanel(panel: PanelProps & { width: number; panelRef: RefObject<H
           canSplit={canSplit(surface.layout) && dockPaneIds(surface.layout).length < 2}
           dropZones="horizontal"
           minPaneFraction={0.2}
-          canAddTab={paneId => guideIn(surface.layout, paneId) === undefined}
-          canCloseTab={tabId => canCloseTab(surface, tabId)}
+          canAddTab={canAddTab}
+          canCloseTab={canDockCloseTab}
           intents={intentsFor(sessionId, actions, openTab, panel.closeTab, panel.splitPane, panel.focusTab)}
           labels={dockLabels(t, panel.shortcuts.find(entry => entry.id === 'pane.split'), panel.shortcuts.find(entry => entry.id === 'page.close'))}
           renderTab={bodiesFor(panel)}
           renderTabTitle={titlesFor(panel)}
           active={panel.active}
-          keepMounted={tab => retainsBody(tab, types.find(type => type.kind === tab.kind))}
+          keepMounted={keepTabMounted}
           getTabTriggerProps={panel.getTabTriggerProps} tabMenuOpen={panel.tabMenuOpen}
           chrome={<PanelChrome
             fullscreen={fullscreen} t={t} toggleExpanded={panel.toggleExpanded}
@@ -465,7 +470,8 @@ export function RightbarSeat({
 
   if (surface === undefined) return null
   const panel: PanelProps = {
-    sessionId, actions, t, renderSlot, surface, openTab, closeTab, focusTab, toggleExpanded, getTabTriggerProps, tabMenuOpen, useTabTypes, useTabNavigation,
+    sessionId, actions, t, renderSlot, surface, openTab, closeTab, focusTab, toggleExpanded,
+    getTabTriggerProps, tabMenuOpen, useTabTypes, useTabNavigation,
     useStore, useFlash, occurrence,
     fullscreen, autoFullscreen, reportRoom, active, retainTab, shortcuts, splitPane, toggleFullscreen,
   }

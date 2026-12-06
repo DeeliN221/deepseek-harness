@@ -55,8 +55,8 @@ async function readManifest(directory: string): Promise<{ manifest: ArtifactMani
   if (typeof raw.version !== 'string' || raw.version === '') throw new Error('artifact manifest has no version')
   if (typeof raw.sourceCommit !== 'string' || raw.sourceCommit === '') throw new Error('artifact manifest has no sourceCommit')
   if (!Array.isArray(raw.packages) || raw.packages.length === 0) throw new Error('artifact manifest lists no packages')
-  for (const entry of raw.packages as readonly Partial<ManifestPackage>[]) {
-    if (typeof entry?.name !== 'string' || entry.name === '') throw new Error('artifact manifest lists a package without a name')
+  for (const entry of raw.packages as readonly (Partial<ManifestPackage> | null)[]) {
+    if (entry === null || typeof entry.name !== 'string' || entry.name === '') throw new Error('artifact manifest lists a package without a name')
     if (typeof entry.version !== 'string' || entry.version === '') throw new Error(`artifact manifest lists ${entry.name} without a version`)
     if (typeof entry.fileName !== 'string' || entry.fileName === '') throw new Error(`artifact manifest lists ${entry.name} without a fileName`)
     if (typeof entry.sha256 !== 'string' || entry.sha256.length !== 64) throw new Error(`artifact manifest lists ${entry.name} without a sha256`)

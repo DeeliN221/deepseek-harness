@@ -1,8 +1,11 @@
 import type {} from '../src/dispatch-types.ts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore from '@deepseek-ai/dsh-session'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { buildSessionHeader } from '@deepseek-ai/dsh-session'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import AgentRegistry, { agentEvents } from '@deepseek-ai/dsh-agent'
@@ -14,16 +17,34 @@ import { AsyncDispatchPolicy, dispatchGuidance, dispatchProjection } from '../sr
 
 const contexts: Context[] = []
 afterEach(async () => { for (const ctx of contexts.splice(0)) await ctx.fiber.dispose() })
+
+/**
+ * Publish one Session through the real Store lifecycle. This package has no
+ * AgentLoop testkit, so this performs the steps the loop performs: prepare the
+ * created data, flush its seed, then enter and announce the Session.
+ */
+async function liveSession(ctx: Context, id: SessionId): Promise<Session> {
+  const data = await ctx.sessionData.create(buildSessionHeader(id))
+  const session = ctx.sessions.prepare(data, { mode: 'create' })
+  await data.flush()
+  ctx.effect(function* () {
+    yield ctx.sessions.enter(session)
+    ctx.sessions.announce(session)
+  })
+  return session
+}
+
 async function harness() {
   const ctx = new Context(); contexts.push(ctx)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(CommandRuntime)
   const fiber = ctx.plugin(AsyncDispatchPolicy)
   await fiber
-  const session = ctx.sessions.create('dispatch-one' as SessionId)
+  const session = await liveSession(ctx, brandString<SessionId>('dispatch-one'))
   const agent = { id: session.id, session, ctx } as Agent
   return { ctx, agent, session, fiber }
 }
@@ -56,7 +77,7 @@ describe('session async dispatch', () => {
 
   it('persists selection, isolates sessions, and does not rewrite the admitted policy', async () => {
     const { ctx, agent, session } = await harness()
-    const second = ctx.sessions.create('dispatch-two' as SessionId)
+    const second = await liveSession(ctx, brandString<SessionId>('dispatch-two'))
     const selected = await ctx.commands.execute(agent, '/async-dispatch on', [], new AbortController().signal)
     expect(selected?.result.kind).toBe('success')
     expect(ctx.sessionProjections.snapshot(session).values.asyncDispatch).toBe(true)

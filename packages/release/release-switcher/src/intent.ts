@@ -110,8 +110,8 @@ export async function readIntent(path: string): Promise<SwitchIntent | null> {
  * @param path - absolute intent path; an already absent file is not an error.
  */
 export async function clearIntent(path: string): Promise<void> {
-  await unlink(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== 'ENOENT') throw error
+  await unlink(path).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   })
 }
 

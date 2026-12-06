@@ -204,6 +204,7 @@ class FakeWorkspaces implements IWorkspaces {
     }))
   }
 
+  readonly archiveAllSessions = vi.fn<IWorkspaces['archiveAllSessions']>(async () => [])
   declare readonly create: IWorkspaces['create']
   declare readonly rename: IWorkspaces['rename']
   declare readonly delete: IWorkspaces['delete']
@@ -1344,7 +1345,7 @@ describe('UiWorkspaceService', () => {
       configureSessions: (sessions) => {
         sessions.refreshProjections.mockImplementation((_id, signal) => new Promise<void>((resolve) => {
           projectionSignal = signal
-          signal?.addEventListener('abort', () => resolve(), { once: true })
+          signal?.addEventListener('abort', () => { resolve() }, { once: true })
         }))
       },
     })
@@ -1433,7 +1434,7 @@ describe('UiWorkspaceService', () => {
       configureSessions: (sessions) => {
         sessions.refreshProjections.mockImplementation((_id, signal) => new Promise<void>((resolve) => {
           projectionSignal = signal
-          signal?.addEventListener('abort', () => resolve(), { once: true })
+          signal?.addEventListener('abort', () => { resolve() }, { once: true })
         }))
       },
     })
@@ -1938,6 +1939,21 @@ describe('UiWorkspaceService', () => {
     b.workspaces.onArchive = () => Promise.reject(new Error('archive rejected'))
     await expect(b.uiWorkspace.archiveSession(idle)).rejects.toThrow('archive rejected')
     expect(b.workspaces.archiveCalls).toEqual([idle, idle])
+  })
+
+  it('clears the selection only when a Workspace archive includes the selected Session', async () => {
+    const b = bench()
+    b.uiWorkspace.openSession(sid('current'))
+    b.workspaces.archiveAllSessions.mockResolvedValueOnce([sid('other')])
+    await expect(b.uiWorkspace.archiveAllSessions(wid('alpha'))).resolves.toEqual(['other'])
+    expect(b.sessions.retained[0]!.release).not.toHaveBeenCalled()
+
+    b.workspaces.archiveAllSessions.mockResolvedValueOnce([sid('current')])
+    await b.uiWorkspace.archiveAllSessions(wid('alpha'))
+    expect(b.workspaces.archiveAllSessions).toHaveBeenLastCalledWith('alpha')
+    expect(b.sessions.retained[0]!.release).toHaveBeenCalledOnce()
+    // With nothing selected the archive leaves the selection alone.
+    await b.uiWorkspace.archiveAllSessions(wid('alpha'))
   })
 
   it('forwards unarchive commands and preserves failures', async () => {

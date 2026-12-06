@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
-import SessionStore, { type Session, type SessionId } from '@deepseek-ai/dsh-session'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -24,6 +26,7 @@ async function boot() {
   const ctx = new Context()
   cleanups.push(() => ctx.fiber.dispose())
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(LocalSubprocessRuntime)
   await ctx.plugin(LocalFileSystem)
   await ctx.plugin(WorkspaceChanges, {} as WorkspaceChanges.Config)
@@ -50,11 +53,11 @@ async function record(ctx: Context, session: Session, turn: number, change: () =
   await settle(ctx, session)
 }
 
-describe('workspace-changes undo', () => {
+describe('workspace-changes undo', { timeout: 30_000 }, () => {
   it('puts back what restoring three files overwrote and consumes the batch', async () => {
     const cwd = await repository()
     const ctx = await boot()
-    const session = ctx.sessions.create(brandString<SessionId>('undo-three'), { meta: { cwd } })
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('undo-three'), meta: { cwd } })
     await record(ctx, session, 1, async () => {
       await writeFile(join(cwd, 'a.txt'), 'l1\nl2 model\nl3\n')
       await writeFile(join(cwd, 'new.txt'), 'n1\n')
@@ -88,7 +91,7 @@ describe('workspace-changes undo', () => {
   it('serves the empty pending list while its restore is undoable and drops it once undone', async () => {
     const cwd = await repository()
     const ctx = await boot()
-    const session = ctx.sessions.create(brandString<SessionId>('undo-empty'), { meta: { cwd } })
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('undo-empty'), meta: { cwd } })
     await record(ctx, session, 1, async () => {
       await writeFile(join(cwd, 'a.txt'), 'l1\nl2 model\nl3\n')
       await rm(join(cwd, 'b.txt'))
@@ -114,7 +117,7 @@ describe('workspace-changes undo', () => {
   it('keeps a file edited after its restore and puts the pending payload back', async () => {
     const cwd = await repository()
     const ctx = await boot()
-    const session = ctx.sessions.create(brandString<SessionId>('undo-kept'), { meta: { cwd } })
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('undo-kept'), meta: { cwd } })
     await record(ctx, session, 1, async () => {
       await writeFile(join(cwd, 'a.txt'), 'l1\nl2 model\nl3\n')
       await writeFile(join(cwd, 'b.txt'), 'x model\n')
@@ -139,7 +142,7 @@ describe('workspace-changes undo', () => {
   it('puts a renamed file back on both ends when its restore is undone', async () => {
     const cwd = await repository()
     const ctx = await boot()
-    const session = ctx.sessions.create(brandString<SessionId>('undo-rename'), { meta: { cwd } })
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('undo-rename'), meta: { cwd } })
     await record(ctx, session, 1, async () => { git(cwd, 'mv', 'b.txt', 'c.txt') })
 
     expect(await ctx.workspaceChanges.restorePending(session.id, undefined, {}, signal))

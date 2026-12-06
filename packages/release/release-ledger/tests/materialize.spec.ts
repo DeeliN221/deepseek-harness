@@ -51,7 +51,7 @@ function materializeInto(name = 'set-1'): Promise<ReturnType<typeof materializeS
     artifactDir,
     profileDir,
     destination: join(setsDir, name),
-  }) as never
+  })
 }
 
 describe('materializeSet', () => {

@@ -160,6 +160,9 @@ export function ReleaseRow({ t }: PropsRuntime<'settings.general.item'> & PropsL
     })()
   }, [read, stopPolling])
 
+  const confirmSwitch = useCallback((target: string): void => { setAction({ kind: 'confirm', target }) }, [])
+  const cancelSwitch = useCallback((): void => { setAction({ kind: 'idle' }) }, [])
+
   return <div className={css.row}>
     <div>
       <div className={css.title}>{t('title')}</div>
@@ -170,9 +173,9 @@ export function ReleaseRow({ t }: PropsRuntime<'settings.general.item'> & PropsL
         t={t}
         status={state.status}
         action={action}
-        onConfirm={(target) => { setAction({ kind: 'confirm', target }) }}
+        onConfirm={confirmSwitch}
         onSwitch={request}
-        onCancel={() => { setAction({ kind: 'idle' }) }}
+        onCancel={cancelSwitch}
       />}
     </div>
   </div>

@@ -24,7 +24,8 @@ function asEntry(value: unknown): LedgerEntry | undefined {
   if (typeof entry.device !== 'string' || entry.device === '') return undefined
   if (typeof entry.releaseSetId !== 'string' || entry.releaseSetId === '') return undefined
   if (entry.result !== 'committed' && entry.result !== 'rolled-back' && entry.result !== 'failed') return undefined
-  if (typeof entry.healthGate !== 'object' || entry.healthGate === null) return undefined
+  const healthGate: unknown = entry.healthGate
+  if (typeof healthGate !== 'object' || healthGate === null) return undefined
   return entry as LedgerEntry
 }
 

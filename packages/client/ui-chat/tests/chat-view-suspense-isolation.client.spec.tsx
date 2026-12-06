@@ -53,7 +53,7 @@ function createSession(id: 'A' | 'B', first: number, pageId: number, pending: bo
   const presentation = bindSnapshotSelector(createSnapshotStore({ mode: 'standard', collapseTiming: 'completion' }))
   const scroll: ChatViewSlotProps['chatScroll'] = {
     read: () => position,
-    save: value => { position = value },
+    save: (value) => { position = value },
   }
   const pageState = () => {
     const snapshot = session.getSnapshot()
@@ -108,7 +108,7 @@ function readerScroll(host: HTMLElement, top: number) {
 }
 
 async function historyFrame() {
-  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => { resolve() })) })
 }
 
 beforeEach(() => {
@@ -123,13 +123,13 @@ afterEach(() => {
 
 describe('ChatView suspended Session transition', () => {
   it.each(['scroll', 'cancel'] as const)(
-    'keeps each Session anchor when the old view receives %s while the new view suspends', async action => {
+    'keeps each Session anchor when the old view receives %s while the new view suspends', async (action) => {
       const a = createSession('A', 1, 101, false)
       const b = createSession('B', 1_001, 202, true)
       let release!: () => void
       let suspended = true
       let attempts = 0
-      const gate = new Promise<void>(resolve => { release = () => { suspended = false; resolve() } })
+      const gate = new Promise<void>((resolve) => { release = () => { suspended = false; resolve() } })
       const SuspendAfterChatRender = () => {
         if (suspended) { attempts++; throw gate }
         return null
@@ -141,7 +141,7 @@ describe('ChatView suspended Session transition', () => {
           if (name === 'conversation.chat.markdown.fence') return options?.children ?? null
           if (name !== 'conversation.chat.flow') return null
           return <>
-            {(owner.visibleOrder ?? []).map(key => {
+            {(owner.visibleOrder ?? []).map((key) => {
               const seq = Number(key.split(':').at(-1))
               return <div key={key} data-chat-flow-key={key} data-chat-node-key={key}
                 data-chat-anchor-key={key} data-test-seq={seq} data-test-session={target.id}>{`${target.id}:${seq}`}</div>
@@ -180,7 +180,7 @@ describe('ChatView suspended Session transition', () => {
       try {
         const view = render(<App />, { container: host })
         expect(host.querySelector('[data-test-session="A"]')).not.toBeNull()
-        await act(async () => { startTransition(() => select('B')) })
+        await act(async () => { startTransition(() => { select('B') }) })
         await waitFor(() => { expect(attempts).toBeGreaterThan(0) })
         // The gate is inside B's flow: ChatView B has rendered, but A must remain committed and usable.
         expect(host.querySelector('[data-test-session="A"]')).not.toBeNull()
@@ -222,7 +222,7 @@ describe('ChatView suspended Session transition', () => {
         expect(host.querySelector<HTMLElement>('[data-chat-node-key="fixture:user:1101"]')!.getBoundingClientRect().top).toBe(100)
         expect(a.scroll.read()).toEqual(expectedA)
 
-        await act(async () => { startTransition(() => select('A')) })
+        await act(async () => { startTransition(() => { select('A') }) })
         await waitFor(() => { expect(host.querySelector('[data-test-session="A"]')).not.toBeNull() })
         if (action === 'cancel') {
           expect(a.scroll.read()).toBeNull()

@@ -8,7 +8,7 @@ import { zh } from '../src/client/locales.ts'
 afterEach(cleanup)
 function props(checked = false): ComponentProps<typeof AsyncDispatchControl> {
   return {
-    useSession: (select => select({ subagent: null, removed: false } as never)) as ComponentProps<typeof AsyncDispatchControl>['useSession'],
+    useSession: select => select({ subagent: null, removed: false } as never),
     useProjection: (() => checked) as ComponentProps<typeof AsyncDispatchControl>['useProjection'],
     useAccess: (() => true) as ComponentProps<typeof AsyncDispatchControl>['useAccess'],
     locked: false, reportFailure: vi.fn(), dismiss: vi.fn(), openPane: vi.fn(),
@@ -41,14 +41,14 @@ describe('async dispatch menu item', () => {
     p.save = vi.fn(async () => { throw new Error('offline') })
     render(<AsyncDispatchControl {...p} />)
     fireEvent.click(screen.getByRole('switch'))
-    await waitFor(() => expect(p.reportFailure).toHaveBeenCalledWith('保存失败: Error: offline'))
+    await waitFor(() => { expect(p.reportFailure).toHaveBeenCalledWith('保存失败: Error: offline') })
     expect(screen.getByRole('switch').parentElement?.getAttribute('aria-busy')).toBe('false')
   })
   it.each(['locked', 'removed', 'denied'] as const)('does not write when %s', (reason) => {
     const p = props()
     if (reason === 'locked') p.locked = true
-    if (reason === 'removed') p.useSession = (select => select({ subagent: null, removed: true } as never)) as typeof p.useSession
-    if (reason === 'denied') p.useAccess = (() => false) as typeof p.useAccess
+    if (reason === 'removed') p.useSession = select => select({ subagent: null, removed: true } as never)
+    if (reason === 'denied') p.useAccess = () => false
     render(<AsyncDispatchControl {...p} />)
     const row = screen.getByRole('switch')
     expect(row.hasAttribute('disabled')).toBe(true)
@@ -57,7 +57,7 @@ describe('async dispatch menu item', () => {
   })
   it('omits the option for a subagent session', () => {
     const p = props()
-    p.useSession = (select => select({ subagent: {} } as never)) as typeof p.useSession
+    p.useSession = select => select({ subagent: {} } as never)
     render(<AsyncDispatchControl {...p} />)
     expect(screen.queryByRole('switch')).toBeNull()
   })

@@ -10,8 +10,9 @@
  * semantics, so those groups keep their identity and their provider heading.
  */
 import type {
-  ModelCatalogModel, ModelProviderGroup, ModelSelection,
-} from '@deepseek-ai/dsh-api-session-controller/types'
+  ModelCatalogModel, ModelProviderGroup,
+} from '@deepseek-ai/dsh-api-settings-controller/types'
+import type { ModelSelection } from '@deepseek-ai/dsh-api-session-controller/types'
 import { orderModelProviders } from './provider-order.ts'
 
 /** Provider-group id prefix the Host reserves for External Agent engines. */
