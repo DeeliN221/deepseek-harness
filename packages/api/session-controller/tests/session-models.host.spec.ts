@@ -486,6 +486,40 @@ describe('Web session model selection', () => {
     await ctx.fiber.dispose()
   })
 
+  it('merges full-Agent runtime groups and failures into the shared catalog', async () => {
+    const { ctx } = await harness()
+    ctx.llm.registerAdapter(['native'], new CatalogAdapter('Native', [
+      { provider: 'native', id: 'native-model', name: 'Native Model' },
+    ]))
+    ctx.provide('externalAgents', {
+      catalog: async () => ({
+        groups: [{
+          id: 'acp:agy',
+          name: 'Google Antigravity',
+          models: [{ id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }],
+        }],
+        failures: [{
+          id: 'acp:copilot',
+          name: 'GitHub Copilot',
+          message: '待登录：请完成此订阅的登录后重新加载模型列表',
+        }],
+      }),
+    } as never)
+
+    const catalog = await buildModelCatalog(ctx, { provider: 'native', model: 'native-model' })
+    expect(catalog.groups.map(group => group.id)).toContain('acp:agy')
+    expect(catalog.groups.at(-1)?.models).toEqual([
+      { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
+    ])
+    expect(catalog.routableProviders).toContain('acp:agy')
+    expect(catalog.failures).toContainEqual({
+      id: 'acp:copilot',
+      name: 'GitHub Copilot',
+      message: '待登录：请完成此订阅的登录后重新加载模型列表',
+    })
+    await ctx.fiber.dispose()
+  })
+
   it('rejects unlisted models and records validated selections for the next step', async () => {
     const { ctx, agent, sessionId } = await harness()
     const remote = await createSessionTestRemote(ctx, { defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }), cwd: '/tmp' })
