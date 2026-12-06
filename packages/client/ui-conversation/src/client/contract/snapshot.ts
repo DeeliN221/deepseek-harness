@@ -21,6 +21,8 @@ export interface ConversationSnapshot {
   readonly historyWindow?: ConversationHistoryWindow
   /** History pages incorporated into the published target snapshots since the last replacement. */
   readonly historyPageIds?: readonly number[]
+  /** Whether loaded rows before the Session's latest inherited `session/end-seed` marker are withheld; absent means none. */
+  readonly inheritedHistoryFolded?: boolean
 }
 
 const EMPTY_HISTORY_WINDOW: ConversationHistoryWindow = {

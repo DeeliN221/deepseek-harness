@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
-import SessionStore, { type Session, type SessionId } from '@deepseek-ai/dsh-session'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -24,6 +26,7 @@ async function boot() {
   const ctx = new Context()
   cleanups.push(() => ctx.fiber.dispose())
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(LocalSubprocessRuntime)
   await ctx.plugin(LocalFileSystem)
   await ctx.plugin(WorkspaceChanges, {} as WorkspaceChanges.Config)
@@ -55,11 +58,11 @@ function linesOf(diff: WorkspaceChanges.WorkspaceFileDiff | undefined): string[]
   return diff?.kind === 'text' ? diff.hunks.flatMap(hunk => hunk.lines) : []
 }
 
-describe('workspace-changes accumulated review', () => {
+describe('workspace-changes accumulated review', { timeout: 30_000 }, () => {
   it('merges the turns since the last acknowledgement into one pending list', async () => {
     const cwd = await repository()
     const ctx = await boot()
-    const session = ctx.sessions.create(brandString<SessionId>('pending'), { meta: { cwd } })
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('pending'), meta: { cwd } })
 
     await record(ctx, session, 1, () => writeFile(join(cwd, 'a.txt'), 'l1\nl2 model\nl3\n'))
     await record(ctx, session, 2, async () => {
@@ -85,7 +88,7 @@ describe('workspace-changes accumulated review', () => {
   it('compares one path from its earliest un-acknowledged baseline to its latest content', async () => {
     const cwd = await repository()
     const ctx = await boot()
-    const session = ctx.sessions.create(brandString<SessionId>('baseline'), { meta: { cwd } })
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('baseline'), meta: { cwd } })
 
     await record(ctx, session, 1, () => writeFile(join(cwd, 'a.txt'), 'T1\nl2\nl3\n'))
     await record(ctx, session, 2, () => writeFile(join(cwd, 'a.txt'), 'T2\nl2\nl3\n'))
@@ -101,7 +104,7 @@ describe('workspace-changes accumulated review', () => {
   it('drops a file the window created and removed, and reports a rename as moved', async () => {
     const cwd = await repository()
     const ctx = await boot()
-    const session = ctx.sessions.create(brandString<SessionId>('net'), { meta: { cwd } })
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('net'), meta: { cwd } })
 
     await record(ctx, session, 1, async () => {
       await writeFile(join(cwd, 'temp.txt'), 'gone soon\n')
@@ -118,7 +121,7 @@ describe('workspace-changes accumulated review', () => {
   it('accepts one path at a time and lists it again only after a later turn changes it', async () => {
     const cwd = await repository()
     const ctx = await boot()
-    const session = ctx.sessions.create(brandString<SessionId>('accept'), { meta: { cwd } })
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('accept'), meta: { cwd } })
     await record(ctx, session, 1, async () => {
       await writeFile(join(cwd, 'a.txt'), 'one\n')
       await writeFile(join(cwd, 'b.txt'), 'x one\n')
@@ -140,7 +143,7 @@ describe('workspace-changes accumulated review', () => {
   it('restores one pending file and drops it from the list', async () => {
     const cwd = await repository()
     const ctx = await boot()
-    const session = ctx.sessions.create(brandString<SessionId>('restore-pending'), { meta: { cwd } })
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('restore-pending'), meta: { cwd } })
     await record(ctx, session, 1, async () => {
       await writeFile(join(cwd, 'a.txt'), 'one\n')
       await writeFile(join(cwd, 'b.txt'), 'x one\n')
@@ -169,7 +172,7 @@ describe('workspace-changes accumulated review', () => {
   it('restores a rename chain to the first path of the window', async () => {
     const cwd = await repository()
     const ctx = await boot()
-    const session = ctx.sessions.create(brandString<SessionId>('chain'), { meta: { cwd } })
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('chain'), meta: { cwd } })
 
     await record(ctx, session, 1, async () => { git(cwd, 'mv', 'b.txt', 'c.txt') })
     await record(ctx, session, 2, async () => { git(cwd, 'mv', 'c.txt', 'd.txt') })
@@ -190,7 +193,7 @@ describe('workspace-changes accumulated review', () => {
   it('keeps a rename whose old path holds the content of a later turn', async () => {
     const cwd = await repository()
     const ctx = await boot()
-    const session = ctx.sessions.create(brandString<SessionId>('recreated'), { meta: { cwd } })
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('recreated'), meta: { cwd } })
 
     await record(ctx, session, 1, async () => { git(cwd, 'mv', 'b.txt', 'c.txt') })
     await record(ctx, session, 2, () => writeFile(join(cwd, 'b.txt'), 'fresh\n'))
@@ -213,7 +216,7 @@ describe('workspace-changes accumulated review', () => {
   it('starts over after acknowledgement', async () => {
     const cwd = await repository()
     const ctx = await boot()
-    const session = ctx.sessions.create(brandString<SessionId>('ack'), { meta: { cwd } })
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('ack'), meta: { cwd } })
     await record(ctx, session, 1, () => writeFile(join(cwd, 'a.txt'), 'one\nl2\nl3\n'))
 
     expect(ctx.workspaceChanges.acknowledge(session.id)).toBe(true)

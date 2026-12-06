@@ -2,7 +2,7 @@
 import { readFile, writeFile, unlink, symlink } from 'node:fs/promises'
 import { dirname, join, parse } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import SessionStore from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import { SandboxedFileSystem } from '@deepseek-ai/dsh-fs-sandbox'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import TypertGateway from '@deepseek-ai/dsh-api-gateway'

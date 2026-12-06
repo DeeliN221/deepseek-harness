@@ -690,7 +690,7 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
   }
 
   private matchInput(input: SessionEventLikeEntry): ConversationPublication {
-    return this.dispatchInput(input, this.acceptMatch)
+    return this.dispatchInput(input, (definition, id, match) => this.acceptMatch(definition, id, match))
   }
 
   private collectInput(

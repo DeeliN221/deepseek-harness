@@ -197,6 +197,9 @@ export function ChatView({
     [order, renderBounds.end, renderBounds.start],
   )
   const visibleNodeKeys = useMemo(() => new Set(renderOrder), [renderOrder])
+  // A folded Conversation withholds inherited history: the Chat requests no older pages and shows no history control.
+  const inheritedFolded = useConversation(snapshot => snapshot.inheritedHistoryFolded === true)
+  const hasMore = useSession(s => s.hasMore) && !inheritedFolded
   const deferCompletedTurns = usePresentation(policy => policy.collapseTiming === 'next-input')
   const transcriptView = usePresentation(policy => policy.mode)
   // The rail's items are accumulated in the Chat snapshot, so this selector is
@@ -205,11 +208,12 @@ export function ChatView({
   const turnNavigationItems = useChat(s => s.navigation.items())
   const latestTurn = turnNavigationItems.at(-1)?.turn ?? null
   // Host-computed whole-log outline; the merge is view-layer only (the
-  // conversation snapshot never carries projection values).
+  // conversation snapshot never carries projection values). A folded
+  // Conversation keeps the whole-log outline out: it points into the withheld history.
   const turnOutline = useProjection('turnOutline')
   const railItems = useMemo(
-    () => mergeTurnRailItems(turnNavigationItems, turnOutline),
-    [turnNavigationItems, turnOutline],
+    () => mergeTurnRailItems(turnNavigationItems, inheritedFolded ? undefined : turnOutline),
+    [turnNavigationItems, turnOutline, inheritedFolded],
   )
   const inbox = useProjection('inbox') as InboxState | undefined
   // Workspace root off the session list row: path summaries display relative to it.
@@ -258,7 +262,6 @@ export function ChatView({
   }, [running, deferCompletedTurns])
   const openState = useSession(s => s.openState)
   const openError = useSession(s => s.openError)
-  const hasMore = useSession(s => s.hasMore)
   const loadingOlder = useSession(s => s.loadingOlder)
   const historyLoadStatus = useSession(s => s.historyLoadStatus)
   const historyWasPartial = useSession(s => s.historyWasPartial)
@@ -296,6 +299,10 @@ export function ChatView({
     setFileOpenError(null)
     setFileOpenBusy(false)
   }, [])
+
+  const retryFileOpen = useCallback(() => {
+    if (fileOpenError !== null) requestOpenFile(fileOpenError.path)
+  }, [fileOpenError, requestOpenFile])
 
   const inboxSteering = useMemo(
     () => inbox?.['next-step'].filter(message => message.source.kind === 'user') ?? [],
@@ -551,7 +558,7 @@ export function ChatView({
                 {t('chat.loadError', { message: openError.message, code: openError.code })}
               </div>
             )}
-            {(hasMoreForUi || historyWasPartial) && (
+            {!inheritedFolded && (hasMoreForUi || historyWasPartial) && (
               <div className={css.older} data-chat-history={historyLoadStatus}>
                 <button type="button" disabled={!hasMoreForUi}
                   onClick={scroll.loadEarlier}>
@@ -617,7 +624,7 @@ export function ChatView({
           message={fileOpenError.message}
           busy={fileOpenBusy}
           onClose={closeFileOpenError}
-          onRetry={() => { requestOpenFile(fileOpenError.path) }}
+          onRetry={retryFileOpen}
           t={t}
         />
       )}

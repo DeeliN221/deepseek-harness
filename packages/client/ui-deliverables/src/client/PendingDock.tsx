@@ -1,5 +1,5 @@
 /** The Session's accumulated file-level changes, docked above the composer as a collapsible icon tree. */
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Button, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCloseOutlineRegular,
   IconDeliverDocRegular, IconFolderCloseRegular, IconFolderOpenRegular, IconRefreshOutlineRegular, RiskConfirmation,
@@ -129,10 +129,8 @@ export function PendingDock(props: PendingDockProps) {
   const files = listed?.files ?? []
   const undo = listed?.undo
   const tree = useMemo(() => buildTree(files), [files])
-  // A Host that keeps an undo, and the outcome of the action that emptied the list, still deserve a bar.
-  if (files.length === 0 && undo === undefined && feedback === undefined) return null
 
-  const run = async <T,>(action: () => Promise<T>): Promise<T> => {
+  const run = useCallback(async <T,>(action: () => Promise<T>): Promise<T> => {
     setBusy(true)
     try {
       const result = await action()
@@ -142,7 +140,52 @@ export function PendingDock(props: PendingDockProps) {
     } finally {
       setBusy(false)
     }
-  }
+  }, [loadPending, sessionId])
+
+  /** Ask once before a revert writes file contents back; nothing is written until the reader confirms. */
+  const askRevert = useCallback((indexes?: readonly number[]): void => {
+    setAcknowledged(false)
+    setConfirmation(indexes === undefined ? {} : { indexes })
+  }, [])
+  const dismissConfirmation = useCallback((): void => {
+    setAcknowledged(false)
+    setConfirmation(undefined)
+  }, [])
+  const confirmRevert = useCallback(async (): Promise<void> => {
+    const indexes = confirmation?.indexes
+    dismissConfirmation()
+    try {
+      const outcome = await run(() => props.revertPending(sessionId, indexes))
+      setFeedback({ mode: 'revert', outcome })
+      setFeedbackFiles(false)
+    } catch {
+      // A refused revert wrote nothing; the next read publishes whatever the Host still lists.
+      await loadPending(sessionId).catch(() => {})
+    }
+  }, [confirmation, dismissConfirmation, loadPending, props.revertPending, run, sessionId])
+  const undoLastRevert = useCallback(async (): Promise<void> => {
+    try {
+      const outcome = await run(() => props.undoPending(sessionId))
+      setFeedback({ mode: 'undo', outcome })
+      setFeedbackFiles(false)
+    } catch {
+      await loadPending(sessionId).catch(() => {})
+    }
+  }, [loadPending, props.undoPending, run, sessionId])
+  // Props reach primitives that compare identity, so every handler a component prop
+  // receives keeps a stable identity while its captured inputs stay unchanged.
+  const revertAll = useCallback((): void => { askRevert() }, [askRevert])
+  const acceptAll = useCallback((): void => { void run(() => props.acceptPending(sessionId)) },
+    [props.acceptPending, run, sessionId])
+  const acknowledgeAll = useCallback((): void => { void run(() => props.acknowledgePending(sessionId)) },
+    [props.acknowledgePending, run, sessionId])
+  const cancelSelection = useCallback((): void => { setSelected([]) }, [])
+  const undoLast = useCallback((): void => { void undoLastRevert() }, [undoLastRevert])
+  const confirmRestore = useCallback((): void => { void confirmRevert() }, [confirmRevert])
+
+  // A Host that keeps an undo, and the outcome of the action that emptied the list, still deserve a bar.
+  if (files.length === 0 && undo === undefined && feedback === undefined) return null
+
   const toggleFile = (display: string): void => {
     setSelected(current => current.includes(display) ? current.filter(item => item !== display) : [...current, display])
   }
@@ -158,37 +201,6 @@ export function PendingDock(props: PendingDockProps) {
   const counts = {
     added: files.filter(file => file.status === 'added').length,
     deleted: files.filter(file => file.status === 'deleted').length,
-  }
-
-  /** Ask once before a revert writes file contents back; nothing is written until the reader confirms. */
-  const askRevert = (indexes?: readonly number[]): void => {
-    setAcknowledged(false)
-    setConfirmation(indexes === undefined ? {} : { indexes })
-  }
-  const dismissConfirmation = (): void => {
-    setAcknowledged(false)
-    setConfirmation(undefined)
-  }
-  const confirmRevert = async (): Promise<void> => {
-    const indexes = confirmation?.indexes
-    dismissConfirmation()
-    try {
-      const outcome = await run(() => props.revertPending(sessionId, indexes))
-      setFeedback({ mode: 'revert', outcome })
-      setFeedbackFiles(false)
-    } catch {
-      // A refused revert wrote nothing; the next read publishes whatever the Host still lists.
-      await loadPending(sessionId).catch(() => {})
-    }
-  }
-  const undoLastRevert = async (): Promise<void> => {
-    try {
-      const outcome = await run(() => props.undoPending(sessionId))
-      setFeedback({ mode: 'undo', outcome })
-      setFeedbackFiles(false)
-    } catch {
-      await loadPending(sessionId).catch(() => {})
-    }
   }
 
   const restored = feedback?.outcome.restored ?? []
@@ -247,17 +259,17 @@ export function PendingDock(props: PendingDockProps) {
       <span className={css.grow} />
       {files.length > 0 && (selected.length === 0
         ? <>
-          <Button size="sm" variant="ghost" className={css.revertAll} onClick={() => { askRevert() }} disabled={busy}>
+          <Button size="sm" variant="ghost" className={css.revertAll} onClick={revertAll} disabled={busy}>
             {t('pending.revertAll')}
           </Button>
-          <Button size="sm" onClick={() => { void run(() => props.acceptPending(sessionId)) }} disabled={busy}>{t('pending.acceptAll')}</Button>
-          <Button size="sm" variant="primary" onClick={() => { void run(() => props.acknowledgePending(sessionId)) }} disabled={busy}>
+          <Button size="sm" onClick={acceptAll} disabled={busy}>{t('pending.acceptAll')}</Button>
+          <Button size="sm" variant="primary" onClick={acknowledgeAll} disabled={busy}>
             {t('pending.confirm')}
           </Button>
         </>
         : <>
           <span className={css.meta}>{t('pending.selected', { count: selected.length })}</span>
-          <Button size="sm" onClick={() => { setSelected([]) }} disabled={busy}>{t('pending.cancel')}</Button>
+          <Button size="sm" onClick={cancelSelection} disabled={busy}>{t('pending.cancel')}</Button>
           <button type="button" className={css.revertButton} aria-label={t('pending.revertSelected')} disabled={busy}
             onClick={() => { askRevert(selectedIndexes()) }}>
             <IconCloseOutlineRegular size={12} />
@@ -284,7 +296,7 @@ export function PendingDock(props: PendingDockProps) {
       </>}
       <span className={css.grow} />
       {undo !== undefined && <Button size="sm" variant="ghost" className={css.undoButton} disabled={busy}
-        icon={<IconRefreshOutlineRegular size={12} />} onClick={() => { void undoLastRevert() }}>
+        icon={<IconRefreshOutlineRegular size={12} />} onClick={undoLast}>
         {t('pending.undo')}
       </Button>}
     </div>}
@@ -311,7 +323,7 @@ export function PendingDock(props: PendingDockProps) {
       disabled={busy}
       onAcknowledgedChange={setAcknowledged}
       onCancel={dismissConfirmation}
-      onConfirm={() => { void confirmRevert() }}
+      onConfirm={confirmRestore}
     />
   </div>
 }

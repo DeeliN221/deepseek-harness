@@ -78,7 +78,7 @@ export class AsyncDispatchPolicy extends Service {
       // The last human input in admission order controls a combined step.
       const input = decision.messages.findLast(message => message.source.kind === 'user')
       if (input !== undefined) {
-        const enabled = 'asyncDispatch' in input.source && input.source.asyncDispatch === true
+        const enabled = 'asyncDispatch' in input.source && input.source.asyncDispatch
         if (this.projection.stateOf(agent.session).active !== enabled) {
           agent.session.append(ADMITTED, { enabled })
         }

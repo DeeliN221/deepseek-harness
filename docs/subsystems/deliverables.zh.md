@@ -172,6 +172,84 @@ summary(sessionId: SessionId, seq: number): WorkspaceChangesSummary | undefined
  * @throws when a snapshot read fails for a live Session.
  */
 diff(sessionId: SessionId, seq: number, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+
+/**
+ * Write a recorded turn's turn-start content back for the listed files it
+ * changed. A file whose current content differs from what the turn left
+ * behind is treated as edited since and is kept rather than overwritten,
+ * unless `options.force` is set. A file the turn renamed goes back to its old
+ * path and the path the turn left behind is removed, unless the old path
+ * holds another turn's content by now. What the restore overwrote is kept in
+ * memory, so {@link WorkspaceChanges.undoRestore} can put it back.
+ * @param sessionId - the Session that appended the event.
+ * @param seq - the event's sequence number.
+ * @param indexes - indexes in the summary's `files` to restore; every listed file when omitted.
+ * @param options - `force` restores files that changed after the turn ended.
+ * @param signal - cancels the writes between files.
+ * @returns what each selected file's restore did, or undefined for an unknown sequence, index, or disposed Session.
+ */
+restore( sessionId: SessionId, seq: number, indexes: readonly number[] | undefined, options: { force?: boolean }, signal: AbortSignal, ): Promise<WorkspaceRestoreResult | undefined>
+
+/**
+ * The Session's un-acknowledged changes, merged by path across every turn
+ * recorded since the last {@link WorkspaceChanges.acknowledge}, so a reader
+ * reviews the accumulated list instead of one turn at a time.
+ * @param sessionId - the Session to read.
+ * @returns the accumulated changes, or undefined when nothing is pending or the Session is gone.
+ */
+pending(sessionId: SessionId): WorkspacePendingChanges | undefined
+
+/**
+ * Compare one file of {@link WorkspaceChanges.pending} from its earliest
+ * un-acknowledged turn-start content to its latest recorded content.
+ * @param sessionId - the Session to read.
+ * @param index - the file's index in the pending `files`.
+ * @param signal - cancels the reads.
+ * @returns the comparison, or undefined when nothing is pending or no file has that index.
+ */
+pendingDiff(sessionId: SessionId, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+
+/**
+ * Mark every turn recorded so far as reviewed, so the pending list starts
+ * over from the next recorded turn.
+ * @param sessionId - the Session to acknowledge.
+ * @returns true when some turn was still un-acknowledged.
+ */
+acknowledge(sessionId: SessionId): boolean
+
+/**
+ * Accept accumulated changes so they leave the pending list without touching
+ * the files; a later turn that changes the path lists it again.
+ * @param sessionId - the Session to accept.
+ * @param paths - the pending files' `display` paths, or every pending file when omitted.
+ * @returns how many files left the list.
+ */
+acceptPending(sessionId: SessionId, paths?: readonly string[]): number
+
+/**
+ * Write the accumulated turn-start content back for pending files, keeping a
+ * file that changed after its last turn unless `options.force` is set. A path
+ * the window renamed is put back at the earliest un-acknowledged old path,
+ * and every path the window passed through is removed.
+ * @param sessionId - the Session to restore.
+ * @param indexes - indexes in the pending `files` to restore, or every pending file when omitted.
+ * @param options - `force` restores files that changed since their last turn ended.
+ * @param signal - cancels the writes between files.
+ * @returns what each selected file's restore did, or undefined while nothing is pending.
+ */
+restorePending( sessionId: SessionId, indexes: readonly number[] | undefined, options: { force?: boolean }, signal: AbortSignal, ): Promise<WorkspaceRestoreResult | undefined>
+
+/**
+ * Put back what the Session's latest restore overwrote: a path that restore
+ * created is removed again, one it rewrote gets its previous content, and a
+ * rename is put back on both ends. A file edited after the restore is kept
+ * rather than overwritten, and one undo consumes the batch, so a second call
+ * has nothing to do.
+ * @param sessionId - the Session whose restore to undo.
+ * @param signal - cancels the writes between files.
+ * @returns what each restored file's undo did, or undefined when no restore of that Session is undoable.
+ */
+undoRestore(sessionId: SessionId, signal: AbortSignal): Promise<WorkspaceRestoreResult | undefined>
 ```
 
 Types: [SessionId](core.zh.md)

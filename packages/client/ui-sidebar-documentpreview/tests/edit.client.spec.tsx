@@ -98,7 +98,7 @@ describe('explicit source editing', () => {
     fireEvent.click(view.getByRole('button', { name: 'edit.save' }))
     expect((view.getByRole('button', { name: 'edit.saving' }) as HTMLButtonElement).disabled).toBe(true)
     expect((view.getByRole('button', { name: 'edit.cancel' }) as HTMLButtonElement).disabled).toBe(true)
-    const bind = vi.mocked(h.props.useTabInfo().tab.actions.setLeaveGuard)
+    const bind = h.tabActions.setLeaveGuard
     const guard = bind.mock.calls.at(-1)?.[0]
     expect(guard?.beforeLeave('close')).toBe(false)
     expect(guard?.hasUnsavedChanges()).toBe(true)

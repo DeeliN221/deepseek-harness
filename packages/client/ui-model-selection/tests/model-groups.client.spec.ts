@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-settings-controller/types'
 import {
   MAGPIE_ROUTING_PROVIDER, MERGED_GROUP_ID, groupModelsForDisplay,
 } from '../src/client/model-groups.ts'

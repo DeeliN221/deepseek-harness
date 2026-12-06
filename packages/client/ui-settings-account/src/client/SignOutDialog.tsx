@@ -1,5 +1,5 @@
 /** Account sign-out confirmation with the current task impact. */
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { Button, IconCloseOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AccountKey } from './locales.ts'
 import css from './SignInDialog.module.css'
@@ -15,8 +15,8 @@ export function SignOutDialog({ running, signOut, close, t }: {
   const [failed, setFailed] = useState(false)
   // Double activation (click plus Enter, or a double click) must not sign out twice.
   const inFlight = useRef(false)
-  const dismiss = () => { if (!busy) close() }
-  const confirm = async () => {
+  const dismiss = useCallback((): void => { if (!busy) close() }, [busy, close])
+  const confirm = useCallback(async (): Promise<void> => {
     if (inFlight.current) return
     inFlight.current = true
     setBusy(true)
@@ -24,7 +24,8 @@ export function SignOutDialog({ running, signOut, close, t }: {
     try { await signOut(); close() }
     catch { setFailed(true) }
     finally { inFlight.current = false; setBusy(false) }
-  }
+  }, [close, signOut])
+  const startSignOut = useCallback((): void => { void confirm() }, [confirm])
   return <Modal open headless title={t('signOut')} onClose={dismiss} className={css.dialog as string}>
     <div className={css.content}>
       <div className={css.header}>
@@ -39,7 +40,7 @@ export function SignOutDialog({ running, signOut, close, t }: {
     <div className={css.actions}>
       <Button variant="outline" className={css.secondaryButton} disabled={busy} onClick={dismiss}>{t('cancel')}</Button>
       <Button variant="primary" className={css.primaryButton} disabled={busy}
-        onClick={() => { void confirm() }}>{t('signOut')}</Button>
+        onClick={startSignOut}>{t('signOut')}</Button>
     </div>
   </Modal>
 }

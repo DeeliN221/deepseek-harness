@@ -126,6 +126,17 @@ export function laterRenderWindow(
   return { start: nextStart, end: Math.min(length, nextStart + Math.max(1, limit)) }
 }
 
+/**
+ * Whether a decoded anchor is its element list.
+ * Array.isArray narrows to `any[]`, so this predicate keeps the elements
+ * `unknown` for the index read below.
+ * @param value - decoded anchor JSON of unknown shape.
+ * @returns true when the anchor is a list of unvalidated elements.
+ */
+function isAnchorParts(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value)
+}
+
 /** Resolve a stored row or split-node anchor into the complete Chat order. */
 export function savedAnchorIndex(order: readonly string[], anchorKey: string): number {
   const exact = order.indexOf(anchorKey)
@@ -133,8 +144,8 @@ export function savedAnchorIndex(order: readonly string[], anchorKey: string): n
   const encoded = anchorKey.startsWith('group:') ? anchorKey.slice('group:'.length) : anchorKey
   if (!encoded.startsWith('[')) return -1
   try {
-    const parts: unknown = JSON.parse(encoded)
-    if (!Array.isArray(parts)) return -1
+    const parts = JSON.parse(encoded) as unknown
+    if (!isAnchorParts(parts)) return -1
     const key = parts[0] === 'process' ? parts[1] : parts[0]
     return typeof key === 'string' ? order.indexOf(key) : -1
   } catch {

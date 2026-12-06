@@ -37,7 +37,7 @@ interface LiveState {
 
 /** The `ctx.modelDirectories` session model-selection service. */
 export class ModelDirectoryResolver extends Service {
-  static inject = ['sessions', 'remote', 'remote.session', 'remote.subagents', 'uiWorkspace', 'locale']
+  static inject = ['sessions', 'remote', 'remote.session', 'remote.models', 'remote.subagents', 'uiWorkspace', 'locale']
 
   private readonly live: LiveState = { directories: new WeakMapWithValues() }
   private readonly catalog: ModelCatalogDirectory
@@ -73,7 +73,7 @@ export class ModelDirectoryResolver extends Service {
       const conversation = binding.ctx.get('conversation') as {
         readonly input?: { for(ctx: unknown): { readonly state: { getSnapshot(): unknown } } }
       } | undefined
-      const input = conversation?.input?.for?.(binding.ctx)
+      const input = conversation?.input?.for(binding.ctx)
       if (!draftBlocksSwitch(input?.state.getSnapshot())) return null
     } catch {
       // The guard must fail closed: an unreadable draft state cannot prove the

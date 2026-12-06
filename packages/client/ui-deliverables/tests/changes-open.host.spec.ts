@@ -85,9 +85,10 @@ async function fixture() {
     _options: { force?: boolean }, _signal: AbortSignal) => sessionId === 'owner' ? restoreOutcome : undefined)
   const undoRestore = vi.fn(async (sessionId: SessionId, _signal: AbortSignal) => sessionId === 'owner' ? restoreOutcome : undefined)
   ctx.provide('workspaceChanges', Object.assign({ summary, diff, pending, pendingDiff, acknowledge, acceptPending, restorePending }, { undoRestore }))
-  const opener = vi.fn(async (_request: { path: string; action?: 'reveal' }, _signal: AbortSignal) => ({ opened: true as const }))
-  const applications = vi.fn(async () => [{ id: 'player', name: 'Player', default: true, icon: null }])
-  ctx.provide('sessionController', { workspacePathApplications: applications, openWorkspacePath: opener, workspaceDesktop: () => ({ name: 'desktop', available: true, fileManager: 'finder' }) } as never)
+  const opener = vi.spyOn(ctx.desktopFiles, 'open').mockResolvedValue({ opened: true })
+  const applications = vi.spyOn(ctx.desktopFiles, 'applications')
+    .mockResolvedValue([{ id: 'player', name: 'Player', default: true, icon: null }])
+  const desktop = vi.spyOn(ctx.desktopFiles, 'hostDesktop').mockReturnValue({ name: 'desktop', available: true, fileManager: 'finder' })
   new ConnectionAuthentication(ctx)
   const connection = new HostConnectionService(ctx, [])
   await ctx.plugin(deliverables)
@@ -103,7 +104,7 @@ async function fixture() {
   const undoRestoreFiles = (query = '?sessionId=owner') => handler.fetch(new Request(`http://localhost${PENDING_UNDO_PATH}${query}`, { method: 'POST' }), connection.browserPeer)
   return {
     browserPeer: connection.browserPeer, handler, applications, root, cwd, ctx, data, readEvent, open, read, compare, comparison, diff,
-    opener, outside, summary, pendingData, readPending, comparePending, acknowledgePending, acknowledge, acceptFiles, restoreFiles,
+    desktop, opener, outside, summary, pendingData, readPending, comparePending, acknowledgePending, acknowledge, acceptFiles, restoreFiles,
     restoreOutcome, acceptPending, restorePending, undoRestore, undoRestoreFiles,
   }
 }
@@ -267,10 +268,9 @@ describe('changed files native open route', () => {
   })
 
   it('refuses opening without a desktop or a verified Host mapping and reports launcher failures', async () => {
-    const { ctx, open, opener } = await fixture()
-    const desktop = vi.spyOn(ctx.sessionController, 'workspaceDesktop').mockReturnValue({ name: 'desktop', available: false, fileManager: null })
+    const { ctx, desktop, open, opener } = await fixture()
+    desktop.mockReturnValueOnce({ name: 'desktop', available: false, fileManager: null })
     expect((await open()).status).toBe(409)
-    desktop.mockRestore()
     const mapping = vi.spyOn(ctx.fs, 'processPathFromHostPath').mockReturnValue(undefined)
     expect((await open()).status).toBe(422)
     mapping.mockRestore()

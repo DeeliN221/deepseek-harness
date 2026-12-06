@@ -62,7 +62,7 @@ export function useTextEdit({ edit, tab, actions, readEdit, saveEdit, t }: {
     }
     tab.actions.setLeaveGuard({
       hasUnsavedChanges: () => dirty() || latest.current?.busy === 'saving',
-      beforeLeave: reason => {
+      beforeLeave: (reason) => {
         if (latest.current?.busy !== undefined) return false
         return !dirty() || window.confirm(t(reason === 'close' ? 'edit.discardConfirm' : 'edit.leaveConfirm'))
       },
@@ -79,6 +79,7 @@ export function useTextEdit({ edit, tab, actions, readEdit, saveEdit, t }: {
     const pending: TextEditState = { path, text: '', original: '', version: '', busy: 'reading', failure: undefined }
     set(pending)
     const result = await readEdit(path, tab.signal)
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- the signal can abort while the read is awaited.
     if (tab.signal.aborted) return
     if (result.ok) set({ path: result.value.absolutePath, text: result.value.text, original: result.value.text,
       version: result.value.version, busy: undefined, failure: undefined })

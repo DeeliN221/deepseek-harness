@@ -6,9 +6,9 @@ import { join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { AgentModel, type Agent, type AgentDriver, type AgentDriverCapabilities, type AgentDriverInput } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createUnpublishedSession, MemorySessionDataService, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, type SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 
 function archiveDriver(input: AgentDriverInput): AgentDriver {
@@ -35,6 +35,13 @@ async function harness() {
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(AgentLoop, { agents: [] })
   return ctx
+}
+
+/** An isolated child of `ctx` whose Memory-backed `sessionData` serves unpublished fixtures; `ctx`'s own provider is untouched. */
+async function memoryFixtureContext(ctx: Context): Promise<Context> {
+  const fixtureCtx = ctx.isolate('sessionData')
+  await fixtureCtx.plugin(MemorySessionDataService)
+  return fixtureCtx
 }
 
 function declaredDriver(declared: () => AgentDriverCapabilities | undefined) {
@@ -140,6 +147,7 @@ it('publishes external drivers through setup and disposes them when the provider
   expect(handle.agent).toBe(ctx.agents.get(handle.agent.id))
   expect(handle.agent.session.snapshotEvents().map(event => event.type)).toEqual(['execution/bound'])
   await owner.dispose()
+  // oxlint-disable-next-line typescript/unbound-method -- the driver's cancel is a fixture spy inspected without invocation.
   expect(handle.agent.cancel).toHaveBeenCalledWith({ kind: 'disposed' }, { keepInbox: false })
   expect(ctx.agents.get(handle.agent.id)).toBeUndefined()
   expect(ctx.sessions.get(handle.agent.id)).toBeUndefined()
@@ -157,12 +165,16 @@ it('rolls back an external driver when setup fails and releases its provider lis
     sessionId: id, agentOptions: { execution: 'acp' },
     setup: () => { throw new Error('setup rejected') },
   })).rejects.toThrow('setup rejected')
-  const failedDriver = create.mock.results[0]!.value
+  const failedResult = create.mock.results[0]!
+  if (failedResult.type !== 'return') throw new Error('the driver construction must return')
+  const failedDriver = failedResult.value
+  // oxlint-disable-next-line typescript/unbound-method -- the driver's cancel is a fixture spy inspected without invocation.
   expect(failedDriver.cancel).toHaveBeenCalledWith({ kind: 'disposed' }, { keepInbox: true })
   expect(ctx.agents.get(id)).toBeUndefined()
   expect(ctx.sessions.get(id)).toBeUndefined()
-  const canceled = vi.mocked(failedDriver.cancel).mock.calls.length
+  const canceled = vi.mocked(failedDriver).cancel.mock.calls.length
   await owner.dispose()
+  // oxlint-disable-next-line typescript/unbound-method -- the driver's cancel is a fixture spy inspected without invocation.
   expect(failedDriver.cancel).toHaveBeenCalledTimes(canceled)
 })
 
@@ -309,7 +321,7 @@ it('rejects ACP creation without a provider and rejects seeded execution conflic
   await expect(ctx.agents.create({
     sessionId: brandString<SessionId>('missing-driver'), agentOptions: { execution: 'acp' },
   })).rejects.toThrow('not active')
-  const seed = Session.create(brandString<SessionId>('binding-seed'))
+  const seed = await createUnpublishedSession(await memoryFixtureContext(ctx), { id: brandString<SessionId>('binding-seed') })
   seed.append('execution/bound', { execution: 'llm' })
   await expect(ctx.agents.create({
     sessionId: brandString<SessionId>('conflicting-driver'), seed: seed.snapshotEvents(), agentOptions: { execution: 'acp' },
@@ -344,12 +356,14 @@ it('resumes from durable ACP binding without replaying pending prompts and rejec
   expect(resumed.agent.model.current()).toEqual({
     execution: 'acp', provider: 'acp:copilot', model: 'claude', displayName: 'Claude',
   })
+  // oxlint-disable-next-line typescript/unbound-method -- the driver fixture installs spies; inspected without invocation.
   expect(resumed.agent.send).not.toHaveBeenCalled()
+  // oxlint-disable-next-line typescript/unbound-method -- the driver fixture installs spies; inspected without invocation.
   expect(resumed.agent.followup).not.toHaveBeenCalled()
   expect(resumed.agent.session.snapshotEvents().filter(event => event.type === 'execution/bound')).toHaveLength(1)
   await resumed.dispose()
   const legacyId = brandString<SessionId>('legacy-driver')
-  const legacy = Session.create(legacyId)
+  const legacy = await createUnpublishedSession(await memoryFixtureContext(ctx), { id: legacyId })
   legacy.append('model/selection', { provider: 'mock', model: 'legacy' })
   const writer = await ctx.sessionPersistence.create(legacy.header)
   await writer.append(legacy.snapshotEvents())

@@ -79,13 +79,13 @@ describe('rewriteUnit', () => {
 
   it('produces a unit that reads back as the requested pin', () => {
     const pin = { binPath: '/s3/dsh-launch', conditionPath: '/s3' }
-    expect(() => assertPinned(rewriteUnit(UNIT, pin), pin)).not.toThrow()
+    expect(() => { assertPinned(rewriteUnit(UNIT, pin), pin) }).not.toThrow()
   })
 })
 
 describe('assertPinned', () => {
   it('names the directive that disagrees after a write', () => {
-    expect(() => assertPinned(UNIT, { binPath: '/other/dsh-launch', conditionPath: '/other/dsh-launch' }))
+    expect(() => { assertPinned(UNIT, { binPath: '/other/dsh-launch', conditionPath: '/other/dsh-launch' }) })
       .toThrow(/unit starts .*0\.2\.18-28c0ecb3\/dsh-launch, expected \/other\/dsh-launch/)
   })
 })

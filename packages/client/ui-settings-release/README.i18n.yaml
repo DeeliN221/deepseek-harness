@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-settings-release/README.md
 /:
-  en: 45e85f6763e0a0de
-  zh: 2321e585cbd8846d
+  en: d6463c8ccb6c0791
+  zh: f069825fcd293a8d
 /deepseek-ai-dsh-client-ui-settings-release:
   en: eb827d652c9c9aa3
   zh: b8d02e5de07c43b3
 /deepseek-ai-dsh-client-ui-settings-release/summary:
-  en: 62f9a3681881f4ea
-  zh: 7f5755781e4416b1
+  en: cad5666e8cd437e9
+  zh: c163fb3a6e8393f0
 /deepseek-ai-dsh-client-ui-settings-release/table-of-contents:
   en: 4d5ec89f7a524c33
-  zh: 49e7923fcd52fff1
+  zh: 0f051e276bf26e70
 /deepseek-ai-dsh-client-ui-settings-release/use-this-package:
   en: bbff250eba0f1b89
   zh: 0a618f05cc88ee2b
@@ -21,8 +21,11 @@
   en: c4d123c28af0fb5e
   zh: a7ed5d2d73303314
 /deepseek-ai-dsh-client-ui-settings-release/use-this-package/what-the-row-shows:
-  en: 07487e09b9740666
-  zh: b9f6f18f04e1b83b
+  en: d4fcc5a32a8a9500
+  zh: 3aecc995fd271b9f
+/deepseek-ai-dsh-client-ui-settings-release/use-this-package/switching:
+  en: 44cc6abe400a2290
+  zh: 3429d38b07b957de
 /deepseek-ai-dsh-client-ui-settings-release/understand-the-implementation:
   en: f8828fd90cff9011
   zh: ad2513e5ffefa8c8
@@ -36,8 +39,8 @@
   en: 728c146da19ac43a
   zh: 81f8fafe49e498b4
 /deepseek-ai-dsh-client-ui-settings-release/known-limitations-and-deferred-work:
-  en: 26c4c3e281af0c12
-  zh: 6a3f958065704751
+  en: b6f822236a131d4c
+  zh: 681791b88f6ca1b9
 /deepseek-ai-dsh-client-ui-settings-release/known-limitations-and-deferred-work/dev-note:
   en: 3450a1998204a0d4
-  zh: 924c3a483ad94b04
+  zh: 4f95eced1b7d8a8f

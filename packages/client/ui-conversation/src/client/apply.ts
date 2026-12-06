@@ -16,6 +16,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { ShortcutCommandId, ShortcutFixedCommand } from '@deepseek-ai/dsh-client-shortcuts/client'
+import type { CommandExecution, CommandSubmitAttachment } from '@deepseek-ai/dsh-commands/types'
 import { UiConversation } from './conversation/assembly.ts'
 import { UserText, PlainUserText, SessionReference } from './user-text/UserText.tsx'
 import { sessionReferenceRule } from './user-text/session-reference-rule.ts'
@@ -132,6 +133,22 @@ interface FileCommandRegistry {
     available(session: { sessionId: SessionId }): boolean
     ui: { kind: 'action'; run(session: { sessionId: SessionId }): void }
   }): () => void
+}
+
+/**
+ * The `remote.commands` Remote namespace as an optional service. Read through
+ * `ctx.get` because the namespace is mounted by the Client Remote assembly and
+ * the dispatch switch reports unavailability instead of failing its injection.
+ */
+interface CommandsNamespace {
+  execute(
+    sessionId: SessionId,
+    line: string,
+    attachments: readonly CommandSubmitAttachment[],
+  ): Promise<
+    | { readonly ok: true; readonly value: CommandExecution | undefined }
+    | { readonly ok: false; readonly error: { readonly message: string } }
+  >
 }
 
 /** Resolve the session-scoped Conversation action face, failing loud. */
@@ -491,13 +508,13 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     inject: (sessionId): AsyncDispatchInjected => ({
       save: async (enabled) => {
         const session = sessions.binding(sessionId)?.session
-        const commands = ctx.get('remote.commands')
+        const commands = ctx.get('remote.commands') as CommandsNamespace | undefined
         if (session === undefined || commands === undefined) return t('dispatch.unavailable')
         return concreteConversation(ctx).selectAsyncDispatch(session, enabled, async () => {
           const result = await commands.execute(sessionId, `/async-dispatch ${enabled ? 'on' : 'off'}`, [])
           if (!result.ok) return result.error.message
           if (result.value === undefined) return t('dispatch.unavailable')
-          return result.value.result.kind === 'error' ? (result.value.result.text ?? t('dispatch.failed')) : null
+          return result.value.result.kind === 'error' ? result.value.result.text : null
         })
       },
     }),

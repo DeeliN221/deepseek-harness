@@ -41,13 +41,13 @@ function asSet(value: unknown): ReleaseSet | string {
   if (typeof raw.manifestSha256 !== 'string' || raw.manifestSha256 === '') return 'descriptor has no manifestSha256'
   if (typeof raw.profileSha256 !== 'string' || raw.profileSha256 === '') return 'descriptor has no profileSha256'
   if (!Array.isArray(raw.plugins)) return 'descriptor has no plugins'
-  for (const pin of raw.plugins as readonly Partial<PluginPin>[]) {
-    if (typeof pin?.name !== 'string' || pin.name === '') return 'descriptor pins a package without a name'
+  for (const pin of raw.plugins as readonly (Partial<PluginPin> | null)[]) {
+    if (pin === null || typeof pin.name !== 'string' || pin.name === '') return 'descriptor pins a package without a name'
     if (typeof pin.version !== 'string' || pin.version === '') return `descriptor pins ${pin.name} without a version`
     if (typeof pin.sha256 !== 'string' || pin.sha256.length !== 64) return `descriptor pins ${pin.name} without a sha256`
   }
   const id = releaseSetId(raw.version, raw.sourceCommit, raw.profileSha256)
-  if (raw.id !== undefined && raw.id !== id) return `descriptor id ${String(raw.id)} does not match its own facts (${id})`
+  if (raw.id !== undefined && raw.id !== id) return `descriptor id ${raw.id} does not match its own facts (${id})`
   return {
     id,
     version: raw.version,

@@ -194,7 +194,7 @@ export class TabDomain {
       paneId: undefined,
       pinned: false,
       tabActions: {
-        setLeaveGuard: guard => {
+        setLeaveGuard: (guard) => {
           if (controller.signal.aborted) return
           held.releaseUnload?.()
           held.leaveGuard = guard
@@ -202,6 +202,7 @@ export class TabDomain {
           const beforeUnload = (event: BeforeUnloadEvent): void => {
             if (!guard.hasUnsavedChanges()) return
             event.preventDefault()
+            // oxlint-disable-next-line typescript/no-deprecated -- MDN's guidance sets it alongside preventDefault() for legacy browsers.
             event.returnValue = ''
           }
           const release = (): void => {

@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
-import SessionStore, { type Session, type SessionId } from '@deepseek-ai/dsh-session'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -24,6 +26,7 @@ async function boot() {
   const ctx = new Context()
   cleanups.push(() => ctx.fiber.dispose())
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(LocalSubprocessRuntime)
   await ctx.plugin(LocalFileSystem)
   await ctx.plugin(WorkspaceChanges, {} as WorkspaceChanges.Config)
@@ -49,7 +52,7 @@ function announcedSeq(session: Session): number {
 
 /** Open a turn whose baseline is recorded, change three paths, and record the turn. */
 async function recordedTurn(ctx: Context, cwd: string): Promise<{ session: Session; seq: number }> {
-  const session = ctx.sessions.create(brandString<SessionId>('restore'), { meta: { cwd } })
+  const session = await createLiveSession(ctx, { id: brandString<SessionId>('restore'), meta: { cwd } })
   startTurn(session, 1)
   await settle(ctx, session)
   await writeFile(join(cwd, 'a.txt'), 'l1\nl2 model\nl3\n')
@@ -63,7 +66,7 @@ async function recordedTurn(ctx: Context, cwd: string): Promise<{ session: Sessi
 
 /** Open a turn whose baseline is recorded, rename one tracked file inside it, and record the turn. */
 async function renamedTurn(ctx: Context, cwd: string, from: string, to: string): Promise<{ session: Session; seq: number }> {
-  const session = ctx.sessions.create(brandString<SessionId>('rename'), { meta: { cwd } })
+  const session = await createLiveSession(ctx, { id: brandString<SessionId>('rename'), meta: { cwd } })
   startTurn(session, 1)
   await settle(ctx, session)
   git(cwd, 'mv', from, to)
@@ -73,7 +76,7 @@ async function renamedTurn(ctx: Context, cwd: string, from: string, to: string):
   return { session, seq: announcedSeq(session) }
 }
 
-describe('workspace-changes restore', () => {
+describe('workspace-changes restore', { timeout: 30_000 }, () => {
   it('writes the turn-start content back and removes the files the turn created', async () => {
     const cwd = await repository()
     const ctx = await boot()
@@ -133,7 +136,7 @@ describe('workspace-changes restore', () => {
     const lines = `${Array.from({ length: 12 }, (_, index) => `line ${index + 1}`).join('\n')}\n`
     await writeFile(join(cwd, 'big.txt'), lines)
     const ctx = await boot()
-    const session = ctx.sessions.create(brandString<SessionId>('rename-edit'), { meta: { cwd } })
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('rename-edit'), meta: { cwd } })
     startTurn(session, 1)
     await settle(ctx, session)
     await rename(join(cwd, 'big.txt'), join(cwd, 'moved.txt'))

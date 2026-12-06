@@ -47,7 +47,7 @@ function props(state: PendingChanges | 'missing' | 'loading' | undefined, read?:
     revertPending: calls.revert,
     undoPending: calls.undo,
     acknowledgePending: calls.acknowledge,
-  } as unknown as Props
+  }
   return { value, calls }
 }
 

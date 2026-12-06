@@ -12,7 +12,7 @@ import type { AttachmentId } from '@deepseek-ai/dsh-attachment/types'
 import type { MessageId } from '@deepseek-ai/dsh-llm'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createLiveSession, mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import TypertGatewayService from '@deepseek-ai/dsh-api-gateway'
 import type { RemoteAccessBinding, RemoteAccessRole } from '@deepseek-ai/dsh-api-remote-access'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -272,7 +272,7 @@ describe('Session Controller access', () => {
     })).rejects.toMatchObject({
       code: 'session/agent-busy', details: { reason: 'OWNER_REQUIRED' },
     })
-    expect(() => as(GUEST, 'cancel').sessionController.cancel({ sessionId: SHARED })).toThrowError(
+    expect(() => as(GUEST, 'cancel').sessionController.cancel({ sessionId: SHARED })).toThrow(
       expect.objectContaining({ code: 'session/agent-busy', details: { reason: 'OWNER_REQUIRED' } }),
     )
     expect(shared.inbox.nextTurn).toEqual([queued])
@@ -287,7 +287,7 @@ describe('Session Controller access', () => {
   it('checks owner identity on Agents returned by the cold resolver', async () => {
     const { ctx, controller, as } = await harness()
     const coldId = brandString<SessionId>('cold-external-session')
-    const session = ctx.sessions.create(coldId, { meta: { cwd: '/workspace' } })
+    const session = await createLiveSession(ctx, { id: coldId, meta: { cwd: '/workspace' } })
     session.append('execution/bound', { execution: 'acp' })
     const coldAgent = { id: coldId, session, status: 'idle', ctx } as Agent
     const apiAgents = (controller as unknown as { agents: ApiSessionAgentController }).agents

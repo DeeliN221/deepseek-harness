@@ -13,7 +13,7 @@ export function createWorkspaceSearchHandler(): {
     dispatch() {
       const handler = [...handlers.values()].at(-1)
       if (!handler) return false
-      try { return handler() === true } catch (error) {
+      try { return handler() } catch (error) {
         console.warn('Workspace search provider failed; using native search', error)
         return false
       }
