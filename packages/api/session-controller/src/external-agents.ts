@@ -1,5 +1,7 @@
 /** Optional full-Agent execution integration; never an LLM adapter registration. */
+import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { ModelCatalogSource } from '@deepseek-ai/dsh-api-settings-controller'
 import type { ModelCatalogFailure, ModelProviderGroup } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type { SessionPromptRequest, SessionSelectModelRequest, SessionSelectModelValue } from './types.ts'
 
@@ -19,5 +21,19 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Optional full-Agent runtime contribution owned by an installed plugin. */
     externalAgents: ExternalAgents
+  }
+}
+
+/**
+ * Project the optional full-Agent runtimes into the shared model catalog: they
+ * advertise through {@link ExternalAgents} instead of registering an LLM
+ * provider, so the registry projection alone cannot list their models.
+ * @param ctx - Host context that may or may not carry the optional service.
+ * @returns the catalog contribution, empty when no runtime is installed.
+ */
+export function externalAgentCatalogSource(ctx: Context): ModelCatalogSource {
+  return async () => {
+    const external = ctx.get('externalAgents')
+    return external === undefined ? { groups: [], failures: [] } : await external.catalog()
   }
 }

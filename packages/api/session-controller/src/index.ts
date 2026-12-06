@@ -12,6 +12,7 @@ import { Remote, RemoteError, TypertRemoteService, principalOf } from '@deepseek
 import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-api-remote-access'
+import type {} from '@deepseek-ai/dsh-api-settings-controller'
 import {
   ApiSessionAgentController,
   type ApiSessionAgentResult,
@@ -19,6 +20,7 @@ import {
 import { BootRecovery, type BootRecoveryPolicy, type BootRecoveryReport } from './boot-recovery.ts'
 import { SessionCommandController, hasPromptContent } from './commands.ts'
 import { resolveSessionResource } from './session-resource.ts'
+import { externalAgentCatalogSource } from './external-agents.ts'
 import { SessionControlController } from './control.ts'
 import { HistoryController } from './history/controller.ts'
 import { StateController } from './state/controller.ts'
@@ -205,6 +207,14 @@ export class SessionController extends TypertRemoteService {
   protected async [Service.init](): Promise<void> {
     const ctx = this.ctx
     ctx.typert.resources.register('session', { resolve: resolveSessionResource })
+    // Full-Agent runtimes advertise through ctx.externalAgents instead of the LLM
+    // registry, so the shared model catalog has to read their groups and failures too.
+    ctx.inject(['modelController'], (scope) => {
+      scope.effect(
+        () => scope.modelController.registerCatalogSource(externalAgentCatalogSource(ctx)),
+        'session-controller: external Agent model catalog',
+      )
+    })
     this.agents = new ApiSessionAgentController(ctx)
     this.agents.initialize()
     if (this.bootRecoveryPolicy !== undefined) {

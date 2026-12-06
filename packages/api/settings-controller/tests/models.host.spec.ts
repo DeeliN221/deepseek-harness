@@ -126,6 +126,29 @@ describe('models catalog', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
+  it('merges registered catalog sources after the provider projection', async () => {
+    const { ctx, models } = await boot()
+    ctx.llm.registerAdapter(['deepseek-official'], new CatalogAdapter('DeepSeek', [
+      { provider: 'deepseek-official', id: 'deepseek-chat', name: 'DeepSeek Chat' },
+    ]))
+    const dispose = models.registerCatalogSource(async () => ({
+      groups: [{
+        id: 'acp:agy',
+        name: 'Google Antigravity',
+        models: [{ id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }],
+      }],
+      failures: [{ id: 'acp:copilot', name: 'GitHub Copilot', message: 'login required' }],
+    }))
+    try {
+      const catalog = await models.catalog()
+      expect(catalog.groups.map(group => group.id)).toEqual(['deepseek-official', 'acp:agy'])
+      expect(catalog.routableProviders).toEqual(['deepseek-official', 'acp:agy'])
+      expect(catalog.failures).toEqual([{ id: 'acp:copilot', name: 'GitHub Copilot', message: 'login required' }])
+      dispose()
+      expect((await models.catalog()).groups.map(group => group.id)).toEqual(['deepseek-official'])
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('preserves optional catalog metadata and string provider failures', async () => {
     const { ctx, models } = await boot()
     ctx.llm.registerAdapter(['plain'], new CatalogAdapter('Plain', [

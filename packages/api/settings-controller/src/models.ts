@@ -9,15 +9,28 @@ import type {} from '@deepseek-ai/dsh-settings'
 import type { Context } from '@deepseek-ai/cordis'
 import type {
   ModelCatalog,
+  ModelCatalogFailure,
+  ModelProviderGroup,
   ModelReasoning,
 } from './types.ts'
 
 /**
+ * One optional catalog contribution, read whenever the browser catalog is built.
+ * Full-Agent runtimes advertise their models through a registration like this
+ * instead of registering an LLM provider.
+ */
+export type ModelCatalogSource = () => Promise<{
+  readonly groups: readonly ModelProviderGroup[]
+  readonly failures: readonly ModelCatalogFailure[]
+}>
+
+/**
  * Build the browser model catalog without requiring a Session.
  * @param ctx - Host context carrying the live LLM registry.
+ * @param sources - registered extra catalog contributions, read after the registry projection.
  * @returns successful non-empty provider groups and isolated provider failures.
  */
-async function buildModelCatalog(ctx: Context): Promise<ModelCatalog> {
+async function buildModelCatalog(ctx: Context, sources: readonly ModelCatalogSource[] = []): Promise<ModelCatalog> {
   const defaultSelection = ctx.agentDefaultModel.currentSelection()
   const providers = ctx.llm.listProviders()
   const catalog = await Promise.all(providers.map(async (provider) => {
@@ -61,13 +74,19 @@ async function buildModelCatalog(ctx: Context): Promise<ModelCatalog> {
       }
     }
   }))
-  const groups = catalog.flatMap(item => item.kind === 'group' ? [item.group] : [])
-    .filter(group => group.models.length > 0)
+  const contributed = await Promise.all(sources.map(source => source()))
+  const groups = [
+    ...catalog.flatMap(item => item.kind === 'group' ? [item.group] : []),
+    ...contributed.flatMap(contribution => contribution.groups),
+  ].filter(group => group.models.length > 0)
   return {
     default: { ...defaultSelection },
     routableProviders: groups.map(group => group.id),
     groups,
-    failures: catalog.flatMap(item => item.kind === 'failure' ? [item.failure] : []),
+    failures: [
+      ...catalog.flatMap(item => item.kind === 'failure' ? [item.failure] : []),
+      ...contributed.flatMap(contribution => contribution.failures),
+    ],
   }
 }
 
@@ -108,9 +127,21 @@ declare module '@deepseek-ai/cordis' {
 export class ModelController extends TypertRemoteService {
   static inject = ['llm', 'agentDefaultModel']
 
+  private readonly catalogSources = new Set<ModelCatalogSource>()
+
   /** @param ctx - Host context containing the model and configuration services. */
   constructor(ctx: Context) {
     super(ctx, 'modelController', { namespace: 'models' })
+  }
+
+  /**
+   * Contribute model groups and engine failures the LLM registry cannot list.
+   * @param source - reads the contribution on every catalog build.
+   * @returns the disposer that removes it; register it through the caller's `ctx.effect`.
+   */
+  registerCatalogSource(source: ModelCatalogSource): () => void {
+    this.catalogSources.add(source)
+    return () => { this.catalogSources.delete(source) }
   }
 
   /**
@@ -122,7 +153,7 @@ export class ModelController extends TypertRemoteService {
   async initializeDefaultModel(): Promise<void> {
     const provider = 'deepseek-account'
     if (await hasProviderApiKey(this.ctx)) return
-    const catalog = await buildModelCatalog(this.ctx)
+    const catalog = await buildModelCatalog(this.ctx, [...this.catalogSources])
     const models = catalog.groups.find(group => group.id === provider)?.models ?? []
     const model = models[0]
     if (model === undefined) throw new RemoteError('models/provider-models-unavailable',
@@ -142,6 +173,6 @@ export class ModelController extends TypertRemoteService {
    */
   @Remote
   catalog(): Promise<ModelCatalog> {
-    return buildModelCatalog(this.ctx)
+    return buildModelCatalog(this.ctx, [...this.catalogSources])
   }
 }
