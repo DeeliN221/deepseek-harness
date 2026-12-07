@@ -349,7 +349,7 @@ describe('FilesBody', () => {
     const header = page.firstElementChild!
     expect(header.querySelector('[data-files-path]')?.getAttribute('title')).toBe(ROOT)
     expect([...header.querySelectorAll('button:not([data-files-auto-refresh])')].map(button => button.getAttribute('aria-label')))
-      .toEqual([zh['path.parent'], zh.reload, zh['search.placeholder']])
+      .toEqual([zh['path.edit'], zh['path.parent'], zh.reload, zh['search.placeholder']])
     const content = page.querySelector('[data-files-content]')!
     expect(content.children).toHaveLength(1)
     const navigator = content.firstElementChild!

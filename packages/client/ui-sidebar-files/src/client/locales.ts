@@ -20,6 +20,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 
 /** Simplified Chinese dictionary and key-set source of truth. */
 export const zh = {
+  'path.edit': '编辑路径',
   'path.label': '绝对目录路径',
   'path.parent': '上级',
   'path.go': '前往',
@@ -83,6 +84,7 @@ export type SidebarFilesKey = keyof typeof zh
 
 /** English dictionary, checked against the Chinese key set. */
 export const en = {
+  'path.edit': 'Edit path',
   'path.label': 'Absolute directory path',
   'path.parent': 'Up',
   'path.go': 'Go',
@@ -143,6 +145,7 @@ export const en = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  'path.edit': 'パスを編集',
   'path.label': '絶対ディレクトリパス',
   'path.parent': '親へ',
   'path.go': '移動',
@@ -203,6 +206,7 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  'path.edit': 'Editar ruta',
   'path.label': 'Ruta absoluta del directorio',
   'path.parent': 'Subir',
   'path.go': 'Ir',
@@ -263,6 +267,7 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  'path.edit': 'Modifier le chemin',
   'path.label': 'Chemin absolu du dossier',
   'path.parent': 'Parent',
   'path.go': 'Ouvrir',
@@ -323,6 +328,7 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  'path.edit': 'Pfad bearbeiten',
   'path.label': 'Absoluter Verzeichnispfad',
   'path.parent': 'Nach oben',
   'path.go': 'Öffnen',
@@ -383,6 +389,7 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  'path.edit': 'Изменить путь',
   'path.label': 'Абсолютный путь каталога',
   'path.parent': 'Вверх',
   'path.go': 'Перейти',
@@ -443,6 +450,7 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  'path.edit': 'Editar caminho',
   'path.label': 'Caminho absoluto do diretório',
   'path.parent': 'Acima',
   'path.go': 'Ir',
