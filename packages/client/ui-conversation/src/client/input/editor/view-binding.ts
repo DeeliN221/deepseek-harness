@@ -7,6 +7,7 @@ import type { ComposerKeyboard } from '../../contract/draft-editor.ts'
 import type { BusyEnterBehavior } from '../../contract/composer-submission.ts'
 import { resolveSubmitMode } from '../submission-policy.ts'
 import { registerComposerKeymap } from './keymap.ts'
+import { matchesSendGesture } from '../send-gesture.ts'
 import { DRAFT_SUBMITTED_TAG } from './runtime.ts'
 
 /**
@@ -142,6 +143,9 @@ export function installDraftKeymap(
       return keyboard.recallHistory(direction)
     },
     canSubmit: () => !gate.current.locked && !gate.current.machineBusy,
+    // The send gesture is read from the shortcuts catalog on every keystroke, so a
+    // rebind in Settings applies without re-mounting the editor.
+    sendMatches: event => matchesSendGesture(event),
     submit: (accelerated) => {
       const g = gate.current
       // Empty-draft accelerated Enter acts on the queue instead of the
