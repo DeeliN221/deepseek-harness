@@ -1,7 +1,7 @@
 /**
  * The `files` page: a file browser with no file chosen yet.
  *
- * Its header spans the page: the browsed directory's path, the parent control, the tree's reload,
+ * Its header spans the page: the browsed directory's editable path, the parent control, the tree's reload,
  * the search-bar toggle, and the directory actions. The pane's navigator fills the page below it and
  * stays shown, so the page draws no navigator toggle; picking a file leaves this page as
  * it is and opens the file where the right Sidebar places it by default
@@ -9,15 +9,16 @@
  */
 import { selectSessionDirectory } from '@deepseek-ai/dsh-api-session-controller/client/directories'
 import { resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
-import { useCallback, useEffect } from 'react'
-import type { ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ChangeEvent, KeyboardEvent, ReactNode } from 'react'
+import clsx from 'clsx'
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {
   InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, PropsStore,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   IconChevronUpOutlineRegular, IconPauseOutlineRegular, IconPlayOutlineRegular, IconRefreshOutlineRegular,
-  IconSearchOutlineRegular, PathLabel, Tooltip,
+  IconSearchOutlineRegular, Input, PathLabel, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { FilesInjected } from './face.ts'
 import type {} from './FileNavigator.tsx'
@@ -60,6 +61,32 @@ export function FilesBody(props: FilesBodyProps): ReactNode {
   const tree = state?.tree?.root === directory ? state.tree : undefined
   const rootLevel = tree?.levels[directory]
   const parentDirectory = rootLevel?.kind === 'ready' ? rootLevel.level.parentPath : undefined
+  const [pathDraft, setPathDraft] = useState<string>()
+  const restorePathFocus = useRef(false)
+  const pathButtonDrawn = useCallback((button: HTMLButtonElement | null) => {
+    if (button !== null && restorePathFocus.current) {
+      restorePathFocus.current = false
+      button.focus()
+    }
+  }, [])
+  const pathInputDrawn = useCallback((input: HTMLInputElement | null) => {
+    if (input !== null) {
+      input.focus()
+      input.select()
+    }
+  }, [])
+  const changePath = useCallback((event: ChangeEvent<HTMLInputElement>) => { setPathDraft(event.target.value) }, [])
+  const blurPath = useCallback(() => { setPathDraft(undefined) }, [])
+  const keyPath = useCallback((event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) {
+      if (event.key === 'Enter') event.preventDefault()
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      restorePathFocus.current = true
+      setPathDraft(undefined)
+    }
+  }, [])
   // A directory link opens this page at that directory: the pane's tree expands
   // to it, marks its row, and scrolls it into view once, as a file tab's own
   // file is revealed once; another directory named later is revealed in turn.
@@ -87,8 +114,24 @@ export function FilesBody(props: FilesBodyProps): ReactNode {
   return (
     <div className={css.page} data-files-page>
       <div className={css.header}>
-        <PathLabel path={directory} className={css.path} data-files-path
-          {...getTriggerProps({ kind: 'directory', value: { sessionId, path: directory } })} />
+        <form className={css.path} onSubmit={(event) => {
+          event.preventDefault()
+          const path = pathDraft?.trim()
+          if (path && !state?.navigating) navigate(panel.id, path)
+        }}>
+          {pathDraft === undefined ? (
+            <button ref={pathButtonDrawn} type="button" className={css.pathButton} aria-label={t('path.edit')}
+              onClick={() => { setPathDraft(directory) }}
+              {...getTriggerProps({ kind: 'directory', value: { sessionId, path: directory } })}>
+              <PathLabel path={directory} data-files-path />
+            </button>
+          ) : (
+            <Input ref={pathInputDrawn} className={clsx(css.pathInput)} aria-label={t('path.label')} data-files-path-input
+              value={pathDraft} readOnly={state?.navigating} aria-busy={state?.navigating}
+              autoComplete="off" spellCheck={false}
+              onChange={changePath} onBlur={blurPath} onKeyDown={keyPath} />
+          )}
+        </form>
         <Tooltip label={t('path.parent')} side="bottom" portal>
           <button type="button" className={css.tool} aria-label={t('path.parent')} data-files-parent
             disabled={state?.navigating || parentDirectory === undefined || parentDirectory === directory}

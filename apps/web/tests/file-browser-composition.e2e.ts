@@ -49,7 +49,7 @@ async function open(overlay: string, name: string, withSeededSession = true) {
 }
 
 it('lists the workspace without the document preview, leaving files nothing can open unclickable', async () => {
-  const { page, errors, column } = await open('./no-sidebar-documentpreview.overlay.yml', 'composition-no-preview')
+  const { page, errors, column, scaffold } = await open('./no-sidebar-documentpreview.overlay.yml', 'composition-no-preview')
   await page.locator('[data-sidebar-right-expand]').click()
   await column.locator('[data-sidebar-right-guide-entry="files"]').click()
   const navigator = column.locator('[data-files-navigator]')
@@ -76,6 +76,20 @@ it('lists the workspace without the document preview, leaving files nothing can 
         && path.x + path.width <= up.x && up.x + up.width <= width
     }).toBe(true)
   }
+  await column.getByRole('button', { name: 'Edit path', exact: true }).click()
+  const address = column.getByRole('textbox', { name: 'Absolute directory path', exact: true })
+  await address.fill('/unused')
+  await address.press('Escape')
+  expect(await column.locator('[data-files-path-input]').count()).toBe(0)
+  await parent.click()
+  await expect.poll(() => navigator.getAttribute('data-files-root')).not.toBe(scaffold.workspaceCwd)
+  await column.getByRole('button', { name: 'Edit path', exact: true }).click()
+  await address.fill(join(scaffold.workspaceCwd, 'src'))
+  await address.press('Enter')
+  await expect.poll(() => navigator.getAttribute('data-files-root')).toBe(join(scaffold.workspaceCwd, 'src'))
+  await address.press('Escape')
+  expect(await column.locator('[data-files-page] [data-files-path]:not(li)').textContent()).toBe(join(scaffold.workspaceCwd, 'src'))
+  expect(await column.locator('[data-files-go]').count()).toBe(0)
   expect(errors).toEqual({ warnings: [], pageErrors: [] })
 }, 120_000)
 

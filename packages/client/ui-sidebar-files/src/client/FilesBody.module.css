@@ -179,7 +179,37 @@
 
 /* The margin plus the header's gap keeps the path 16px clear of reload. */
 .path {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
   margin-right: 12px;
+}
+
+.pathButton {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  cursor: text;
+}
+
+.pathButton:focus-visible {
+  outline: 2px solid var(--dsw-alias-label-primary);
+  outline-offset: 2px;
+}
+
+.pathInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 28px;
+  padding-inline: 4px;
 }
 
 .body {

@@ -24,7 +24,10 @@ async function mounted() {
   return h
 }
 function submit(h: Awaited<ReturnType<typeof mounted>>, path: string) {
-  act(() => { h.face.navigate(PANE, path) })
+  fireEvent.click(h.view.getByRole('button', { name: zh['path.edit'] }))
+  const input = h.view.getByRole('textbox', { name: zh['path.label'] })
+  fireEvent.change(input, { target: { value: path } })
+  fireEvent.submit(input.closest('form')!)
 }
 describe('owner directory navigation', () => {
   it('opens the Host parent and keeps external file addresses absolute', async () => {
@@ -44,6 +47,55 @@ describe('owner directory navigation', () => {
     expect(h.view.container.querySelector('[data-files-page] [data-files-path]')?.textContent).toBe('/work')
     fireEvent.click(h.view.getByRole('button', { name: 'note.txt' }))
     expect(h.tabActions.openResource).toHaveBeenCalledWith(sessionFileAddress(SESSION, '/work/note.txt'), { paneId: PANE })
+  })
+  it('edits the header path to return to a child after going up', async () => {
+    const h = await mounted()
+    fireEvent.click(h.view.getByRole('button', { name: zh['path.parent'] }))
+    await act(() => h.script.settle({ ok: true, value: level('/work', '/') }))
+    await act(() => h.script.watches.ready('/work'))
+    await act(() => h.script.settle({ ok: true, value: level('/work', '/') }))
+    submit(h, ROOT)
+    const input = h.view.getByRole('textbox', { name: zh['path.label'] }) as HTMLInputElement
+    expect(input.readOnly).toBe(true)
+    expect(h.script.outstanding()).toEqual([ROOT])
+    fireEvent.submit(input.closest('form')!)
+    expect(h.script.outstanding()).toEqual([ROOT])
+    await act(() => h.script.settle({ ok: true, value: level(ROOT, '/work') }))
+    await act(() => h.script.watches.ready(ROOT, 1))
+    await act(() => h.script.settle({ ok: true, value: level(ROOT, '/work') }))
+    expect(input.readOnly).toBe(false)
+    fireEvent.blur(input)
+    expect(h.view.container.querySelector('[data-files-page] [data-files-path]')?.textContent).toBe(ROOT)
+    expect(h.view.queryByRole('button', { name: zh['path.go'] })).toBeNull()
+  })
+  it('selects the current path and cancels edits with Escape or blur', async () => {
+    const h = await mounted()
+    fireEvent.click(h.view.getByRole('button', { name: zh['path.edit'] }))
+    const input = h.view.getByRole('textbox', { name: zh['path.label'] }) as HTMLInputElement
+    expect(document.activeElement).toBe(input)
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, ROOT.length])
+    fireEvent.change(input, { target: { value: '/unused' } })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(document.activeElement).toBe(h.view.getByRole('button', { name: zh['path.edit'] }))
+    expect(h.script.outstanding()).toEqual([])
+    fireEvent.click(h.view.getByRole('button', { name: zh['path.edit'] }))
+    const next = h.view.getByRole('textbox', { name: zh['path.label'] }) as HTMLInputElement
+    expect(next.value).toBe(ROOT)
+    fireEvent.change(next, { target: { value: '/also-unused' } })
+    fireEvent.blur(next)
+    expect(h.view.queryByRole('textbox', { name: zh['path.label'] })).toBeNull()
+    expect(h.script.outstanding()).toEqual([])
+  })
+  it('does not submit an empty path or composition confirmation', async () => {
+    const h = await mounted()
+    fireEvent.click(h.view.getByRole('button', { name: zh['path.edit'] }))
+    const input = h.view.getByRole('textbox', { name: zh['path.label'] })
+    fireEvent.change(input, { target: { value: '   ' } })
+    fireEvent.submit(input.closest('form')!)
+    expect(h.script.outstanding()).toEqual([])
+    fireEvent.change(input, { target: { value: '/tmp' } })
+    expect(fireEvent.keyDown(input, { key: 'Enter', isComposing: true })).toBe(false)
+    expect(h.script.outstanding()).toEqual([])
   })
   it('keeps parent navigation beside the search field while previewing a file', async () => {
     const h = mountNavigator(sessionFileAddress(SESSION, `${ROOT}/note.txt`))
@@ -73,6 +125,9 @@ describe('owner directory navigation', () => {
     submit(h, '/missing')
     await act(() => h.script.settle({ ok: false, error: new RemoteError('workspace-file/not-found', 'missing directory', { path: '/missing' }) }))
     expect(h.view.getByRole('alert').textContent).toBe(zh['error.notFound'])
+    const input = h.view.getByRole('textbox', { name: zh['path.label'] }) as HTMLInputElement
+    expect(input.value).toBe('/missing')
+    expect(input.readOnly).toBe(false)
     expect(h.view.container.querySelector('[data-files-root]')?.getAttribute('data-files-root')).toBe(ROOT)
     expect(h.view.getByRole('button', { name: 'note.txt' })).toBeTruthy()
   })
