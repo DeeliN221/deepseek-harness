@@ -4,7 +4,7 @@ import {
   MAGPIE_ROUTING_PROVIDER, MERGED_GROUP_ID, groupModelsForDisplay,
 } from '../src/client/model-groups.ts'
 import { orderModelProviders } from '../src/client/provider-order.ts'
-import { draftBlocksSwitch } from '../src/client/draft-guard.ts'
+import { attachmentBlocksSwitch, replacesSession } from '../src/client/draft-guard.ts'
 
 const group = (id: string, name: string, models: readonly { id: string; name: string }[]): ModelProviderGroup => ({
   id, name, models,
@@ -101,12 +101,32 @@ describe('provider display order', () => {
 })
 
 describe('draft switch guard', () => {
-  it('blocks a switch while text or runtime attachment ids remain', () => {
-    expect(draftBlocksSwitch({ draft: 'half typed', attachmentIds: [] })).toBe(true)
-    expect(draftBlocksSwitch({ draft: '', attachmentIds: ['img-1'] })).toBe(true)
-    expect(draftBlocksSwitch({ draft: '   ', attachmentIds: [] })).toBe(false)
-    expect(draftBlocksSwitch({ draft: '', attachments: [{ id: 'x' }] })).toBe(true)
-    expect(draftBlocksSwitch(null)).toBe(false)
+  it('keeps a text-only draft switchable and refuses only runtime attachments', () => {
+    // The draft is persisted per Session, so text survives a replacement switch.
+    expect(attachmentBlocksSwitch({ draft: 'half typed', attachmentIds: [] })).toBe(false)
+    expect(attachmentBlocksSwitch({ draft: '', attachmentIds: ['img-1'] })).toBe(true)
+    expect(attachmentBlocksSwitch({ draft: '   ', attachmentIds: [] })).toBe(false)
+    expect(attachmentBlocksSwitch({ draft: '', attachments: [{ id: 'x' }] })).toBe(true)
+    expect(attachmentBlocksSwitch(null)).toBe(false)
+  })
+
+  it('predicts the selections that replace the Session', () => {
+    const native = { provider: 'deepseek-official', model: 'deepseek-v4-flash' }
+    const copilot = { provider: 'acp:copilot', model: 'gpt-5', execution: 'acp' as const }
+    const agy = { provider: 'acp:agy', model: 'gemini-3-pro', execution: 'acp' as const }
+    // Ordinary switches stay inside the Session.
+    const otherAccount = { provider: 'deepseek-account', model: 'deepseek-v4-pro' }
+    expect(replacesSession(otherAccount, native)).toBe(false)
+    // Joining an engine, changing engine, and returning from one all replace it.
+    expect(replacesSession(copilot, native)).toBe(true)
+    expect(replacesSession(agy, copilot)).toBe(true)
+    const backToNative = { provider: 'deepseek-official', model: 'deepseek-v4-flash' }
+    expect(replacesSession(backToNative, copilot)).toBe(true)
+    // One engine keeps its own model switches in place.
+    const sameEngine = { provider: 'acp:copilot', model: 'gpt-5-mini' }
+    expect(replacesSession(sameEngine, copilot)).toBe(false)
+    // An unresolved current selection cannot prove an in-place switch.
+    expect(replacesSession(copilot, null)).toBe(true)
   })
 
   it('recognizes route ownership for merged, routing and engine rows', () => {
