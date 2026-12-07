@@ -1,0 +1,157 @@
+# Relays only the frozen alpha.4 payloads; it neither builds nor publishes a release.
+name: Relay frozen release archives
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle:
+        description: Transfer the small transport archives first, or the complete release archive.
+        type: choice
+        required: true
+        options: [small, full]
+        default: small
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-archive-relay-472109182
+  cancel-in-progress: false
+
+env:
+  RELEASE_REPOSITORY: DeeliN221/deepseek-harness
+  RELEASE_ID: '472109182'
+  RELEASE_TAG: dsh-v0.2.3-alpha.4-2866b558b0
+  PRODUCT_COMMIT: 2866b558b0c48f402738aa8e22db265133b82b6c
+  RELEASE_FILES: >-
+    {"small":[
+      ["dsh-0.2.3-alpha.4-2866b558b0-metadata.tar.gz",1563599,"39792fc47b74376a7f96ffc09ffb5f9ecc30bfc761b9cfcea59abd007f47c7e8"],
+      ["dsh-0.2.3-alpha.4-2866b558b0-workspace-materials.tar.gz",64812471,"4a6eb3c733041c6181cfa1d30b11cbb9c4edbb83c18f575658aef782efb21de8"],
+      ["dsh-0.2.3-alpha.4-2866b558b0-patched-registry-materials.tar.gz",7916853,"e5e5d53a736ddb7f4b680dce1e85241cff69ab95a226850744cc07e98caae1c9"]
+    ],"full":[
+      ["dsh-0.2.3-alpha.4-2866b558b0.tar.gz",1919802617,"bb0efbafc2837bfc01a6df27b66e8ba63c93839e09625794b586d1a824265ed4"]
+    ]}
+
+jobs:
+  source:
+    if: github.repository == 'DeeliN221/deepseek-harness' && github.ref == 'refs/heads/master' && github.actor == 'DeeliN221'
+    runs-on: [self-hosted, Linux, X64, dsh-homepc]
+    timeout-minutes: 12
+    outputs:
+      artifact: release-relay-${{ github.run_id }}-${{ inputs.bundle }}
+    steps:
+      - name: Validate and stage only the selected frozen archives
+        id: files
+        env:
+          BUNDLE: ${{ inputs.bundle }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil, tempfile
+          root = pathlib.Path('/home/xbugs/dsh/releases/20261207')
+          if root.resolve() != root:
+              raise SystemExit('Release directory must not be redirected')
+          selected = json.loads(os.environ['RELEASE_FILES'])[os.environ['BUNDLE']]
+          stage = pathlib.Path(tempfile.mkdtemp(prefix='release-relay-', dir=os.environ['RUNNER_TEMP']))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'stage={stage}\n')
+          for name, size, digest in selected:
+              source = root / name
+              if source.is_symlink() or source.resolve() != source or not source.is_file():
+                  raise SystemExit(f'Invalid fixed release file: {name}')
+              target = stage / name
+              shutil.copyfile(source, target)
+              with target.open('rb') as stream:
+                  actual = hashlib.file_digest(stream, 'sha256').hexdigest()
+              if target.stat().st_size != size or actual != digest:
+                  raise SystemExit(f'Frozen release bytes mismatch: {name}')
+              print(f'Validated {name}: {size} bytes sha256:{actual}', flush=True)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('paths<<RELAY_FILES\n' + '\n'.join(str(stage / item[0]) for item in selected) + '\nRELAY_FILES\n')
+          PY
+      - name: Upload only the validated archives
+        uses: actions/upload-artifact@v7.0.1
+        timeout-minutes: 9
+        with:
+          name: release-relay-${{ github.run_id }}-${{ inputs.bundle }}
+          path: ${{ steps.files.outputs.paths }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - name: Remove this job's private staging copy
+        if: always() && steps.files.outputs.stage != ''
+        env:
+          RELAY_STAGE: ${{ steps.files.outputs.stage }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, shutil
+          stage = pathlib.Path(os.environ['RELAY_STAGE'])
+          if stage.is_symlink() or stage.resolve().parent != pathlib.Path(os.environ['RUNNER_TEMP']).resolve() or not stage.name.startswith('release-relay-'):
+              raise SystemExit('Refusing unexpected staging directory')
+          print(f'Removing verified staging directory: {stage}')
+          shutil.rmtree(stage)
+          PY
+
+  attach:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download this run's validated archives
+        uses: actions/download-artifact@v8.0.1
+        with:
+          name: ${{ needs.source.outputs.artifact }}
+          path: relay
+      - name: Verify original bytes and attach only to the pinned draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ inputs.bundle }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, subprocess, urllib.parse
+          repo, release_id, tag, commit = (os.environ[key] for key in ['RELEASE_REPOSITORY', 'RELEASE_ID', 'RELEASE_TAG', 'PRODUCT_COMMIT'])
+          selected = json.loads(os.environ['RELEASE_FILES'])[os.environ['BUNDLE']]
+          def api(endpoint, *args):
+              response = subprocess.check_output(['gh', 'api', endpoint, *args], timeout=600)
+              return json.loads(response) if response.strip() else None
+          def draft():
+              release = api(f'repos/{repo}/releases/{release_id}')
+              if release['id'] != int(release_id) or not release['draft'] or release['tag_name'] != tag:
+                  raise SystemExit('Pinned draft identity changed')
+              if api(f'repos/{repo}/commits/{tag}')['sha'] != commit:
+                  raise SystemExit('Product tag no longer resolves to the frozen source commit')
+              return release
+          draft()
+          for name, size, digest in selected:
+              path = pathlib.Path('relay') / name
+              if path.is_symlink() or not path.is_file() or path.resolve().parent != pathlib.Path('relay').resolve():
+                  raise SystemExit(f'Invalid downloaded archive: {name}')
+              with path.open('rb') as stream:
+                  actual = hashlib.file_digest(stream, 'sha256').hexdigest()
+              if path.stat().st_size != size or actual != digest:
+                  raise SystemExit(f'Artifact bytes mismatch: {name}')
+              matches = [asset for asset in draft()['assets'] if asset['name'] == name]
+              if any(asset['state'] == 'uploaded' for asset in matches):
+                  if len(matches) != 1 or matches[0]['size'] != size or matches[0].get('digest') != f'sha256:{digest}':
+                      raise SystemExit(f'Existing uploaded archive requires independent verification: {name}')
+                  result = matches[0]
+              else:
+                  for asset in matches:
+                      if asset['state'] != 'starter':
+                          raise SystemExit(f'Refusing unexpected asset state: {name}')
+                      api(f'repos/{repo}/releases/assets/{asset["id"]}', '--method', 'DELETE', '--silent')
+                  endpoint = f'https://uploads.github.com/repos/{repo}/releases/{release_id}/assets?name={urllib.parse.quote(name, safe="")}'
+                  result = api(endpoint, '--method', 'POST', '-H', 'Content-Type: application/gzip', '--input', str(path))
+              fresh = api(f'repos/{repo}/releases/assets/{result["id"]}')
+              if fresh['state'] != 'uploaded' or fresh['size'] != size or fresh.get('digest') != f'sha256:{digest}':
+                  raise SystemExit(f'Release readback mismatch: {name}')
+              draft()
+              evidence = f'{name}: asset={fresh["id"]}, size={size}, sha256:{digest}'
+              print(evidence, flush=True)
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
+                  output.write(evidence + '\n\n')
+          PY
