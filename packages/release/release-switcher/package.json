@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-release-switcher",
   "description": "Host-side runtime that points a systemd user unit at a release set and restarts it",
-  "version": "0.2.3-alpha.4",
+  "version": "0.2.3-alpha.5",
   "publishConfig": {
     "access": "public"
   },
