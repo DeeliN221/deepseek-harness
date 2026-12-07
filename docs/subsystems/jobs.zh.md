@@ -41,10 +41,12 @@ interface JobRegisteredData {
   readonly kind: string
   /** Producer-supplied label. */
   readonly label: string
-  /** Unix epoch milliseconds when registration committed. */
+  /** Unix epoch milliseconds when the producer starter was invoked. */
   readonly startedAt: number
   /** Creating tool invocation, when the producer was called through a tool. */
   readonly toolCall?: JobToolCall
+  /** Total execution budget; absent means no registry execution deadline. */
+  readonly executionTimeoutMs?: number
 }
 ```
 
@@ -61,8 +63,26 @@ interface JobSettledData extends JobRegisteredData {
   readonly producerReported: boolean
   /** Terminal reason, including a recorded kill reason when applicable. */
   readonly detail?: string
+  /** Deadline expiry and resource-release confirmation, independent of status. */
+  readonly executionTimeout?: JobExecutionTimeout
 }
 ```
+
+```ts type-equiv
+/** Execution deadline facts, independent of the producer's terminal status. */
+interface JobExecutionTimeout {
+  /** Total wall-clock budget that expired, in milliseconds. */
+  readonly timeoutMs: number
+  /** True only after the producer confirmed that its execution resources were released. */
+  readonly stopConfirmed: boolean
+}
+```
+
+`JobSpec.executionTimeoutMs` 可选地限制从生产方启动器开始、包含准备阶段的总墙钟时间；省略则执行不限期。注册表在准入前校验其为不超过 2147483647 毫秒的正有限数。
+
+到期记录包含 `JobRegisteredData` 与 `timeoutMs` 的 `job/execution-timeout`，锁存 `executionTimeout: { timeoutMs, stopConfirmed: false }`，进入停止中并请求取消；较短等待或晋升不会重置它。取消抛错会明确报告，不强制结算。经过 `stopConfirmationTimeoutMs`（默认 10000 毫秒）仍未结束时，任务发出 `stop-unconfirmed` 并保留容量与资源。生产方结算确认释放，与退出状态独立；`resourcesReleased: false` 或显式 `executionTimeout.stopConfirmed: false` 会保留停止中容量。生产方明确报告资源释放未知时，会立即记录 `job/resources-unconfirmed`（`JobRegisteredData` 加有界的 `detail: string`），再发出 `stop-unconfirmed`；这不意味着已超时，也不会伪造 `executionTimeout`。受限任务的完成 promise 被拒绝时也立即隔离。
+
+callback 控制器持久化一次诊断；后续确认释放的结算更新持久快照，保留通知标识、回执与待收输出，不再次唤醒。尚待投递的通知明确描述记录时的状态；`job_output` 读取最新状态。
 
 ## 生产方约定
 
@@ -105,6 +125,13 @@ interface JobSpec {
    * retention: it bounds the consuming model surface, never observers.
    */
   outputLimitBytes?: number
+  /**
+   * Total wall-clock budget from the starter invocation, including preparation.
+   * Omission arms no execution deadline. Must be positive, finite, and no greater
+   * than the platform timer maximum (2147483647 ms); validated before admission.
+   * Expiry requests cancellation without forcing settlement or releasing capacity.
+   */
+  executionTimeoutMs?: number
   /**
    * Pull sources the registry pumps into the ring at its own cadence.
    * Producers that narrate their own progress use {@link JobHandle.append}
@@ -162,7 +189,11 @@ interface JobHooks {
   cancel(reason?: string): void
   /**
    * Resolves after the producer releases its resources, not merely when work
-   * finishes. Must not reject; the runtime converts a rejection to `failed`.
+   * finishes. A producer unable to confirm release returns resourcesReleased: false;
+   * the registry then keeps stopping capacity, journals resource uncertainty, and
+   * announces stop-unconfirmed immediately instead of recording a terminal state.
+   * An executionTimeout with stopConfirmed: false has the same retention semantics.
+   * Must not reject; the runtime converts a rejection to `failed`.
    * If teardown cancellation throws, the runtime may force-fail only the
    * registry record without claiming that the work stopped.
    */
@@ -175,6 +206,8 @@ interface JobHooks {
 interface JobOutcome {
   /** How the job ended: finished (`completed`), cancelled (`killed`), or broke (`failed`). */
   status: 'completed' | 'killed' | 'failed'
+  /** False when the producer could not confirm resource release; the registry retains stopping capacity. */
+  resourcesReleased?: false
   /**
    * Terminal reason rendered into status lines (`exit code: 3`, `max-tokens`).
    * When the job settles `killed` after a {@link JobRegistry.kill} with a
@@ -187,6 +220,8 @@ interface JobOutcome {
    * the job itself finished.
    */
   exitCode?: number
+  /** Deadline facts; stopConfirmed false explicitly reports unknown resource release. */
+  executionTimeout?: JobExecutionTimeout
   /**
    * Return value for jobs whose result is a value rather than a stream (a
    * workflow's rendered result, a subagent's report). The output ring carries
@@ -303,7 +338,9 @@ interface JobView {
   readonly detail?: string
   /** Exit code of the process the job ran, once settled, for a producer that reports one. */
   readonly exitCode?: number
-  /** Epoch ms when the job was registered. */
+  /** Latched execution deadline facts; absent when no execution deadline expired. */
+  readonly executionTimeout?: JobExecutionTimeout
+  /** Epoch ms when the producer starter was invoked. */
   readonly startedAt: number
   /** Epoch ms when the job settled; absent while live. */
   readonly finishedAt?: number
@@ -351,6 +388,11 @@ type JobEvent =
   | {
     /** Registration commit, progress line change, stopping transition, or removal from the visible set. */
     readonly type: 'registered' | 'progress' | 'stopping' | 'removed'
+    readonly job: JobView
+  }
+  | {
+    /** Stop confirmation is overdue or explicitly unknown; the job stays stopping and retains capacity. */
+    readonly type: 'stop-unconfirmed'
     readonly job: JobView
   }
   | {
@@ -462,6 +504,7 @@ Implementations must honor these semantics:
 - Settlement is first-wins: one terminal record, released waiters, then one round of contained event delivery, even against a late producer outcome. The `settled` event follows every released waiter and reports whether it released one (`awaited`), so a completion reporter can skip settlements a waiting caller already collected.
 - A settled record stays listed until its owner's disposal, service disposal, or an explicit remove by a caller that collected the terminal state itself and never handed the id out.
 - start refuses work while no attached job controller serves the spec's owner, so a producer cannot start work that owner cannot collect or stop. One registry serves every composition in the process, so this question — and event delivery under `{ owners: 'scope' }` — is owner-relative rather than process-wide: registrations made from an unscoped context serve every owner, and registrations made under an agent composition's scope serve exactly the agents composed under it.
+- An optional executionTimeoutMs covers preparation and execution from start. Expiry latches executionTimeout, requests cancellation, and keeps stopping work admitted until its producer settles. Stop confirmation is independent of terminal status; a producer may explicitly report it as false.
 - Every job owns one output ring. Pull sources named by the spec are pumped by the registry and drained once more before settlement; pushed appends land whole. The model's consuming cursor and observers' absolute offsets read the same bytes and never disturb each other.
 - Ring retention is bounded. Appends past the live cap drop the oldest retained bytes; a reader below the retained window gets a lossy read, never an error. Settlement trims retention to the settled cap and ends the stream; the ring has no separate lifecycle.
 

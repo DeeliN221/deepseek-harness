@@ -30,6 +30,8 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:approval/policy` | event | `26718e15e7e395bce9642dba5bbe09b3b1a4ce2213d20d566cd9207d7fc5fb78` | [`{ type: "approval/policy" }`](#persistence-type-sha256-26718e15e7e395bce9642dba5bbe09b3b1a4ce2213d20d566cd9207d7fc5fb78) |
 | `event:assistant/attempt` | event | `15d5dfdd822aa35e115afd74a8982825a493880457774e6850bc1520b50875e4` | [`{ type: "assistant/attempt" }`](#persistence-type-sha256-15d5dfdd822aa35e115afd74a8982825a493880457774e6850bc1520b50875e4) |
 | `event:assistant/message` | event | `1033093edd0db80ff410e00830b523405e00bb0c7684948e531ff65095799625` | [`{ type: "assistant/message" }`](#persistence-type-sha256-1033093edd0db80ff410e00830b523405e00bb0c7684948e531ff65095799625) |
+| `event:bash/execution-registered` | event | `80f06aedf175b383b02072459413973910ac17de3e8b013690dbde25922e8b58` | [`{ type: "bash/execution-registered" }`](#persistence-type-sha256-80f06aedf175b383b02072459413973910ac17de3e8b013690dbde25922e8b58) |
+| `event:bash/execution-timeout` | event | `a7022706eb27f48141fe006645295f6e7d7d140a8a2f0d9e246940e453a2597e` | [`{ type: "bash/execution-timeout" }`](#persistence-type-sha256-a7022706eb27f48141fe006645295f6e7d7d140a8a2f0d9e246940e453a2597e) |
 | `event:command/done` | event | `15196447222782e773eb943c92b18316ce96b9af0f0cfddb6e57ba8274ecc5ff` | [`{ type: "command/done" }`](#persistence-type-sha256-15196447222782e773eb943c92b18316ce96b9af0f0cfddb6e57ba8274ecc5ff) |
 | `event:command/run` | event | `37184378c6439257d105c4e2022d80fc9c3a3f7c7f6ac661b00bc9f18d871006` | [`{ type: "command/run" }`](#persistence-type-sha256-37184378c6439257d105c4e2022d80fc9c3a3f7c7f6ac661b00bc9f18d871006) |
 | `event:compaction/end` | event | `b0127044ab31a702bddfd785d345f5abd7a70876746e895ce443afa3e60ddf2d` | [`{ type: "compaction/end" }`](#persistence-type-sha256-b0127044ab31a702bddfd785d345f5abd7a70876746e895ce443afa3e60ddf2d) |
@@ -49,13 +51,15 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:hook/invoked` | event | `8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0` | [`{ type: "hook/invoked" }`](#persistence-type-sha256-8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0) |
 | `event:hook/result` | event | `e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4` | [`{ type: "hook/result" }`](#persistence-type-sha256-e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4) |
 | `event:image/offload` | event | `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e` | [`{ type: "image/offload" }`](#persistence-type-sha256-b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e) |
-| `event:job/callback` | event | `8869dbf4142a52dda1ae830dbcb7a663d8d80cbb6dd3fda19530acd7334391ad` | [`{ type: "job/callback" }`](#persistence-type-sha256-8869dbf4142a52dda1ae830dbcb7a663d8d80cbb6dd3fda19530acd7334391ad) |
-| `event:job/callback-collection` | event | `34d5ee57dbbf69a6a891e67bfa1f734f5f05f4b19f8b6bbbc3d4be8e7acebf26` | [`{ type: "job/callback-collection" }`](#persistence-type-sha256-34d5ee57dbbf69a6a891e67bfa1f734f5f05f4b19f8b6bbbc3d4be8e7acebf26) |
+| `event:job/callback` | event | `5274363173d06e6132bf8e7a89e141727a910340162bc6ef11446824b99976a8` | [`{ type: "job/callback" }`](#persistence-type-sha256-5274363173d06e6132bf8e7a89e141727a910340162bc6ef11446824b99976a8) |
+| `event:job/callback-collection` | event | `f4be3c18889b3b6116580e18bd880a312232c9be59354b552e6f1d8ec40c04af` | [`{ type: "job/callback-collection" }`](#persistence-type-sha256-f4be3c18889b3b6116580e18bd880a312232c9be59354b552e6f1d8ec40c04af) |
 | `event:job/callback-delivered` | event | `e56cdc6ca9650309b25493bbcf6fc6e80092be265d9137596444fc322d2cb1f2` | [`{ type: "job/callback-delivered" }`](#persistence-type-sha256-e56cdc6ca9650309b25493bbcf6fc6e80092be265d9137596444fc322d2cb1f2) |
 | `event:job/callback-preparation-failed` | event | `ed8e7753b8e56faa8887461aa9102e84fc24fd8aa3bbfa9b488563cd188105ad` | [`{ type: "job/callback-preparation-failed" }`](#persistence-type-sha256-ed8e7753b8e56faa8887461aa9102e84fc24fd8aa3bbfa9b488563cd188105ad) |
 | `event:job/callback-wake` | event | `6da2e28a12b2945941a82ac805b0dd12251375f7cd61bf262146be3a9adaf466` | [`{ type: "job/callback-wake" }`](#persistence-type-sha256-6da2e28a12b2945941a82ac805b0dd12251375f7cd61bf262146be3a9adaf466) |
-| `event:job/registered` | event | `f5520c1d261ca86ea03735799c311a0a9ede8babb588cf0a65422576d2ee0ad1` | [`{ type: "job/registered" }`](#persistence-type-sha256-f5520c1d261ca86ea03735799c311a0a9ede8babb588cf0a65422576d2ee0ad1) |
-| `event:job/settled` | event | `edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf` | [`{ type: "job/settled" }`](#persistence-type-sha256-edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf) |
+| `event:job/execution-timeout` | event | `48064fbc4a16f828d9082d896ab261fc6ffbff95198285489770dc27b067f019` | [`{ type: "job/execution-timeout" }`](#persistence-type-sha256-48064fbc4a16f828d9082d896ab261fc6ffbff95198285489770dc27b067f019) |
+| `event:job/registered` | event | `cb685a5443e3e748e74dab7686386b1063f24fc1e3f3609abc8ffec3e05d006d` | [`{ type: "job/registered" }`](#persistence-type-sha256-cb685a5443e3e748e74dab7686386b1063f24fc1e3f3609abc8ffec3e05d006d) |
+| `event:job/resources-unconfirmed` | event | `c026d12b8635491eb5ab4d071d5a9b2a46e2b80d7111696915ac0d77d7333dfc` | [`{ type: "job/resources-unconfirmed" }`](#persistence-type-sha256-c026d12b8635491eb5ab4d071d5a9b2a46e2b80d7111696915ac0d77d7333dfc) |
+| `event:job/settled` | event | `c01e9dddba6328bd01786a6ba2f0affb4db119ba9592d7ca353f10dd5b9c0e98` | [`{ type: "job/settled" }`](#persistence-type-sha256-c01e9dddba6328bd01786a6ba2f0affb4db119ba9592d7ca353f10dd5b9c0e98) |
 | `event:llm/retry` | event | `525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336` | [`{ type: "llm/retry" }`](#persistence-type-sha256-525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336) |
 | `event:llm/retry-started` | event | `48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3` | [`{ type: "llm/retry-started" }`](#persistence-type-sha256-48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3) |
 | `event:model/selection` | event | `1368cc7b16aa37d335ec4b6d01f840fdc292a727cddc72fa1fa09a7ef69a9bd6` | [`{ type: "model/selection" }`](#persistence-type-sha256-1368cc7b16aa37d335ec4b6d01f840fdc292a727cddc72fa1fa09a7ef69a9bd6) |
@@ -347,6 +351,36 @@ Source: [`packages/core/session/src/types.ts:347`](../packages/core/session/src/
 Types: [TokenUsage](subsystems/llm-streaming.md)
 
 Source: [`packages/core/session/src/types.ts:333`](../packages/core/session/src/types.ts)
+
+### `bash/*`
+
+<a id="bashexecution-registered--log-only"></a>
+
+#### `bash/execution-registered` — log-only
+
+```ts persistence-catalog
+/**
+ * Required identity linking a Bash job to its execution-timeout recovery budget.
+ * @param data - registered job and command/directory/environment fingerprint.
+ */
+'bash/execution-registered': { readonly jobId: JobId; readonly fingerprint: string }
+```
+
+Source: [`packages/shell/tool-bash/src/execution-attempts.ts:17`](../packages/shell/tool-bash/src/execution-attempts.ts)
+
+<a id="bashexecution-timeout--log-only"></a>
+
+#### `bash/execution-timeout` — log-only
+
+```ts persistence-catalog
+/**
+ * Required timeout recovery consumption for a foreground command without a job.
+ * @param data - command/directory/environment fingerprint that exhausted its foreground deadline.
+ */
+'bash/execution-timeout': { readonly fingerprint: string }
+```
+
+Source: [`packages/shell/tool-bash/src/execution-attempts.ts:22`](../packages/shell/tool-bash/src/execution-attempts.ts)
 
 ### `command/*`
 
@@ -775,7 +809,7 @@ Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:91`](../packages/jo
 'job/callback-preparation-failed': { readonly jobId: JobId; readonly owner: SessionId }
 ```
 
-Source: [`packages/jobs/jobs/src/types.ts:66`](../packages/jobs/jobs/src/types.ts)
+Source: [`packages/jobs/jobs/src/types.ts:80`](../packages/jobs/jobs/src/types.ts)
 
 <a id="jobcallback-wake--log-only"></a>
 
@@ -787,6 +821,20 @@ Source: [`packages/jobs/jobs/src/types.ts:66`](../packages/jobs/jobs/src/types.t
 ```
 
 Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:104`](../packages/jobs/tool-jobs/src/callback-projection.ts)
+
+<a id="jobexecution-timeout--log-only"></a>
+
+#### `job/execution-timeout` — log-only
+
+```ts persistence-catalog
+/**
+ * Required execution deadline expiry; cancellation may still be unconfirmed.
+ * @param data - Registration identity and elapsed total wall-clock budget.
+ */
+'job/execution-timeout': JobRegisteredData & { readonly timeoutMs: number }
+```
+
+Source: [`packages/jobs/jobs/src/types.ts:73`](../packages/jobs/jobs/src/types.ts)
 
 <a id="jobregistered--log-only"></a>
 
@@ -800,7 +848,21 @@ Source: [`packages/jobs/tool-jobs/src/callback-projection.ts:104`](../packages/j
 'job/registered': JobRegisteredData
 ```
 
-Source: [`packages/jobs/jobs/src/types.ts:59`](../packages/jobs/jobs/src/types.ts)
+Source: [`packages/jobs/jobs/src/types.ts:63`](../packages/jobs/jobs/src/types.ts)
+
+<a id="jobresources-unconfirmed--log-only"></a>
+
+#### `job/resources-unconfirmed` — log-only
+
+```ts persistence-catalog
+/**
+ * Required resource-release uncertainty; does not imply execution deadline expiry.
+ * @param data - Registration identity and bounded resource-release diagnostic.
+ */
+'job/resources-unconfirmed': JobRegisteredData & { readonly detail: string }
+```
+
+Source: [`packages/jobs/jobs/src/types.ts:78`](../packages/jobs/jobs/src/types.ts)
 
 <a id="jobsettled--log-only"></a>
 
@@ -814,7 +876,7 @@ Source: [`packages/jobs/jobs/src/types.ts:59`](../packages/jobs/jobs/src/types.t
 'job/settled': JobSettledData
 ```
 
-Source: [`packages/jobs/jobs/src/types.ts:64`](../packages/jobs/jobs/src/types.ts)
+Source: [`packages/jobs/jobs/src/types.ts:68`](../packages/jobs/jobs/src/types.ts)
 
 ### `llm/*`
 
@@ -1738,6 +1800,22 @@ SHA-256: `17aae616ef020b8b9f011ec398ec935450fb06d3e2a0722c456f63aeaf5ff728`
 
 `"at"`
 
+<a id="persistence-type-sha256-5a0dbc9201539d27e882b41d1a9f241caedeecf54f055803bbd7d32110c9cb97"></a>
+
+### `"bash/execution-registered"`
+
+SHA-256: `5a0dbc9201539d27e882b41d1a9f241caedeecf54f055803bbd7d32110c9cb97`
+
+`"bash/execution-registered"`
+
+<a id="persistence-type-sha256-12bc455b11c9fdc9fe677c7269c5e9a88f56e3a0d3fd6eb88a9ec1534b2423fe"></a>
+
+### `"bash/execution-timeout"`
+
+SHA-256: `12bc455b11c9fdc9fe677c7269c5e9a88f56e3a0d3fd6eb88a9ec1534b2423fe`
+
+`"bash/execution-timeout"`
+
 <a id="persistence-type-sha256-1e346446e183ee76f48d7994c97ecb302bddc682abb60b8a10ea0bb26223a69c"></a>
 
 ### `"block"`
@@ -2432,6 +2510,14 @@ SHA-256: `176ce5997a00dc7dd4a4b473326679ed95aff24f229a77919033cdc6dc649dd0`
 
 `"job/callback-wake"`
 
+<a id="persistence-type-sha256-b49fce74ce937f32131596a8273dba071d48ff9351b61cd06edd205d66444c02"></a>
+
+### `"job/execution-timeout"`
+
+SHA-256: `b49fce74ce937f32131596a8273dba071d48ff9351b61cd06edd205d66444c02`
+
+`"job/execution-timeout"`
+
 <a id="persistence-type-sha256-24a8188c4d61b70a01af8cc576748765d36f132632ec55c0064f6fba482369fc"></a>
 
 ### `"job/registered"`
@@ -2439,6 +2525,14 @@ SHA-256: `176ce5997a00dc7dd4a4b473326679ed95aff24f229a77919033cdc6dc649dd0`
 SHA-256: `24a8188c4d61b70a01af8cc576748765d36f132632ec55c0064f6fba482369fc`
 
 `"job/registered"`
+
+<a id="persistence-type-sha256-f93f813b5269e01c62fc7525c0d2c91e930f8b7ebe75c4afdf5e1a3f5bddeb6e"></a>
+
+### `"job/resources-unconfirmed"`
+
+SHA-256: `f93f813b5269e01c62fc7525c0d2c91e930f8b7ebe75c4afdf5e1a3f5bddeb6e`
+
+`"job/resources-unconfirmed"`
 
 <a id="persistence-type-sha256-347de3380f2da308d0c74e08821f9e85559f55af4c5010795b110d00f7fc9dbd"></a>
 
@@ -4472,7 +4566,7 @@ One of:
 - `"followup"`
 - `"inject"`
 
-<a id="persistence-type-sha256-acd705a005523134148f4e3170d115b85db3d49ad5acbc5c3fa188f4c4d50f27"></a>
+<a id="persistence-type-sha256-6e0751ccd8ae2a8d0d84a0fa1ee5b7f3284c293ef1ec19a44b8a4f59fbd250a3"></a>
 
 <a id="persistence-type-jobcallbackeventdata"></a>
 
@@ -4480,14 +4574,14 @@ One of:
 
 ### `JobCallbackEventData`
 
-SHA-256: `acd705a005523134148f4e3170d115b85db3d49ad5acbc5c3fa188f4c4d50f27`
+SHA-256: `6e0751ccd8ae2a8d0d84a0fa1ee5b7f3284c293ef1ec19a44b8a4f59fbd250a3`
 
 Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:22`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 One of:
 
 - [`{ canceledAt, jobId, messageId, owner, … }`](#persistence-type-sha256-ed687be56e288b4e3caa7f3b64ffe0a6bd1401530860e223905ba6c95084abd3)
-- [`{ createdAt, deliveryMode, held?, inline, … }`](#persistence-type-sha256-1160f55d0b56f11ca154b18d9480e7130697b1c2d9150b8ae5450e7ff9197f8a)
+- [`{ createdAt, deliveryMode, held?, inline, … }`](#persistence-type-sha256-9db5b89c2b70570b73e8c119b99d058a45b24a3318ade96946718e3a423e18ff)
 
 <a id="persistence-type-sha256-555f4896fa504067f755c542d34919b4e4c9247baf540b69bfb11e92847f9209"></a>
 
@@ -4508,7 +4602,24 @@ Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:51`](../packages/j
 | `originalBytes` | required | `number` |
 | `producedBytes` | optional | `number` |
 
-<a id="persistence-type-sha256-e3056e0dda3a379e895386e368c3ce42131460ea65e410e1d091cca98a347305"></a>
+<a id="persistence-type-sha256-67562a615b6de8148d87c2ff1669248e291600bb134af3d1cb4a030b6d0c38c7"></a>
+
+<a id="persistence-type-jobexecutiontimeout"></a>
+
+<a id="persistence-type-packagesjobsjobssrcviewtsjobexecutiontimeout"></a>
+
+### `JobExecutionTimeout`
+
+SHA-256: `67562a615b6de8148d87c2ff1669248e291600bb134af3d1cb4a030b6d0c38c7`
+
+Sources: [`packages/jobs/jobs/src/view.ts:60`](../packages/jobs/jobs/src/view.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `stopConfirmed` | required | `boolean` |
+| `timeoutMs` | required | `number` |
+
+<a id="persistence-type-sha256-eeeab2e7264aa02770cc284875958736cbc943c9394c00c1c0a1c32fbf4b0210"></a>
 
 <a id="persistence-type-jobregistereddata"></a>
 
@@ -4516,12 +4627,13 @@ Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:51`](../packages/j
 
 ### `JobRegisteredData`
 
-SHA-256: `e3056e0dda3a379e895386e368c3ce42131460ea65e410e1d091cca98a347305`
+SHA-256: `eeeab2e7264aa02770cc284875958736cbc943c9394c00c1c0a1c32fbf4b0210`
 
 Sources: [`packages/jobs/jobs/src/types.ts:24`](../packages/jobs/jobs/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
+| `executionTimeoutMs` | optional | `number` |
 | `jobId` | required | `string` |
 | `kind` | required | `string` |
 | `label` | required | `string` |
@@ -4539,7 +4651,7 @@ Sources: [`packages/jobs/jobs/src/types.ts:24`](../packages/jobs/jobs/src/types.
 
 SHA-256: `750a2b129d67704df675c06823c20c80b65cbae89d5aaa914fd5a72e3df395b5`
 
-Sources: [`packages/jobs/jobs/src/types.ts:268`](../packages/jobs/jobs/src/types.ts)
+Sources: [`packages/jobs/jobs/src/types.ts:297`](../packages/jobs/jobs/src/types.ts)
 
 One of:
 
@@ -4547,7 +4659,7 @@ One of:
 - `"producer"`
 - `"teardown"`
 
-<a id="persistence-type-sha256-611d82d2dc50df706cf08a0fc04bc8eaf78083391fe6f10313de943e615dd2da"></a>
+<a id="persistence-type-sha256-89dd936ac48020fe6a1ea8893c7cfbe46a50a14748561ff555ccee38cb9df3f7"></a>
 
 <a id="persistence-type-jobsettleddata"></a>
 
@@ -4555,14 +4667,16 @@ One of:
 
 ### `JobSettledData`
 
-SHA-256: `611d82d2dc50df706cf08a0fc04bc8eaf78083391fe6f10313de943e615dd2da`
+SHA-256: `89dd936ac48020fe6a1ea8893c7cfbe46a50a14748561ff555ccee38cb9df3f7`
 
-Sources: [`packages/jobs/jobs/src/types.ts:40`](../packages/jobs/jobs/src/types.ts)
+Sources: [`packages/jobs/jobs/src/types.ts:42`](../packages/jobs/jobs/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
 | `cause` | required | [`JobSettleCause`](#persistence-type-sha256-750a2b129d67704df675c06823c20c80b65cbae89d5aaa914fd5a72e3df395b5) |
 | `detail` | optional | `string` |
+| `executionTimeout` | optional | [`JobExecutionTimeout`](#persistence-type-sha256-67562a615b6de8148d87c2ff1669248e291600bb134af3d1cb4a030b6d0c38c7) |
+| `executionTimeoutMs` | optional | `number` |
 | `finishedAt` | required | `number` |
 | `jobId` | required | `string` |
 | `kind` | required | `string` |
@@ -5253,7 +5367,7 @@ Sources: [`packages/core/tool-registry-ptc/src/types.ts:12`](../packages/core/to
 | `rootCallId` | required | `string` |
 | `subCallId` | required | `string` |
 
-<a id="persistence-type-sha256-e3631eaf48f6e5eacdcb89787b989b542b4e68a6b1f2339232561bba6cbb56b6"></a>
+<a id="persistence-type-sha256-62232d51489e3e16c3fc412e310d9476678cf7b294614d8023046faa1abd30d2"></a>
 
 <a id="persistence-type-packagesjobstool-jobssrcrendertspublicjobsnapshot"></a>
 
@@ -5261,13 +5375,14 @@ Sources: [`packages/core/tool-registry-ptc/src/types.ts:12`](../packages/core/to
 
 ### `PublicJobSnapshot`
 
-SHA-256: `e3631eaf48f6e5eacdcb89787b989b542b4e68a6b1f2339232561bba6cbb56b6`
+SHA-256: `62232d51489e3e16c3fc412e310d9476678cf7b294614d8023046faa1abd30d2`
 
 Sources: [`packages/jobs/tool-jobs/src/render.ts:12`](../packages/jobs/tool-jobs/src/render.ts)
 
 | Property | Presence | Type |
 |---|---|---|
 | `detail` | optional | `string` |
+| `executionTimeout` | optional | [`JobExecutionTimeout`](#persistence-type-sha256-67562a615b6de8148d87c2ff1669248e291600bb134af3d1cb4a030b6d0c38c7) |
 | `finishedAt` | optional | `number` |
 | `id` | required | `string` |
 | `kind` | required | `string` |
@@ -6741,18 +6856,18 @@ Sources: [`packages/deliverables/tool-present/src/types.ts:15`](../packages/deli
 | `files` | required | [`PresentedFile[]`](#persistence-type-sha256-1d9cb3caa96100b18b1911fa3ff8c751ef6992971a03c5f4d9aefc1a0004a345) |
 | `turn` | required | `number` |
 
-<a id="persistence-type-sha256-97dbca525577b05346e56f66a90bb0e2cbe8b1bef3d186aeff4d05ead6bba0da"></a>
+<a id="persistence-type-sha256-5749b15d2ca4b0588991a4b2629662e1906dbaf08f953ad4ced616824b337079"></a>
 
 ### `{ callId, job, jobId, messageId, … }`
 
-SHA-256: `97dbca525577b05346e56f66a90bb0e2cbe8b1bef3d186aeff4d05ead6bba0da`
+SHA-256: `5749b15d2ca4b0588991a4b2629662e1906dbaf08f953ad4ced616824b337079`
 
 Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:93`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
 | Property | Presence | Type |
 |---|---|---|
 | `callId` | required | `string` |
-| `job` | required | [`PublicJobSnapshot`](#persistence-type-sha256-e3631eaf48f6e5eacdcb89787b989b542b4e68a6b1f2339232561bba6cbb56b6) |
+| `job` | required | [`PublicJobSnapshot`](#persistence-type-sha256-62232d51489e3e16c3fc412e310d9476678cf7b294614d8023046faa1abd30d2) |
 | `jobId` | required | `string` |
 | `messageId` | required | `string` |
 | `owner` | required | `string` |
@@ -7061,11 +7176,11 @@ SHA-256: `792eb6cb1f6bed8331e25d90ebd3b84a5c2c3f0f346ac5f64c4fb1d077eb463b`
 | `order` | required | `number` |
 | `state` | required | `"active"` |
 
-<a id="persistence-type-sha256-1160f55d0b56f11ca154b18d9480e7130697b1c2d9150b8ae5450e7ff9197f8a"></a>
+<a id="persistence-type-sha256-9db5b89c2b70570b73e8c119b99d058a45b24a3318ade96946718e3a423e18ff"></a>
 
 ### `{ createdAt, deliveryMode, held?, inline, … }`
 
-SHA-256: `1160f55d0b56f11ca154b18d9480e7130697b1c2d9150b8ae5450e7ff9197f8a`
+SHA-256: `9db5b89c2b70570b73e8c119b99d058a45b24a3318ade96946718e3a423e18ff`
 
 Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:23`](../packages/jobs/tool-jobs/src/callback-projection.ts)
 
@@ -7075,7 +7190,7 @@ Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:23`](../packages/j
 | `deliveryMode` | required | [`JobCallbackDeliveryMode`](#persistence-type-sha256-d3405d36d79d210edf4a23a2a7acb0c1a995dfc1da5071ca3643bc4b2fc49fc6) |
 | `held` | optional | `string` |
 | `inline` | required | `boolean` |
-| `job` | optional | [`PublicJobSnapshot`](#persistence-type-sha256-e3631eaf48f6e5eacdcb89787b989b542b4e68a6b1f2339232561bba6cbb56b6) |
+| `job` | optional | [`PublicJobSnapshot`](#persistence-type-sha256-62232d51489e3e16c3fc412e310d9476678cf7b294614d8023046faa1abd30d2) |
 | `jobId` | required | `string` |
 | `message` | required | [`UserMessage`](#persistence-type-sha256-9a585d34fc25b403a6b1f6fa6d35cd135ace6ef8e4b79a30d9c4f9e8c0f1c44f) |
 | `outputLimitBytes` | optional | `number` |
@@ -7200,6 +7315,23 @@ Sources: [`packages/skill/tool-skill/src/index.ts:45`](../packages/skill/tool-sk
 SHA-256: `aba175fb20ffc71112c55efe70458ff5d7dbfb83501892b4ba8d077f0ea5d7ba`
 
 Array of [`{ description, name }`](#persistence-type-sha256-83079c8a3f733ac3fa603eefa0fbb4737ca4d8b69e7e2e7298b60f9ac4098693).
+
+<a id="persistence-type-sha256-e6065a8826ac219be83b3b631e8d38b977c6320ec59e5bf6a16cae827aa10a2a"></a>
+
+### `{ detail, executionTimeoutMs?, jobId, kind, … }`
+
+SHA-256: `e6065a8826ac219be83b3b631e8d38b977c6320ec59e5bf6a16cae827aa10a2a`
+
+| Property | Presence | Type |
+|---|---|---|
+| `detail` | required | `string` |
+| `executionTimeoutMs` | optional | `number` |
+| `jobId` | required | `string` |
+| `kind` | required | `string` |
+| `label` | required | `string` |
+| `owner` | required | `string` |
+| `startedAt` | required | `number` |
+| `toolCall` | optional | [`JobToolCall`](#persistence-type-sha256-39cf2d3ff8bac81c62d49ac2ba38a095b18e80f3ad700819fa1f650a4e60197f) |
 
 <a id="persistence-type-sha256-119abe2b9c0b2f46ecb31d82b9acba4d4b30e049f655e2475e8b4ae12d5a9e25"></a>
 
@@ -7341,6 +7473,23 @@ Sources: [`packages/core/agent/src/types.ts:113`](../packages/core/agent/src/typ
 |---|---|---|
 | `execution` | required | [`AgentExecution`](#persistence-type-sha256-0948f04bddba4cbc7f8a2451af183a81682d4af4ccaef91da4741b8ab80f6fc4) |
 
+<a id="persistence-type-sha256-76f8db29eaff3814645ec4d1e1df7a896fbc4f8a2f8ba81442883ffba782a60c"></a>
+
+### `{ executionTimeoutMs?, jobId, kind, label, … }`
+
+SHA-256: `76f8db29eaff3814645ec4d1e1df7a896fbc4f8a2f8ba81442883ffba782a60c`
+
+| Property | Presence | Type |
+|---|---|---|
+| `executionTimeoutMs` | optional | `number` |
+| `jobId` | required | `string` |
+| `kind` | required | `string` |
+| `label` | required | `string` |
+| `owner` | required | `string` |
+| `startedAt` | required | `number` |
+| `timeoutMs` | required | `number` |
+| `toolCall` | optional | [`JobToolCall`](#persistence-type-sha256-39cf2d3ff8bac81c62d49ac2ba38a095b18e80f3ad700819fa1f650a4e60197f) |
+
 <a id="persistence-type-sha256-8e31bb958e9b015e6f8407eaade32217068159e816f3cc99c3ad76eb889732e0"></a>
 
 ### `{ failure, kind: "aborted" }`
@@ -7366,6 +7515,31 @@ Sources: [`packages/llm/llm/src/types.ts:168`](../packages/llm/llm/src/types.ts)
 |---|---|---|
 | `failure` | required | [`LlmFailure`](#persistence-type-sha256-5f2117d1856a5ab43c28371faa978ebfaa48f8c7d734ea3fc94842210df83dca) |
 | `kind` | required | `"error"` |
+
+<a id="persistence-type-sha256-8b899c2195143976690f7d95b75f12e8172964be8b634a09f9007f9b46d8b29c"></a>
+
+### `{ fingerprint }`
+
+SHA-256: `8b899c2195143976690f7d95b75f12e8172964be8b634a09f9007f9b46d8b29c`
+
+Sources: [`packages/shell/tool-bash/src/execution-attempts.ts:22`](../packages/shell/tool-bash/src/execution-attempts.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `fingerprint` | required | `string` |
+
+<a id="persistence-type-sha256-fed925409977d1442cc1ef125052f2a1951c4b1358b8652498fb2b22f5574b79"></a>
+
+### `{ fingerprint, jobId }`
+
+SHA-256: `fed925409977d1442cc1ef125052f2a1951c4b1358b8652498fb2b22f5574b79`
+
+Sources: [`packages/shell/tool-bash/src/execution-attempts.ts:17`](../packages/shell/tool-bash/src/execution-attempts.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `fingerprint` | required | `string` |
+| `jobId` | required | `string` |
 
 <a id="persistence-type-sha256-ad0c38a0adb82a94c925456df41586d9b5f9202fca18593eae2213d4445b4585"></a>
 
@@ -7529,7 +7703,7 @@ Sources: [`packages/jobs/tool-jobs/src/callback-projection.ts:104`](../packages/
 
 SHA-256: `8c89b959ba74a20be823b591d7da45fa3d5620383bdf385e3732e023911569a2`
 
-Sources: [`packages/jobs/jobs/src/types.ts:66`](../packages/jobs/jobs/src/types.ts)
+Sources: [`packages/jobs/jobs/src/types.ts:80`](../packages/jobs/jobs/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9584,6 +9758,38 @@ SHA-256: `1033093edd0db80ff410e00830b523405e00bb0c7684948e531ff65095799625`
 | `time` | required | `number` |
 | `type` | required | `"assistant/message"` |
 
+<a id="persistence-type-sha256-80f06aedf175b383b02072459413973910ac17de3e8b013690dbde25922e8b58"></a>
+
+<a id="persistence-type-eventbashexecution-registered"></a>
+
+### `{ type: "bash/execution-registered" }`
+
+SHA-256: `80f06aedf175b383b02072459413973910ac17de3e8b013690dbde25922e8b58`
+
+| Property | Presence | Type |
+|---|---|---|
+| `data` | required | [`{ fingerprint, jobId }`](#persistence-type-sha256-fed925409977d1442cc1ef125052f2a1951c4b1358b8652498fb2b22f5574b79) |
+| `ignorable` | optional | `true` |
+| `seq` | required | `number` |
+| `time` | required | `number` |
+| `type` | required | `"bash/execution-registered"` |
+
+<a id="persistence-type-sha256-a7022706eb27f48141fe006645295f6e7d7d140a8a2f0d9e246940e453a2597e"></a>
+
+<a id="persistence-type-eventbashexecution-timeout"></a>
+
+### `{ type: "bash/execution-timeout" }`
+
+SHA-256: `a7022706eb27f48141fe006645295f6e7d7d140a8a2f0d9e246940e453a2597e`
+
+| Property | Presence | Type |
+|---|---|---|
+| `data` | required | [`{ fingerprint }`](#persistence-type-sha256-8b899c2195143976690f7d95b75f12e8172964be8b634a09f9007f9b46d8b29c) |
+| `ignorable` | optional | `true` |
+| `seq` | required | `number` |
+| `time` | required | `number` |
+| `type` | required | `"bash/execution-timeout"` |
+
 <a id="persistence-type-sha256-d4b739491689cc6bb13d07ffac1a32239875abda364c0d5edd8f74faf5e9c00d"></a>
 
 ### `{ type: "block-end" }`
@@ -9958,33 +10164,33 @@ SHA-256: `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e`
 | `time` | required | `number` |
 | `type` | required | `"image/offload"` |
 
-<a id="persistence-type-sha256-8869dbf4142a52dda1ae830dbcb7a663d8d80cbb6dd3fda19530acd7334391ad"></a>
+<a id="persistence-type-sha256-5274363173d06e6132bf8e7a89e141727a910340162bc6ef11446824b99976a8"></a>
 
 <a id="persistence-type-eventjobcallback"></a>
 
 ### `{ type: "job/callback" }`
 
-SHA-256: `8869dbf4142a52dda1ae830dbcb7a663d8d80cbb6dd3fda19530acd7334391ad`
+SHA-256: `5274363173d06e6132bf8e7a89e141727a910340162bc6ef11446824b99976a8`
 
 | Property | Presence | Type |
 |---|---|---|
-| `data` | required | [`JobCallbackEventData`](#persistence-type-sha256-acd705a005523134148f4e3170d115b85db3d49ad5acbc5c3fa188f4c4d50f27) |
+| `data` | required | [`JobCallbackEventData`](#persistence-type-sha256-6e0751ccd8ae2a8d0d84a0fa1ee5b7f3284c293ef1ec19a44b8a4f59fbd250a3) |
 | `ignorable` | optional | `true` |
 | `seq` | required | `number` |
 | `time` | required | `number` |
 | `type` | required | `"job/callback"` |
 
-<a id="persistence-type-sha256-34d5ee57dbbf69a6a891e67bfa1f734f5f05f4b19f8b6bbbc3d4be8e7acebf26"></a>
+<a id="persistence-type-sha256-f4be3c18889b3b6116580e18bd880a312232c9be59354b552e6f1d8ec40c04af"></a>
 
 <a id="persistence-type-eventjobcallback-collection"></a>
 
 ### `{ type: "job/callback-collection" }`
 
-SHA-256: `34d5ee57dbbf69a6a891e67bfa1f734f5f05f4b19f8b6bbbc3d4be8e7acebf26`
+SHA-256: `f4be3c18889b3b6116580e18bd880a312232c9be59354b552e6f1d8ec40c04af`
 
 | Property | Presence | Type |
 |---|---|---|
-| `data` | required | [`{ callId, job, jobId, messageId, … }`](#persistence-type-sha256-97dbca525577b05346e56f66a90bb0e2cbe8b1bef3d186aeff4d05ead6bba0da) |
+| `data` | required | [`{ callId, job, jobId, messageId, … }`](#persistence-type-sha256-5749b15d2ca4b0588991a4b2629662e1906dbaf08f953ad4ced616824b337079) |
 | `ignorable` | optional | `true` |
 | `seq` | required | `number` |
 | `time` | required | `number` |
@@ -10038,33 +10244,65 @@ SHA-256: `6da2e28a12b2945941a82ac805b0dd12251375f7cd61bf262146be3a9adaf466`
 | `time` | required | `number` |
 | `type` | required | `"job/callback-wake"` |
 
-<a id="persistence-type-sha256-f5520c1d261ca86ea03735799c311a0a9ede8babb588cf0a65422576d2ee0ad1"></a>
+<a id="persistence-type-sha256-48064fbc4a16f828d9082d896ab261fc6ffbff95198285489770dc27b067f019"></a>
+
+<a id="persistence-type-eventjobexecution-timeout"></a>
+
+### `{ type: "job/execution-timeout" }`
+
+SHA-256: `48064fbc4a16f828d9082d896ab261fc6ffbff95198285489770dc27b067f019`
+
+| Property | Presence | Type |
+|---|---|---|
+| `data` | required | [`{ executionTimeoutMs?, jobId, kind, label, … }`](#persistence-type-sha256-76f8db29eaff3814645ec4d1e1df7a896fbc4f8a2f8ba81442883ffba782a60c) |
+| `ignorable` | optional | `true` |
+| `seq` | required | `number` |
+| `time` | required | `number` |
+| `type` | required | `"job/execution-timeout"` |
+
+<a id="persistence-type-sha256-cb685a5443e3e748e74dab7686386b1063f24fc1e3f3609abc8ffec3e05d006d"></a>
 
 <a id="persistence-type-eventjobregistered"></a>
 
 ### `{ type: "job/registered" }`
 
-SHA-256: `f5520c1d261ca86ea03735799c311a0a9ede8babb588cf0a65422576d2ee0ad1`
+SHA-256: `cb685a5443e3e748e74dab7686386b1063f24fc1e3f3609abc8ffec3e05d006d`
 
 | Property | Presence | Type |
 |---|---|---|
-| `data` | required | [`JobRegisteredData`](#persistence-type-sha256-e3056e0dda3a379e895386e368c3ce42131460ea65e410e1d091cca98a347305) |
+| `data` | required | [`JobRegisteredData`](#persistence-type-sha256-eeeab2e7264aa02770cc284875958736cbc943c9394c00c1c0a1c32fbf4b0210) |
 | `ignorable` | optional | `true` |
 | `seq` | required | `number` |
 | `time` | required | `number` |
 | `type` | required | `"job/registered"` |
 
-<a id="persistence-type-sha256-edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf"></a>
+<a id="persistence-type-sha256-c026d12b8635491eb5ab4d071d5a9b2a46e2b80d7111696915ac0d77d7333dfc"></a>
+
+<a id="persistence-type-eventjobresources-unconfirmed"></a>
+
+### `{ type: "job/resources-unconfirmed" }`
+
+SHA-256: `c026d12b8635491eb5ab4d071d5a9b2a46e2b80d7111696915ac0d77d7333dfc`
+
+| Property | Presence | Type |
+|---|---|---|
+| `data` | required | [`{ detail, executionTimeoutMs?, jobId, kind, … }`](#persistence-type-sha256-e6065a8826ac219be83b3b631e8d38b977c6320ec59e5bf6a16cae827aa10a2a) |
+| `ignorable` | optional | `true` |
+| `seq` | required | `number` |
+| `time` | required | `number` |
+| `type` | required | `"job/resources-unconfirmed"` |
+
+<a id="persistence-type-sha256-c01e9dddba6328bd01786a6ba2f0affb4db119ba9592d7ca353f10dd5b9c0e98"></a>
 
 <a id="persistence-type-eventjobsettled"></a>
 
 ### `{ type: "job/settled" }`
 
-SHA-256: `edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf`
+SHA-256: `c01e9dddba6328bd01786a6ba2f0affb4db119ba9592d7ca353f10dd5b9c0e98`
 
 | Property | Presence | Type |
 |---|---|---|
-| `data` | required | [`JobSettledData`](#persistence-type-sha256-611d82d2dc50df706cf08a0fc04bc8eaf78083391fe6f10313de943e615dd2da) |
+| `data` | required | [`JobSettledData`](#persistence-type-sha256-89dd936ac48020fe6a1ea8893c7cfbe46a50a14748561ff555ccee38cb9df3f7) |
 | `ignorable` | optional | `true` |
 | `seq` | required | `number` |
 | `time` | required | `number` |

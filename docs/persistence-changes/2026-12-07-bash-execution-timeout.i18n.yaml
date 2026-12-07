@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-07-bash-execution-timeout.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-07-bash-execution-timeout.md
+/:
+  en: b351dc17ccc9af79
+  zh: 3685954e1c69667e
+/2026-12-07-bash-execution-timeout:
+  en: a38ec466909106c4
+  zh: 64e6bbd8838b0e4c
+/2026-12-07-bash-execution-timeout/summary:
+  en: 75f757b74468665b
+  zh: ce5db83063496b92
+/2026-12-07-bash-execution-timeout/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-07-bash-execution-timeout/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-07-bash-execution-timeout/compatibility:
+  en: 15643b8d90e16636
+  zh: c74a56f482b5e2b6
+/2026-12-07-bash-execution-timeout/verification:
+  en: 80a4681471f22755
+  zh: 2b35b4c2d8a78a98
+/2026-12-07-bash-execution-timeout/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

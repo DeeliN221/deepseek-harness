@@ -39,7 +39,7 @@ function recordingBash(run: (spec: ShellExecSpec) => Promise<ShellRunResult>): {
         status: 'completed',
         exitCode: 0,
         signal: null,
-        done: Promise.resolve(),
+        done: Promise.resolve(), waitForExit: () => Promise.resolve(),
         readOutput: () => ({ delta: '', lossy: false }),
         observed: { stdout: reader, stderr: reader },
         kill: () => false,

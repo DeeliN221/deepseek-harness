@@ -69,6 +69,8 @@ if (result.timedOut) console.log('timed out after', result.timeoutMs)
 
 以 `onExpiry: 'none'` 解析并等待 `execute` 返回句柄即可在后台运行命令；不布置任何 deadline。取消或准备失败会在发布句柄前拒绝调用。`readOutput()` 把流增量合并为一次消费式读取，并在 `[stderr]` 分段下标记 stderr；`kill()` 终止提供方管理的 range；`done` 在直接命令关闭时结算且绝不 reject。job id、所有权、轮询与通知属于通用 `ctx.jobs` 运行时，工具层会把句柄注册进去。
 
+使用 `waitForExit()` 等待直接命令完成及 subprocess 提供方受管进程范围已空的确认；观察失败时会拒绝，不会确认释放。仅有 `done` 只报告直接命令结算。任务生产方必须保留无法确认释放的工作。通过 `onExpiry: none` 关闭执行器期限，不会关闭 [`dsh-tool-bash`](../tool-bash/README.zh.md) 等消费方提供的总期限。
+
 <a id="adjusting-budgets-at-runtime"></a>
 ### 运行时调整预算
 

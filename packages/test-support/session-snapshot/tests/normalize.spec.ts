@@ -561,6 +561,8 @@ describe('normalizeSessionLog', () => {
       { type: 'job/settled', data: null },
       { type: 'job/settled', data: 'invalid fixture remains invalid' },
       { type: 'tool/result', data: { startedAt: 300, finishedAt: 400 } },
+      { type: 'job/execution-timeout', data: { startedAt: 100, timeoutMs: 600000 } },
+      { type: 'job/resources-unconfirmed', data: { startedAt: 100, detail: 'still unknown' } },
     ].map(value => typeof value === 'string' ? value : JSON.stringify(value)).join('\n') + '\n'
     const normalized = normalizeSessionLog(input, ctx).trim().split('\n')
       .map(line => JSON.parse(line) as { data?: unknown })
@@ -570,6 +572,8 @@ describe('normalizeSessionLog', () => {
     expect(normalized[4]?.data).toBeNull()
     expect(normalized[5]?.data).toBe('invalid fixture remains invalid')
     expect(normalized[6]?.data).toEqual({ startedAt: 300, finishedAt: 400 })
+    expect(normalized[7]?.data).toEqual({ startedAt: 0, timeoutMs: 600000 })
+    expect(normalized[8]?.data).toEqual({ startedAt: 0, detail: 'still unknown' })
   })
 
   it('normalizes subagent catalog child creation clocks', () => {

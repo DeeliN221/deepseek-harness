@@ -41,11 +41,13 @@ console.log(result.exitCode, result.stdout.text)
 
 Resolve the request with `onExpiry: 'none'` and await `execute` for the prepared handle: no deadline is armed, and the process runs until killed or finished. Read output incrementally with `readOutput()` — consecutive reads never repeat output, and lossy reads point at full-stream spill files. Terminate the provider-managed range with `kill()` (returns `false` once the direct command has finished) and await `done` for direct-command settlement. Job ids, ownership, polling, and notices belong to the generic `ctx.jobs` runtime, where the tool layer registers the handle. `ShellProcess.observed` exposes non-consuming offset readers over the same captured streams — for observers independent of the consuming cursor, such as the job registry's pull sources — including the `spawn failed: …` note a rejected spawn leaves on stderr.
 
+`ShellProcess.waitForExit(): Promise<void>` confirms direct completion and an empty provider-managed range; it rejects if range observation fails. `done` alone does not confirm descendant release. A producer that owns resource accounting must await both and retain unconfirmed work when range observation fails. Platform containment limits still apply, including escaped descendants on fallback hosts.
+
 ### Deadlines and bounded waits
 
 The deadline includes asynchronous preparation. Expiry before a process starts returns a settled handle whose result is `timedOut: true`, with empty output. Cancellation or preparation failure rejects `execute` before publication; late preparation cannot spawn a process.
 
-The seam has two expiry policies and no hand-over protocol. `'kill'` stops the command at the deadline and classifies the result `timedOut`; `'none'` arms no deadline, so only the caller's signal and `kill()` stop the command. A caller that wants to wait only for a while runs the command under `'none'` and bounds its own wait: the handle stays valid after the caller stops waiting, and nothing changes hands at that moment. The `bash`/`pwsh` tools do exactly this — with a job registry composed they register every command with `ctx.jobs` as it starts and wait on the job, so a foreground command that outlives its timeout simply keeps running as the job it already was.
+The seam has two expiry policies and no hand-over protocol. `'kill'` stops the command at the deadline and classifies the result `timedOut`; `'none'` arms no deadline, so only the caller's signal and `kill()` stop the command. A caller that wants to wait only for a while runs the command under `'none'` and bounds its own wait: the handle stays valid after the caller stops waiting, and nothing changes hands at that moment. The `bash`/`pwsh` tools do exactly this — with a job registry composed they register every command with `ctx.jobs` as it starts and wait on the job, so a foreground command that outlives its timeout simply keeps running as the job it already was. The Bash consumer separately supplies the registry with a total execution deadline; `onExpiry: none` disables only the executor timer.
 
 ### Requests and resolved specs
 
@@ -133,7 +135,7 @@ No direct invalidation; the named consumer owns any request-prefix changes.
 These limits define what the seam does not provide. They are current package constraints, not a roadmap.
 
 - **No interactive-input vocabulary** — `stdin` is written once at spawn and closed; the seam has no channel to feed a running task and no PTY session concept.
-- **Foreground timeouts are always executor-owned** — a caller-owned-deadline mode on the seam is explicitly deferred by the [tool-call timeout-policy note](../../../.agents/notes/implemented/architecture/2026-07-07-tool-call-timeout-policy.md).
+- **Deadline ownership depends on the consumer** — `onExpiry: none` arms no executor deadline. A consumer retaining execution must own cancellation and resource-release confirmation; the Bash tool supplies a separate total deadline through the job runtime.
 
 <a id="dev-note"></a>
 ### Dev Note

@@ -36,7 +36,7 @@ function output(overrides: Partial<ShellRunResult> = {}): ShellRunResult {
 function execution(result: () => Promise<ShellRunResult>): ShellExecution {
   const reader = { readFrom: (from: number) => ({ text: '', nextOffset: from, lossy: false }) }
   return {
-    status: 'completed', exitCode: 0, signal: null, done: Promise.resolve(),
+    status: 'completed', exitCode: 0, signal: null, done: Promise.resolve(), waitForExit: () => Promise.resolve(),
     observed: { stdout: reader, stderr: reader },
     readOutput: () => ({ delta: '', lossy: false }), kill: () => false, result,
   }

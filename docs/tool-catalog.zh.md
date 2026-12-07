@@ -934,7 +934,7 @@ PTC 根注册表只向模型公开 run_code，并在生成的 TypeScript SDK 中
     },
     "timeoutMs": {
       "type": "number",
-      "description": "Timeout in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed."
+      "description": "Foreground wait in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed. The same job retains its original total execution limit."
     },
     "workdir": {
       "type": "string",
@@ -942,7 +942,7 @@ PTC 根注册表只向模型公开 run_code，并在生成的 TypeScript SDK 中
     },
     "run_in_background": {
       "type": "boolean",
-      "description": "Run in the background and return a job id immediately (collect with job_output, stop with job_kill). No timeout applies."
+      "description": "Run in the background and return a job id immediately (collect with job_output, stop with job_kill). Total execution, including preparation and any foreground wait, is limited to 600000ms; promotion does not reset it."
     }
   },
   "required": [

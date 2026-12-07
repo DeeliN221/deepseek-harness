@@ -56,6 +56,14 @@ export interface JobChunk {
   readonly gapBefore?: true
 }
 
+/** Execution deadline facts, independent of the producer's terminal status. */
+export interface JobExecutionTimeout {
+  /** Total wall-clock budget that expired, in milliseconds. */
+  readonly timeoutMs: number
+  /** True only after the producer confirmed that its execution resources were released. */
+  readonly stopConfirmed: boolean
+}
+
 /**
  * Read-only projection of one job — a fresh object per call, never live
  * registry state. The model tools, the browser roster, and the observation
@@ -84,7 +92,9 @@ export interface JobView {
   readonly detail?: string
   /** Exit code of the process the job ran, once settled, for a producer that reports one. */
   readonly exitCode?: number
-  /** Epoch ms when the job was registered. */
+  /** Latched execution deadline facts; absent when no execution deadline expired. */
+  readonly executionTimeout?: JobExecutionTimeout
+  /** Epoch ms when the producer starter was invoked. */
   readonly startedAt: number
   /** Epoch ms when the job settled; absent while live. */
   readonly finishedAt?: number

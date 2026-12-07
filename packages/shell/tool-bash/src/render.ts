@@ -51,7 +51,10 @@ export function renderResult(
     }
   }
   // A command may trap SIGTERM and exit 0 after timeout; still report interruption.
-  if (result.timedOut) markers.push(`[timed out after ${result.timeoutMs}ms]`)
+  if (result.timedOut) {
+    markers.push(`[timed out after ${result.timeoutMs}ms]`)
+    markers.push('[Use partial results to narrow the scope, split the work, or choose another method; do not repeat the same command unchanged.]')
+  }
   // A kill from outside the call (the human stopping its job) is not a
   // command failure: the reason tells the model not to retry.
   if (result.stopped !== undefined) markers.push(`[stopped: ${result.stopped}]`)

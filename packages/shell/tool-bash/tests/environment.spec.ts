@@ -37,6 +37,7 @@ import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
 import * as ToolBash from '@deepseek-ai/dsh-tool-bash'
+import { environmentBashRunners } from '../src/environment.ts'
 
 /** The facts a daemon gives a run's code when no runner confines it. */
 const unconfinedSandbox: EnvironmentSandbox = {
@@ -334,7 +335,7 @@ describe.each(['in process', 'through a daemon'] as const)('environment bash %s'
     ctx = await setup(registry)
     const result = await callInEnvironment(ctx, { command: 'echo partial; sleep 1; touch late', timeoutMs: 200 }, dir)
     expect(result.isError).toBe(false)
-    expect(text(result)).toBe('[output truncated; full output: (unavailable)]\n[timed out after 200ms]\n[exit code: null]')
+    expect(text(result)).toBe('[output truncated; full output: (unavailable)]\n[timed out after 200ms]\n[Use partial results to narrow the scope, split the work, or choose another method; do not repeat the same command unchanged.]\n[exit code: null]')
     expect(result.value).toMatchObject({ cwd: dir, timedOut: true, exitCode: null })
     await sleep(1500)
     await expect(stat(path.join(dir, 'late'))).rejects.toMatchObject({ code: 'ENOENT' })
@@ -439,6 +440,24 @@ describe('environment bash', () => {
 })
 
 describe('environment background bash', () => {
+  it('stops at the target execution deadline without receiving a host cancellation', async () => {
+    ctx = await setup('through a daemon')
+    const append = vi.fn()
+    let runner!: ReturnType<typeof environmentBashRunners>
+    await ctx.plugin((scoped) => { runner = environmentBashRunners(scoped, []) })
+    const hooks = runner.start({ id: buildHost, cwd: dir }, {
+      command: 'echo $$ > target-pid; exec sleep 30', workdir: undefined, maxBytes: 1024,
+      sandboxPolicy: undefined, executionTimeoutMs: 1000,
+    }).run({ id: brandString<JobId>('target-timeout'), append, updateProgress: () => {} })
+    const [pid] = await processIds(path.join(dir, 'target-pid'))
+    expect(exists(-pid!)).toBe(true)
+    // This calls the producer directly: no registry execution timer or host cancel is armed.
+    await expect(hooks.done).resolves.toMatchObject({
+      status: 'killed', executionTimeout: { timeoutMs: 1000, stopConfirmed: true },
+    })
+    expect(exists(-pid!)).toBe(false)
+  })
+
   it('returns a job id at once, then the output and exit status once the command exits', async () => {
     ctx = await setup('through a daemon', { jobs: true })
     const command = 'until [ -e go ]; do sleep 0.02; done; echo value-42; echo warn >&2; exit 7'
@@ -478,8 +497,12 @@ describe('environment background bash', () => {
     await processIds(path.join(dir, 'pids'))
     await callJobs(ctx, 'job_kill', { job_id: jobId })
     cuts.get(buildHost)!()
-    expect(await settledOutput(ctx, jobId)).toMatch(new RegExp(
-      '^\\(no new output\\)\\n\\[status: failed, the connection to environment "build-host" ended before it confirmed that the command stopped, '
+    await vi.waitFor(() => {
+      expect(ctx!.jobs.get(jobId).status).toBe('stopping')
+      expect(ctx!.jobs.get(jobId).detail).toContain('the connection to environment')
+    })
+    expect(text(await callJobs(ctx, 'job_output', { job_id: jobId }))).toMatch(new RegExp(
+      '^\\(no new output\\)\\n\\[status: stopping, the connection to environment "build-host" ended before it confirmed that the command stopped, '
       + 'so whether the command still runs there is unknown: .*the network to the daemon went down\\]$',
     ))
   })
@@ -489,8 +512,12 @@ describe('environment background bash', () => {
     const jobId = await startInEnvironment(ctx, 'echo $$ > pids; sleep 30')
     await processIds(path.join(dir, 'pids'))
     cuts.get(buildHost)!()
-    expect(await settledOutput(ctx, jobId)).toMatch(new RegExp(
-      '^\\(no new output\\)\\n\\[status: failed, the connection to environment "build-host" ended before the command finished, '
+    await vi.waitFor(() => {
+      expect(ctx!.jobs.get(jobId).status).toBe('stopping')
+      expect(ctx!.jobs.get(jobId).detail).toContain('the connection to environment')
+    })
+    expect(text(await callJobs(ctx, 'job_output', { job_id: jobId }))).toMatch(new RegExp(
+      '^\\(no new output\\)\\n\\[status: stopping, the connection to environment "build-host" ended before the command finished, '
       + 'so whether the command still runs there is unknown: .*the network to the daemon went down\\]$',
     ))
   })

@@ -53,6 +53,9 @@ export const ENVIRONMENT_PROTOCOL_UNSUPPORTED = 'ENVIRONMENT_PROTOCOL_UNSUPPORTE
  */
 export const ENVIRONMENT_DAEMON_UPGRADE_REQUIRED = 'ENVIRONMENT_DAEMON_UPGRADE_REQUIRED'
 
+/** Run cleanup could not confirm that its managed process groups stopped. */
+export const ENVIRONMENT_RESOURCES_UNCONFIRMED = 'ENVIRONMENT_RESOURCES_UNCONFIRMED'
+
 /** What a daemon reports about itself: the facts a refusal names, beside the version its artifact banner carries. */
 export interface EnvironmentDaemonIdentity {
   /** Version of the package whose artifact the daemon runs. */

@@ -362,7 +362,8 @@ export function normalizeSessionLog(
   let nextJobToken = 1
   if (identityMode === 'legacy') {
     for (const record of parsed) {
-      if ((record.type !== 'job/registered' && record.type !== 'job/settled')
+      if ((record.type !== 'job/registered' && record.type !== 'job/settled'
+        && record.type !== 'job/execution-timeout' && record.type !== 'job/resources-unconfirmed')
         || record.data === null || typeof record.data !== 'object') continue
       const id = (record.data as Record<string, unknown>).jobId
       if (typeof id !== 'string' || (id.search(UUID_RE) < 0 && !SHORT_JOB_ID_RE.test(id)) || jobTokens.has(id)) continue
@@ -415,7 +416,8 @@ export function normalizeSessionLog(
     }
     normalizeFeedbackClocks(record)
     normalizeTimelineClocks(record)
-    if ((record.type === 'job/registered' || record.type === 'job/settled')
+    if ((record.type === 'job/registered' || record.type === 'job/settled'
+      || record.type === 'job/execution-timeout' || record.type === 'job/resources-unconfirmed')
       && record.data !== null && typeof record.data === 'object') {
       const data = record.data as Record<string, unknown>
       if ('startedAt' in data) data.startedAt = 0

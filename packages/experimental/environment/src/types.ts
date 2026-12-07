@@ -179,7 +179,7 @@ export interface EnvironmentContext<H extends EnvironmentHandlers = Record<never
   readonly ripgrep?: string
   /** This run's sandbox policy, read-only; a run cannot widen it. */
   readonly sandbox: EnvironmentSandbox
-  /** Aborts when the host cancels the run or the connection closes. */
+  /** Aborts when the host cancels, the connection closes, or the function finishes. */
   readonly signal: AbortSignal
   /** Bounds of this connection, the registry's {@link EnvironmentLimits}. */
   readonly limits: EnvironmentLimits
@@ -187,7 +187,9 @@ export interface EnvironmentContext<H extends EnvironmentHandlers = Record<never
    * Run one program on the daemon machine without a shell, reading its output until it exits. Each stream keeps
    * its last `floor((limits.maxMessageBytes - 4096) / 4)` bytes, so a result that returns both streams fits one
    * message; earlier bytes are discarded and the stream's truncation flag is set. The run's result must also fit
-   * that limit. Only the run's cancellation or end, or the connection closing, ends the process early.
+   * that limit. Only the run's cancellation or end, or the connection closing, ends the direct process early.
+   * Direct exit also stops surviving members of its process group before returning; escaped descendants are outside
+   * that range. Cleanup failure rejects the run as an unknown outcome even if its function catches the exec error.
    * @param argv - program and arguments.
    * @param options - working directory and complete standard input; without `input`, standard input is the null
    * device.

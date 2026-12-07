@@ -15,7 +15,7 @@ import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import { EnvironmentError, SANDBOX_UNAVAILABLE } from './errors.ts'
 import { EnvironmentHandle } from './handle.ts'
 import {
-  asError, definitionHash, ENVIRONMENT_PROTOCOL_UNSUPPORTED,
+  asError, definitionHash, ENVIRONMENT_PROTOCOL_UNSUPPORTED, ENVIRONMENT_RESOURCES_UNCONFIRMED,
   ENVIRONMENT_PROTOCOL_VERSION, ENVIRONMENT_REQUIRED_CAPABILITIES, MIN_LIMIT_BYTES, RemoteRequestError, RpcNotSentError,
   RpcPeer, missingCapabilities, protocolUnsupportedMessage,
   type RunDefinition,
@@ -52,8 +52,8 @@ export interface Config {
   /**
    * Time the daemon has to answer a cancelled run before the connection closes and the next run reconnects. The daemon
    * terminates the worker thread of a run that has not stopped within half of it, and answers only once the run's
-   * `exec` process groups have ended, which takes up to `killGraceMs` while a command still runs; below `killGraceMs`
-   * the connection closes before such a run's answer arrives, and the run is reported as an unknown outcome.
+   * `exec` process groups have ended. Cleanup allows `killGraceMs` after TERM and again after KILL; an unconfirmed
+   * release or a connection that closes before the answer reports an unknown outcome.
    */
   cancelGraceMs: number
   /** Time between SIGTERM and SIGKILL for the process groups of a run's remaining `exec` calls. */
@@ -115,7 +115,7 @@ export type EnvironmentRunner<A extends EnvironmentValue, T> = (handle: Environm
   readonly signal: AbortSignal
   /**
    * After `signal` aborts, wait for the daemon to report the run stopped instead of rejecting at once. The call then
-   * rejects with `ENVIRONMENT_RUN_STOPPED` once every process the run started has ended, resolves with the result when
+   * rejects with `ENVIRONMENT_RUN_STOPPED` once the run's managed process ranges have stopped, resolves with the result when
    * the run finished before the cancellation reached it, and rejects with `ENVIRONMENT_OUTCOME_UNKNOWN` when the
    * connection ends before the daemon answers; the registry ends it when the daemon has not answered within
    * `cancelGraceMs`. A cancellation before the run was sent, while connecting or before its request left, also rejects
@@ -433,6 +433,11 @@ export class EnvironmentRegistry extends Service {
     } catch (error) {
       /* v8 ignore next -- needs the channel to end between the handshake reply and the run request. */
       if (error instanceof RpcNotSentError) throw new ConnectionLostError(error.message, { cause: error })
+      if (error instanceof RemoteRequestError && error.code === ENVIRONMENT_RESOURCES_UNCONFIRMED) {
+        throw new EnvironmentError(error.message, 'ENVIRONMENT_OUTCOME_UNKNOWN', {
+          cause: error, remote: { name: error.name, message: error.message, code: error.code },
+        })
+      }
       if (awaitStop && options.signal.aborted) throw await this.stopFailure(connection, handle, error)
       if (options.signal.aborted || error === this.disposal) throw error
       if (error instanceof RemoteRequestError) {
@@ -464,8 +469,8 @@ export class EnvironmentRegistry extends Service {
    * @param connection - the connection the run used.
    * @param handle - the environment the run targeted.
    * @param error - what ended the run request.
-   * @returns `ENVIRONMENT_RUN_STOPPED` when the daemon answered, which it does only once every process the run started
-   * has ended, or when the request was never sent; `ENVIRONMENT_OUTCOME_UNKNOWN` when the connection closed first.
+   * @returns `ENVIRONMENT_RUN_STOPPED` when the daemon answered, which it does only once the run's managed process ranges
+   * have stopped, or when the request was never sent; `ENVIRONMENT_OUTCOME_UNKNOWN` when the connection closed first.
    */
   private async stopFailure(connection: Connection, handle: EnvironmentHandle, error: unknown): Promise<EnvironmentError> {
     if (error instanceof RemoteRequestError) return runStopped(handle, true, error)
@@ -643,7 +648,7 @@ function unreachable(error: unknown): EnvironmentError {
  */
 function runStopped(handle: EnvironmentHandle, answered: boolean, cause: unknown): EnvironmentError {
   const message = answered
-    ? `Environment "${handle}" stopped the cancelled run; every process it started has ended`
+    ? `Environment "${handle}" stopped the cancelled run; its managed process ranges have stopped`
     : `The run was cancelled before it was sent to environment "${handle}"; nothing ran there`
   return new EnvironmentError(message, 'ENVIRONMENT_RUN_STOPPED', { cause })
 }

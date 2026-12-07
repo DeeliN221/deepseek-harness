@@ -1,0 +1,11 @@
+version: 1
+scenario: bash-execution-timeout
+profile: headless
+composition: bash-execution-timeout
+recording: authored
+header:
+  class: default
+  pin: true
+replay:
+  override: true
+platform: posix

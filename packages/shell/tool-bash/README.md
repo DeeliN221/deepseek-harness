@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-tool-bash` runs Bash commands and returns stdout, stderr, and exit markers. Each call uses a fresh shell; cwd, variables, and functions do not persist. With a job registry composed, every command is a job from its start: `run_in_background` returns the id at once, a foreground command that outlives its timeout returns the same id, and `job_output`/`job_kill` collect and stop it. Commands receive the managed `DSH_*` environment; sandbox denials can be retried once with wider `sandbox_permissions`, a `justification`, and user approval. Nonzero exits are results for the agent to interpret. Mount an executor such as `dsh-bash-local` or `dsh-bash-sandbox` with `dsh-shell-env`.
+`dsh-tool-bash` runs commands in fresh Bash shells and returns bounded output. With the job runtime, foreground waits can promote to background jobs without restarting execution; explicit background calls return an id immediately. A configurable total execution deadline covers preparation and running time, with a default of 600 seconds. Expiry requests a stop and reports partial results; unconfirmed release remains visible. Persistent recovery limits stop repeated timed-out commands. Commands receive managed `DSH_*` variables, and sandbox escalation requires approval. Mount an executor, `dsh-shell-env`, and Session projections.
 
 ## Table of Contents
 
@@ -27,11 +27,11 @@ English | [中文](README.zh.md)
 
 New commands start in the Session's current working directory. Relative `workdir` values resolve from that directory; per-call overrides and background jobs do not change it.
 
-Load this plugin in any composition where the agent should run bash commands: it registers the `bash` tool once an executor provider and the `dsh-shell-env` registry are mounted, and stays pending until the `tools`, `shell`, `systemPrompt`, and `shellEnv` services exist.
+Load this plugin in any composition where the agent should run bash commands: it registers the `bash` tool once an executor provider and the `dsh-shell-env` registry are mounted, and stays pending until the `tools`, `shell`, `systemPrompt`, `shellEnv`, `workingDirectory`, and required `sessionProjections` services exist.
 
 ### Minimal configuration
 
-The common path is an executor provider, the environment registry, and this tool; add the job runtime when the agent may run commands in the background.
+On a harness base providing tools, working-directory services, and Session projections, mount an executor provider, the environment registry, and this tool; add the job runtime for background execution.
 
 ```yaml
 - name: '@deepseek-ai/dsh-bash-local'
@@ -43,27 +43,34 @@ The common path is an executor provider, the environment registry, and this tool
 - name: '@deepseek-ai/dsh-tool-jobs'
 ```
 
-The config fields govern the background surface.
+The config fields govern background execution, total wall-clock limits, and timeout recovery.
 
 | Field | Default | Meaning |
 |---|---|---|
 | `enableRunInBackground` | `true` | Expose `run_in_background` while a job registry is composed; when `false`, forced background calls are rejected |
-| `promoteOnTimeout` | `true` | Keep a foreground command that reaches its timeout running as its background job instead of killing it |
+| `promoteOnTimeout` | `true` | Keep a local foreground command running as its background job after the wait expires, within the total execution budget |
+| `executionTimeoutMs` | `600,000` | Total execution wall-clock budget including preparation and foreground waiting; positive integer at most 2147483647 ms |
+| `maxTimeoutsPerCommand` | `1` | Timeouts allowed for the same command, directory, and environment per admitted user request |
+| `maxTimeoutsPerRequest` | `3` | Total Bash execution deadline expiries and foreground timeout results allowed per admitted user request |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-bash) is the exhaustive source for every accepted field and its JSDoc; the generated [tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-tool-bash) carries the full argument schema.
 
 ### Running a command
 
-The tool executes `bash -c <command>` and returns the combined output. Commands run in a fresh shell every call, so state never persists — pass `workdir` instead of `cd`. A non-zero exit is reported as `[exit code: N]` for the agent to interpret, not surfaced as a tool error. A `description` in active voice (5–10 words) labels the call in the UI; the schema lists it before `command` and asks the model to emit it first, without enforcing JSON member order. `timeoutMs` overrides the executor's default and cap. Output beyond the executor's stream caps is truncated to its tail, with the full output saved to a spill file whose path is reported. The description tells the agent to verify the resolved absolute target path before any delete or move and to guard variables in such paths with `${VAR:?}`.
+The tool executes `bash -c <command>` and returns the combined output. Commands run in a fresh shell every call, so state never persists — pass `workdir` instead of `cd`. A non-zero exit is reported as `[exit code: N]` for the agent to interpret, not surfaced as a tool error. A `description` in active voice (5–10 words) labels the call in the UI; the schema lists it before `command` and asks the model to emit it first, without enforcing JSON member order. `timeoutMs` overrides the executor's foreground wait default within its cap; it cannot extend the deployment's `executionTimeoutMs`. Output beyond the executor's stream caps is truncated to its tail, with the full output saved to a spill file whose path is reported. The description tells the agent to verify the resolved absolute target path before any delete or move and to guard variables in such paths with `${VAR:?}`.
 
 <a id="running-long-commands-in-the-background"></a>
 ### Running long commands in the background
 
-Passing `run_in_background: true` admits a job and returns its id immediately; confinement preparation may still be pending, and no background execution timeout applies. Output is empty until the process is available. Job cancellation aborts preparation and stops any process that arrives afterward; startup failure settles the admitted job as failed. The agent reads its output with `job_output` (non-blocking unless `wait: true`), lists jobs with `job_list`, and stops it with `job_kill`; a finished job notifies the owning agent in-session. Background support needs the generic job runtime (`dsh-jobs-local`) and its control tools (`dsh-tool-jobs`) mounted. The background job hands the run's non-consuming `observed` readers to the job registry as pull sources; the registry pumps them into the job's output ring at its own cadence (`pumpPollMs` on `dsh-jobs-local`), so the Web client streams live output and the model's `job_output` reads consume the same bytes through a separate cursor. A reader that throws is logged once and its stream stops; the job runs on to its own settlement. The ring is a best-effort live preview: stdout and stderr are copied per poll round, so writes the two streams made inside one poll window appear stdout first rather than in write order.
+Passing `run_in_background: true` admits a job and returns its id immediately; confinement preparation may still be pending, and the total `executionTimeoutMs` budget is already running. Output is empty until the process is available. Job cancellation aborts preparation and stops any process that arrives afterward; startup failure settles the admitted job as failed. The agent reads its output with `job_output` (non-blocking unless `wait: true`), lists jobs with `job_list`, and stops it with `job_kill`; a finished job notifies the owning agent in-session. Background support needs the generic job runtime (`dsh-jobs-local`) and its control tools (`dsh-tool-jobs`) mounted. The background job hands the run's non-consuming `observed` readers to the job registry as pull sources; the registry pumps them into the job's output ring at its own cadence (`pumpPollMs` on `dsh-jobs-local`), so the Web client streams live output and the model's `job_output` reads consume the same bytes through a separate cursor. A reader that throws is logged once and its stream stops; the job runs on to its own settlement. The ring is a best-effort live preview: stdout and stderr are copied per poll round, so writes the two streams made inside one poll window appear stdout first rather than in write order.
 
 ### Foreground commands as jobs
 
 With a job registry composed, a foreground command is registered with `ctx.jobs` at its start and the call waits on that job: the command is listed, streams through `job.list` and `job.follow`, and can be stopped from the Web task list for as long as it runs. A command that finishes within the timeout returns the ordinary foreground result and its job record leaves the registry with it, so the model never sees an id. A command that outlives the timeout keeps running as the job it already was, and the call returns `[still running after <timeoutMs>ms; moved to background job <id>]`, seeded with one consuming read of the output so far — `job_output` continues exactly after it. A kill from outside the call (the human stopping the job) settles the foreground result with `[stopped: <reason>]` ahead of the signal marker, so the model reads the reason instead of a command failure; cancelling the call itself kills the job. Registration is best-effort: `promoteOnTimeout: false`, a missing job registry, or a registry that refuses the job at its start (the owner's job limit, no controller) run the command under the executor's deadline kill instead, and the `timeoutMs` parameter description advertises the hand-over only when it holds.
+
+The total execution deadline starts once, before job preparation; promotion never resets it. Expiry requests cancellation and latches `executionTimeout: { timeoutMs, stopConfirmed }`, independently of the exit code. The producer waits for direct command completion and `waitForExit()` confirmation of the provider-managed range before releasing its job. If release remains unconfirmed, the job stays `stopping` and occupies capacity; the job controller sends one persistent diagnostic after its confirmation deadline. Read partial output and the latest state with `job_output`; diagnose the original operation without starting an overlapping copy, then narrow scope, split batches, or change method. Without job-backed promotion, foreground execution uses the smaller of the resolved wait and total execution budget.
+
+Registered-job execution deadline expiries and ordinary foreground timeout results both contribute to counts that survive reloads and Session recovery. The same command, launch directory, and environment are refused after `maxTimeoutsPerCommand` expiries; changing only description, wait duration, or background mode does not create a new identity. At `maxTimeoutsPerRequest` total expiries, further Bash recovery is refused even for a different command; independent non-Bash work may continue. An admitted `user/message` with `source.kind: user` resets counts, but leaves live jobs with unconfirmed stops blocked. This source marker does not independently prove human origin.
 
 ### Sandboxed execution and escalation
 
@@ -81,11 +88,11 @@ When the mounted executor confines commands (for example `dsh-bash-sandbox`), a 
 <a id="remote-background-commands"></a>
 ### Remote background commands
 
-With a job registry composed, `run_in_background: true` on a remote call registers a job and returns `started background job <jobId>` at once; the result value's `cwd` is `workdir` joined to the target's directory. Without a registry the call fails with `background jobs unavailable: load @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs`, as a local call does. The job runs in the environment and directory the starting call targeted, so a later host switch, such as one made with `change_host`, does not move it. As for a local background job, no timeout applies.
+With a job registry composed, `run_in_background: true` on a remote call registers a job and returns `started background job <jobId>` at once; the result value's `cwd` is `workdir` joined to the target's directory. Without a registry the call fails with `background jobs unavailable: load @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs`, as a local call does. The job runs in the environment and directory the starting call targeted, so a later host switch, such as one made with `change_host`, does not move it. The same total `executionTimeoutMs` budget as a local background job applies, including preparation.
 
 The job has no output until the command exits: `job_output` reports `[status: running]` until then, and afterwards the stdout and stderr tails and `exit code: <N>`, with the dropped-output notice when a stream exceeded `maxOutputBytes` or the environment's retained tail. A signal that ends the command there settles the job `killed` with `signal: <signal>`. A failure that a foreground call reports as an error — a missing `workdir`, a Windows environment, an unreachable environment, a target that cannot confine the command — settles the job `failed` with the same message.
 
-`job_kill` cancels the run in that environment. The job stays `stopping` until the environment confirms that every process the command started has ended, then settles `killed` with `stopped in environment "<id>"` and the kill reason. If the connection ends before that confirmation, the job settles `failed` with `the connection to environment "<id>" ended before it confirmed that the command stopped, so whether the command still runs there is unknown: <reason>`. A connection that ends while the command runs settles the job `failed` with the same detail, which then says the connection `ended before the command finished`. An environment daemon that cannot confirm a stop fails the job with its `ENVIRONMENT_PROTOCOL_UNSUPPORTED` message before the command starts.
+`job_kill` cancels the run in that environment. The job stays `stopping` until the environment confirms that every process the command started has ended, then settles `killed` with `stopped in environment "<id>"` and the kill reason. If the connection ends before that confirmation, the producer reports unconfirmed resource release and the job remains `stopping`, with `the connection to environment "<id>" ended before it confirmed that the command stopped, so whether the command still runs there is unknown: <reason>`. A connection that ends while the command runs also retains `stopping` capacity with the same detail, which then says the connection `ended before the command finished`. An environment daemon that cannot confirm a stop fails the job with its `ENVIRONMENT_PROTOCOL_UNSUPPORTED` message before the command starts.
 
 <a id="remote-confinement"></a>
 ### Remote confinement
@@ -97,6 +104,8 @@ A target that cannot confine a command under a confined policy fails the call wi
 A remote call escalates as a local one does: `sandbox_permissions` and `justification` ask through `ctx.approval` on this host before the call runs there, and only the call that asked runs under the granted mode there. The prompt names the environment and the directory the call runs in — `Allow this operation on <environment> in <directory> with <mode> permissions: <justification>` — and the logged approval reason reads `escalate sandbox to <mode> on <environment> in <directory>: <justification>`. Granting `danger-full-access` is the way to run a command on a target with no usable sandbox runner.
 
 `dsh-tool-bash-persistent`, `dsh-tool-pwsh`, and `dsh-tool-pwsh-persistent` stay local-only: their calls in a non-local environment fail as `ENVIRONMENT_UNSUPPORTED` before policy. Persistent shells keep a local process between calls, and PowerShell executors run local programs.
+
+Recovery refusals carry `HarnessError` codes `BASH_STOP_UNCONFIRMED`, `BASH_TIMEOUT_RETRY_LIMIT`, or `BASH_TIMEOUT_RECOVERY_LIMIT`. An execution identity that cannot be recorded cancels the admitted job and reports `BASH_EXECUTION_TRACKING_FAILED`.
 
 ### What can go wrong
 
@@ -128,6 +137,7 @@ This section explains the design decisions behind the tool and points at the cod
 | [`src/index.ts`](src/index.ts) | Plugin entry: tool registration, prompt section, arg validation, escalation, request assembly |
 | [`src/background.ts`](src/background.ts) | Own asynchronous shell preparation, map process settlement onto job outcomes, and render a ring read as a process read |
 | [`src/render.ts`](src/render.ts) | Model-facing result text: streams, markers, truncation notices |
+| [`src/execution-attempts.ts`](src/execution-attempts.ts) | Persistent timeout counts, outstanding job identities, and recovery admission |
 | [`src/environment.ts`](src/environment.ts) | Calls that target a non-local execution environment: the policy the run carries, the remote function, timeout, outcome mapping, and the background job producer |
 
 ### Request resolution
@@ -198,7 +208,7 @@ Prefix-stable while visibility, background support, and executor sandbox capabil
 
 #### What the model sees
 
-The renderer emits the data-dependent stdout tail, then optional `[stderr]` and the stderr tail. With no output it emits exactly `(no output)`. Conditional lines are exactly `[output truncated; full output: <path-or-(unavailable)>]`, `[sandbox: file access denied under <mode> mode]`, `[timed out after <timeoutMs>ms]`, `[stopped: <reason>]`, `[killed by signal: <signal>]`, and `[exit code: <exitCode>]`; the sandbox escalation and runner-failure lines are quoted in [`dsh-bash-sandbox`](../bash-sandbox/README.md). The structured `sandbox` field carries `mode`, `denied`, `enforcement`, `runnerFailed`, and — for a call that ran in an execution environment — `remote: true`, which marks facts that target machine reported. A confined remote call renders the same denial marker and escalation hint.
+The renderer emits the data-dependent stdout tail, then optional `[stderr]` and the stderr tail. With no output it emits exactly `(no output)`. Conditional lines are exactly `[output truncated; full output: <path-or-(unavailable)>]`, `[sandbox: file access denied under <mode> mode]`, `[timed out after <timeoutMs>ms]`, `[Use partial results to narrow the scope, split the work, or choose another method; do not repeat the same command unchanged.]` after a timeout, `[stopped: <reason>]`, `[killed by signal: <signal>]`, and `[exit code: <exitCode>]`; the sandbox escalation and runner-failure lines are quoted in [`dsh-bash-sandbox`](../bash-sandbox/README.md). The structured `sandbox` field carries `mode`, `denied`, `enforcement`, `runnerFailed`, and — for a call that ran in an execution environment — `remote: true`, which marks facts that target machine reported. A confined remote call renders the same denial marker and escalation hint.
 
 #### Token effect
 
@@ -243,11 +253,12 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 These limits define when the tool is a poor fit or needs special care. They are current package constraints, not a task backlog.
 
+- **Unconfirmed resource release blocks more Bash work** — a live timed-out job retains its capacity and recovery lease. New user input resets counts without proving release. Failed range observation or a lost remote connection can leave the lease held for the service lifetime; independent non-Bash work can continue.
 - **Replay exit pills parse from result text** — output whose final line happens to be exactly `[exit code: N]` / `[killed by signal: …]` shows a wrong pill on session replay and loses that line from the card body, because the parse treats it as the marker it consumes; a display-only known residual.
 - **The `bash` tool opts out of `timeout-policy` budgets** — it keeps the executor-owned `BASH_TIMEOUT` path, per [the tool-call timeout-policy Agent Note](../../../.agents/notes/implemented/architecture/2026-07-07-tool-call-timeout-policy.md).
-- **Background processes have no executor timeout** — callers must use `job_kill`, or rely on owner/service disposal, when work no longer matters; a foreground command registered as a job has none either, since its timeout bounds only the wait.
+- **Long-running commands need deployment budgeting** — builds, installs, migrations, downloads, and watcher/server processes can exceed the default 600-second total limit. Configure `executionTimeoutMs` deliberately or split finite work; a larger model `timeoutMs` cannot bypass it. Termination and release confirmation can outlast the deadline.
 - **Remote commands return output only after they exit** — the environment's `exec` has no output stream, so a remote background job shows no output until its command exits, and a remote foreground call reports no output from a timed-out command and never moves it to a job; see [Running in a remote execution environment](#running-in-a-remote-execution-environment).
-- **A remote job's stop needs its connection** — `killed` is reported only once the environment confirms that the command's processes ended; a connection lost first settles the job `failed` with its state unknown, and nothing on this host retries the stop or checks that host again.
+- **A remote job's stop needs its connection** — `killed` is reported only once the environment confirms that the command's processes ended; a connection lost first keeps the job `stopping` with resource release unknown, and nothing on this host retries the stop or checks that host again.
 - **Remote confinement is the target machine's job** — this tool sends the policy and reports what the target observed; the mechanisms that enforce it there are the environment daemon's (bubblewrap on Linux in this version). A target that cannot enforce a confined mode fails the call with `SANDBOX_UNAVAILABLE`, so no mode is ever applied as a weaker one.
 - **Remote confinement grants the remote workspace only** — explicit `additionalWritableRoots` are not sent with a remote call: they are directories this host granted, and the machine that enforces the policy has no such directory. A remote `workspace-write` call writes under its target directory and the target's own temp areas only.
 - **A timed-out remote call reports no denial** — the target returns output only when the command exits, so a killed call reports the mode it sent with `denied: false` rather than the effects the command may have attempted.

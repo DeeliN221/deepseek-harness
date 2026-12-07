@@ -43,6 +43,8 @@ When a job finishes, the owning agent receives `background job <id> (<kind>: <la
 
 Automatic waking defaults to three consecutive attempts per owner; later notices wait in the injection lane. Claiming a message with `source.kind: user` resets the budget, but that source alone does not prove a human sent it. `completionDelivery: quiet` keeps idle owners on the injection lane. Automatic delivery requires a registry supporting `beforeSettled`; legacy registries can load manual tools with `autoDelivery: false`.
 
+Execution timeout notices include the total wall-clock budget, resource-release confirmation, and how to retrieve partial output. They direct the agent to narrow scope, split batches, or change method instead of repeating the operation indefinitely. A `stop-unconfirmed` diagnostic uses the same durable callback and wake budget, warns against starting an overlapping copy, and leaves output for `job_output`; later confirmed settlement updates both live and durable snapshots without another wake, preserving notice identity, delivery receipts, and held output. A diagnostic may precede deadline expiry when the producer explicitly cannot confirm release; it describes the state when recorded and directs reads to the latest state. Public snapshots and callback recovery retain structured `executionTimeout` facts.
+
 ### Minimal configuration
 
 Loading the plugin with no config is the common path; a `waitTimeoutMs` above `maxWaitTimeoutMs` fails at load.

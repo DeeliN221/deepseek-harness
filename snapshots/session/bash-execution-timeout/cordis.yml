@@ -1,0 +1,6 @@
+# Exercise independent execution expiry through the shipped headless profile.
+- id: tool-bash
+  config:
+    executionTimeoutMs: 3000
+    maxTimeoutsPerCommand: 1
+    maxTimeoutsPerRequest: 3

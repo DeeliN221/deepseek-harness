@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.3-alpha.4/bash-execution-timeout/guide.md
+/:
+  en: a984508d8cc2f62d
+  zh: 64b9b453dc816d0f
+/bash-execution-has-a-total-deadline:
+  en: 7aa4cf02c59ba66d
+  zh: 72a0c7004f34e58f
+/bash-execution-has-a-total-deadline/change:
+  en: 12f1938730dab74a
+  zh: 660787822006ce00
+/bash-execution-has-a-total-deadline/migration:
+  en: 379855bd75b6cb4d
+  zh: 976755ef98d0fde6

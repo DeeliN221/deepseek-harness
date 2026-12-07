@@ -44,7 +44,7 @@
           },
           "timeoutMs": {
             "type": "number",
-            "description": "Timeout in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed."
+            "description": "Foreground wait in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed. The same job retains its original total execution limit."
           },
           "workdir": {
             "type": "string",
@@ -52,7 +52,7 @@
           },
           "run_in_background": {
             "type": "boolean",
-            "description": "Run in the background and return a job id immediately (collect with job_output, stop with job_kill). No timeout applies."
+            "description": "Run in the background and return a job id immediately (collect with job_output, stop with job_kill). Total execution, including preparation and any foreground wait, is limited to 600000ms; promotion does not reset it."
           },
           "sandbox_permissions": {
             "type": "string",
@@ -399,6 +399,10 @@
                     "in_progress",
                     "completed"
                   ]
+                },
+                "eta": {
+                  "type": "string",
+                  "description": "Optional estimate of the effort left, free text such as `~30m`, `20-30m`, or `1h` (at most 32 characters). Omit when unknown."
                 }
               },
               "required": [
@@ -410,6 +414,31 @@
         },
         "required": [
           "todos"
+        ]
+      }
+    },
+    {
+      "name": "turn_status",
+      "description": "Declare whether the current task is finished. Call this before ending a turn: done when the whole task is complete and verified, blocked only when a user decision or an explicit high-risk approval is genuinely required (include reason), and continue when work remains. The host asks the self-check question again automatically when a turn ends while work is still in progress.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Declared state of the current task.",
+            "enum": [
+              "continue",
+              "done",
+              "blocked"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "description": "Concrete reason; required when status is blocked."
+          }
+        },
+        "required": [
+          "status"
         ]
       }
     },

@@ -197,6 +197,13 @@ export interface ShellProcess {
    * rejection settles as `killed` with a stage-neutral error on stderr).
    */
   readonly done: Promise<void>
+  /**
+   * Wait for direct completion and confirmation that the provider-managed range is empty.
+   * Rejects when range observation fails; direct completion alone does not release descendants.
+   * Platform containment limits still apply, including escaped descendants on fallback hosts.
+   * @returns completion only after the provider confirms its managed range empty.
+   */
+  waitForExit(): Promise<void>
   /** Sandbox facts, stamped once a confined process settles. */
   sandbox?: ShellSandboxInfo
   /**
@@ -213,8 +220,8 @@ export interface ShellProcess {
    */
   observed: ShellObservedStreams
   /**
-   * Terminate the provider-managed range. Returns false when it had already finished
-   * (no-op); idempotent.
+   * Request termination of the provider-managed range, including descendants after direct completion.
+   * Returns false when its exit was confirmed or termination was already requested; idempotent.
    */
   kill(): boolean
 }

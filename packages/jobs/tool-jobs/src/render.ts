@@ -6,7 +6,7 @@
  * @module @deepseek-ai/dsh-tool-jobs/render
  */
 
-import type { JobChunk, JobView } from '@deepseek-ai/dsh-jobs/view'
+import type { JobChunk, JobExecutionTimeout, JobView } from '@deepseek-ai/dsh-jobs/view'
 
 /** Job state safe for model-authored programs; ownership and offsets are omitted. */
 export interface PublicJobSnapshot {
@@ -16,6 +16,8 @@ export interface PublicJobSnapshot {
   status: JobView['status']
   /** The live progress line while running, the terminal reason once settled. */
   detail?: string
+  /** Total execution expiry and resource-release confirmation. */
+  executionTimeout?: JobExecutionTimeout
   startedAt: number
   finishedAt?: number
 }
@@ -43,6 +45,7 @@ export function publicJob(job: JobView): PublicJobSnapshot {
     label: job.label,
     status: job.status,
     ...detail !== undefined ? { detail } : {},
+    ...job.executionTimeout === undefined ? {} : { executionTimeout: { ...job.executionTimeout } },
     startedAt: job.startedAt,
     ...job.finishedAt !== undefined ? { finishedAt: job.finishedAt } : {},
   }
@@ -53,10 +56,14 @@ export function publicJob(job: JobView): PublicJobSnapshot {
  * @param snapshot - job state to render.
  * @returns a bracketed status line.
  */
-export function statusLine(snapshot: Pick<PublicJobSnapshot, 'status' | 'detail'>): string {
-  return snapshot.detail !== undefined
-    ? `[status: ${snapshot.status}, ${snapshot.detail}]`
-    : `[status: ${snapshot.status}]`
+export function statusLine(snapshot: Pick<PublicJobSnapshot, 'status' | 'detail' | 'executionTimeout'>): string {
+  const fields: string[] = [snapshot.status]
+  if (snapshot.detail !== undefined) fields.push(snapshot.detail)
+  if (snapshot.executionTimeout !== undefined) {
+    fields.push(`total execution wall-clock limit: ${snapshot.executionTimeout.timeoutMs}ms expired`,
+      snapshot.executionTimeout.stopConfirmed ? 'execution resources released' : 'stop unconfirmed; work may still run')
+  }
+  return `[status: ${fields.join(', ')}]`
 }
 
 /**

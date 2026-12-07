@@ -45,6 +45,7 @@ Loading the plugin registers `ctx.jobs`; every field is optional.
 | `retainBytes` | `262144` | Live ring retention per job, in UTF-8 bytes |
 | `settledRetainBytes` | `16384` | Ring retention kept after a job settles, in UTF-8 bytes; bytes the model has not read stay until its first terminal read |
 | `pumpPollMs` | `150` | Poll interval for a job's pull sources, in milliseconds |
+| `stopConfirmationTimeoutMs` | `10000` | Diagnostic delay after execution expiry while producer stop confirmation is pending, in milliseconds |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-jobs-local) is the exhaustive source for the accepted fields.
 
@@ -54,7 +55,9 @@ The limit counts the exact owner's `running` and `stopping` records; all unowned
 
 ### Lifecycle
 
-Jobs belong to their owner and backend, not to the producer tool, so producer or controller reloads do not stop them. When an agent that owns jobs is disposed, its jobs are cancelled, their producers awaited, and their snapshots removed; service disposal does the same for every remaining job. A cancellation that throws during teardown force-fails the record and warns that the work may be orphaned, so teardown never deadlocks.
+Jobs belong to their owner and backend, not to the producer tool, so producer or controller reloads do not stop them. When an agent that owns jobs is disposed, its jobs are cancelled, their producers awaited, and their snapshots removed; service disposal does the same for every remaining job. A cancellation that throws during teardown force-fails the record and warns that the work may be orphaned, without certifying resource release.
+
+An optional producer `executionTimeoutMs` covers preparation and execution without resetting after a short wait or promotion. Expiry journals `job/execution-timeout`, marks the job stopping, and requests cancellation; cancellation failures warn and retain capacity. If release is still unconfirmed after `stopConfirmationTimeoutMs`, the registry emits `stop-unconfirmed` for a durable controller diagnostic. Producer `resourcesReleased: false` or explicit `executionTimeout.stopConfirmed: false` keeps stopping capacity, even for a reported successful exit; uncertainty immediately journals `job/resources-unconfirmed` and emits `stop-unconfirmed`, without waiting for or inventing execution expiry. A budgeted completion promise rejection is isolated immediately as well. Only confirmed producer settlement or explicit teardown force-failure ends the record; see the [job timeout semantics](../../../docs/subsystems/jobs.md#session-lifecycle-records).
 
 ### Session timing records
 
@@ -83,7 +86,7 @@ This section explains the design decisions behind the registry and points at the
 - **Owner-relative layers, one process-wide registry.** Controllers and `{ owners: 'scope' }` subscriptions are filed into the scope that registered them (`ScopedLayers`), and reads union the global layer with the owner's scope chain — so one preset's job controls never hold `start()` open for an agent whose own composition loads none, and a scoped settlement reaches only the listeners its owner's composition registered.
 - **Preflight before start.** `start()` checks controller service, spec validity, live ownership, and capacity before invoking the producer, so a rejection leaves no job id or execution resource; registration commits without a later failable step.
 - **First-wins settlement, event last.** The earliest terminal outcome records once, waits for the pump's final drain, trims the ring, releases waiters, and then delivers one `settled` event with per-listener containment, followed by the ring's final `output` signal.
-- **Teardown never deadlocks.** A throwing cancel force-fails the record and reports a possible orphan instead of stalling disposal.
+- **Throwing teardown cancels are contained.** A throwing cancel force-fails the record and reports a possible orphan; a producer that returns without confirming release can still defer disposal indefinitely.
 
 ### Source map
 

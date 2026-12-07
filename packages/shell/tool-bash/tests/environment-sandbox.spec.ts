@@ -205,6 +205,7 @@ class DenyingExecutor extends ShellExecutor {
       signal: null,
       done: Promise.resolve(),
       sandbox: { mode: 'read-only', denied: true, enforcement: 'full' },
+      waitForExit: () => Promise.resolve(),
       readOutput: () => ({ delta: '', lossy: false }),
       observed: { stdout: silentReader, stderr: silentReader },
       kill: () => false,

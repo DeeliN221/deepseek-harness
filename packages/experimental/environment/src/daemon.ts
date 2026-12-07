@@ -8,13 +8,16 @@
 
 import { spawn, type ChildProcess } from 'node:child_process'
 import { closeSync, openSync, readSync } from 'node:fs'
+import { readFile, readdir } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import path from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { Worker } from 'node:worker_threads'
 import { z } from 'zod'
 import {
   asError, definitionHash, HANDSHAKE_LIMITS, ENVIRONMENT_CAPABILITIES, ENVIRONMENT_PROTOCOL_UNSUPPORTED,
-  ENVIRONMENT_PROTOCOL_VERSION, MIN_LIMIT_BYTES, RpcPeer, missingCapabilities, protocolUnsupportedMessage,
+  ENVIRONMENT_PROTOCOL_VERSION, ENVIRONMENT_RESOURCES_UNCONFIRMED, MIN_LIMIT_BYTES, RpcPeer,
+  missingCapabilities, protocolUnsupportedMessage,
   type EnvironmentDaemonIdentity, type RunDefinition, type ThrownFields,
 } from './protocol.ts'
 import {
@@ -248,6 +251,7 @@ export function serveConnection(options: ConnectionOptions): Promise<Error> {
     const runSignal = AbortSignal.any([signal, finished.signal])
     // The run's `exec` calls, each settling once its process group has ended; the run's answer waits for all of them.
     const runProcesses: Promise<void>[] = []
+    const releaseFailures: Error[] = []
     const worker = acquire()
     const { thread } = worker
     const outcome = Promise.withResolvers<unknown>()
@@ -265,8 +269,11 @@ export function serveConnection(options: ConnectionOptions): Promise<Error> {
             ...message.options, tailBytes: Math.max(0, Math.floor((maxMessageBytes - 4096) / 4)), killGraceMs, signal: runSignal,
             sandbox,
           })
-          const settled = pending.then(() => {}, () => {
-            // The worker receives the failure; the run's answer and shutdown only wait for process cleanup.
+          const settled = pending.then(() => {}, (error: unknown) => {
+            // A function may catch exec failures, but cannot certify an unobserved process release.
+            if (error instanceof Error && (error as ThrownFields).code === ENVIRONMENT_RESOURCES_UNCONFIRMED) {
+              releaseFailures.push(error)
+            }
           })
           runProcesses.push(settled)
           processes.add(settled)
@@ -307,8 +314,10 @@ export function serveConnection(options: ConnectionOptions): Promise<Error> {
       thread.off('message', onMessage).off('error', onError).off('exit', onExit)
       finished.abort(new Error('Execution environment run finished'))
       release(worker)
-      // Answering only once every process the run started has ended makes the answer to a cancellation confirm it.
+      // A cleanup failure overrides the worker outcome; an answered cancellation never certifies an unknown range.
       await Promise.all(runProcesses)
+      const releaseFailure = releaseFailures[0]
+      if (releaseFailure !== undefined) throw releaseFailure
     }
   }
 
@@ -408,6 +417,65 @@ function signalTree(child: ChildProcess, signal: NodeJS.Signals): void {
 }
 /* v8 ignore stop */
 
+/** Whether the managed range still contains a live process; unreadable state never certifies release. */
+async function processRangeAlive(child: ChildProcess): Promise<boolean> {
+  if (child.pid === undefined) return false
+  if (process.platform === 'win32') return child.exitCode === null && child.signalCode === null
+  try {
+    process.kill(-child.pid, 0)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false
+    throw error
+  }
+  if (process.platform !== 'linux') return true
+  // Orphan zombies can retain a PGID until the host's init reaps them, but cannot run or receive signals.
+  for (const pid of await readdir('/proc')) {
+    if (!/^\d+$/.test(pid)) continue
+    let stat: string
+    try {
+      stat = await readFile(`/proc/${pid}/stat`, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      throw error
+    }
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/)
+    if (Number(fields[2]) === child.pid && fields[0] !== 'Z' && fields[0] !== 'X') return true
+  }
+  return false
+}
+
+/** Wait for observed absence, bounded by one signal stage's grace. */
+async function rangeExited(child: ChildProcess, graceMs: number): Promise<boolean> {
+  const until = performance.now() + graceMs
+  while (await processRangeAlive(child)) {
+    const remaining = until - performance.now()
+    if (remaining <= 0) return false
+    await delay(Math.min(20, remaining))
+  }
+  return true
+}
+
+/** TERM, then KILL survivors, and distinguish confirmed release from an unknown range. */
+async function stopProcessRange(child: ChildProcess, graceMs: number): Promise<void> {
+  let cause: unknown
+  try {
+    if (!await processRangeAlive(child)) return
+    signalTree(child, 'SIGTERM')
+    if (await rangeExited(child, graceMs)) return
+  } catch (error) {
+    cause = error
+  }
+  try {
+    signalTree(child, 'SIGKILL')
+    if (await rangeExited(child, graceMs)) return
+  } catch (error) {
+    cause = error
+  }
+  throw Object.assign(new Error(`Execution environment could not confirm release of process range ${child.pid}; work may still run`, { cause }), {
+    code: ENVIRONMENT_RESOURCES_UNCONFIRMED,
+  })
+}
+
 /** The last bytes of one output stream, in a ring that grows to its capacity and then overwrites the oldest bytes. */
 class OutputTail {
   private ring = Buffer.alloc(0)
@@ -472,60 +540,63 @@ async function exec(
   const confinement = confinedExec(argv, sandbox)
   const [command, ...args] = confinement?.wrap.argv ?? argv
   if (command === undefined) return Promise.reject(new TypeError('exec requires a command'))
-  let escalation: Promise<void> | undefined
+  // An exec started after its run ended rejects instead of leaving an untracked process.
+  signal.throwIfAborted()
+  const options = { cwd, detached: process.platform !== 'win32' }
+  const child = input === undefined
+    ? spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] })
+    : spawn(command, args, { ...options, stdio: ['pipe', 'pipe', 'pipe'] })
+  const output = { stdout: new OutputTail(tailBytes), stderr: new OutputTail(tailBytes) }
+  const direct = Promise.withResolvers<{ exitCode: number | null; signal: NodeJS.Signals | null }>()
+  const closed = Promise.withResolvers<void>()
+  let failure: Error | undefined
+  let stopping: Promise<void> | undefined
+  const stop = (): Promise<void> => stopping ??= stopProcessRange(child, killGraceMs)
+  for (const stream of ['stdout', 'stderr'] as const) {
+    child[stream].on('data', (chunk: Buffer) => { output[stream].push(chunk) })
+  }
+  const abort = (): void => {
+    failure ??= asError(signal.reason)
+    // A failed stop must release the exec waiter as unknown, even if its child never exits.
+    void stop().catch((error: unknown) => { direct.reject(error) })
+  }
+  signal.addEventListener('abort', abort, { once: true })
+  child.once('error', (error) => {
+    failure ??= spawnFailure(confinement, error)
+    direct.resolve({ exitCode: null, signal: null })
+  })
+  // Exit, unlike close, does not wait for pipes inherited by a surviving descendant.
+  child.once('exit', (exitCode, exitSignal) => { direct.resolve({ exitCode, signal: exitSignal }) })
+  child.once('close', () => { closed.resolve() })
+  child.stdin?.on('error', () => { /* A child may exit without reading its input. */ })
+  child.stdin?.end(input)
+  let outcome: { exitCode: number | null; signal: NodeJS.Signals | null }
   try {
-    return await new Promise<EnvironmentExecResult>((resolve, reject) => {
-      // An exec started after its run ended rejects instead of leaving an untracked process.
-      signal.throwIfAborted()
-      // Without input, standard input is the null device, as for a local child whose stdin is ignored: a program such
-      // as ripgrep reads a pipe on standard input instead of its working directory.
-      const options = { cwd, detached: process.platform !== 'win32' }
-      const child = input === undefined
-        ? spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] })
-        : spawn(command, args, { ...options, stdio: ['pipe', 'pipe', 'pipe'] })
-      // Both streams are read until the command exits; each keeps its last `tailBytes` bytes.
-      const output = { stdout: new OutputTail(tailBytes), stderr: new OutputTail(tailBytes) }
-      let failure: Error | undefined
-      for (const stream of ['stdout', 'stderr'] as const) {
-        child[stream].on('data', (chunk: Buffer) => { output[stream].push(chunk) })
-      }
-      const abort = (): void => {
-        failure ??= asError(signal.reason)
-        signalTree(child, 'SIGTERM')
-        // The group may outlive its direct child; shutdown waits until escalation reaches it.
-        escalation = new Promise(resolve => setTimeout(() => {
-          signalTree(child, 'SIGKILL')
-          resolve()
-        }, killGraceMs))
-      }
-      signal.addEventListener('abort', abort, { once: true })
-      // Under confinement the runner starts first, so a spawn rejection means the command never ran.
-      child.on('error', (error) => { failure ??= spawnFailure(confinement, error) })
-      child.on('close', (exitCode, exitSignal) => {
-        signal.removeEventListener('abort', abort)
-        const stderr = output.stderr.text()
-        // An abort outranks the runner's own failure, which outranks the command's.
-        const settled = failure ?? runnerFailure(confinement, exitCode, stderr)
-        if (settled !== undefined) {
-          reject(settled)
-          return
-        }
-        resolve({
-          exitCode,
-          signal: exitSignal,
-          stdout: output.stdout.text(),
-          stderr,
-          stdoutTruncated: output.stdout.truncated,
-          stderrTruncated: output.stderr.truncated,
-          sandbox: execFacts(confinement, sandbox, exitCode, stderr),
-        })
-      })
-      // EPIPE from a child that exits without reading stdin is not an exec failure.
-      /* v8 ignore next -- depends on the child closing stdin before the write completes. */
-      child.stdin?.on('error', () => {})
-      child.stdin?.end(input)
-    })
+    outcome = await direct.promise
   } finally {
-    await escalation
+    try {
+      // Direct completion never releases ownership of surviving process-group members.
+      await stop()
+      let drainTimer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([closed.promise, new Promise<void>((resolve) => { drainTimer = setTimeout(resolve, killGraceMs) })])
+      } finally {
+        clearTimeout(drainTimer)
+      }
+    } finally {
+      signal.removeEventListener('abort', abort)
+      child.stdout.destroy()
+      child.stderr.destroy()
+    }
+  }
+  const stderr = output.stderr.text()
+  const settled = failure ?? runnerFailure(confinement, outcome.exitCode, stderr)
+  if (settled !== undefined) throw settled
+  return {
+    ...outcome,
+    stdout: output.stdout.text(), stderr,
+    stdoutTruncated: output.stdout.truncated,
+    stderrTruncated: output.stderr.truncated,
+    sandbox: execFacts(confinement, sandbox, outcome.exitCode, stderr),
   }
 }

@@ -365,6 +365,7 @@ describe('foreground commands as jobs', () => {
       exitCode: null,
       signal: null,
       done: new Promise<void>((resolve) => { finish = () => { stubborn.status = 'killed'; stubborn.signal = 'SIGKILL'; resolve() } }),
+      waitForExit: () => Promise.resolve(),
       readOutput: () => ({ delta: '', lossy: false }),
       observed: { stdout: silentReader, stderr: silentReader },
       kill: () => true, // acknowledges the request but takes its time
@@ -397,7 +398,7 @@ describe('foreground commands as jobs', () => {
     expect(result.isError).toBe(false)
     if (result.isError) throw new Error('expected a foreground result')
     expect(result.value).toMatchObject({ kind: 'foreground', exitCode: null, signal: null, timedOut: true, aborted: false, timeoutMs: 250 })
-    expect(text(result)).toBe('(no output)\n[timed out after 250ms]\n[exit code: null]')
+    expect(text(result)).toBe('(no output)\n[timed out after 250ms]\n[Use partial results to narrow the scope, split the work, or choose another method; do not repeat the same command unchanged.]\n[exit code: null]')
     expect(ctx.jobs.list()).toEqual([])
   })
 
@@ -464,7 +465,7 @@ describe('foreground commands as jobs', () => {
       timeoutMs: 250,
     })
     const body = text(result)
-    expect(body).toContain('[timed out after 250ms]')
+    expect(body).toContain('[timed out after 250ms]\n[Use partial results to narrow the scope, split the work, or choose another method; do not repeat the same command unchanged.]')
     expect(body).not.toContain('moved to background job')
     expect(warn.mock.calls.map(args => String(args[0])).join('\n')).toContain('job registration refused')
     expect(ctx.jobs.list()).toHaveLength(limit)
@@ -491,7 +492,7 @@ describe('foreground commands as jobs', () => {
     const seen: string[] = []
     ctx.jobs.events.subscribe({ owners: 'all' }, (event) => { seen.push(event.type) })
     const result = await call(ctx, { command: 'sleep 30', description: 'test command', timeoutMs: 250 })
-    expect(text(result)).toContain('[timed out after 250ms]')
+    expect(text(result)).toContain('[timed out after 250ms]\n[Use partial results to narrow the scope, split the work, or choose another method; do not repeat the same command unchanged.]')
     expect(ctx.jobs.list()).toEqual([])
     expect(seen).toEqual([])
     const parameters = JSON.stringify(ctx.tools.get('bash')?.parameters)

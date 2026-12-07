@@ -16,10 +16,10 @@ import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ScopedLayers, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
+import { deadline, MAX_TIMER_DELAY_MS, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { JobError, JobRegistry, boundSnapshotField, type JobId } from '@deepseek-ai/dsh-jobs'
 import type {
-  JobAppendOptions, JobEvent, JobEvents, JobHandle, JobKind, JobOutcome, JobOutputRead, JobOutputSource,
+  JobAppendOptions, JobEvent, JobEvents, JobExecutionTimeout, JobHandle, JobKind, JobOutcome, JobOutputRead, JobOutputSource,
   JobRead, JobRegisteredData, JobSettleCause, JobSettledData, JobSpec, JobStatus, JobToolCall, JobView,
 } from '@deepseek-ai/dsh-jobs'
 import { JobEventHub, JobLayer } from './events.ts'
@@ -60,6 +60,8 @@ export interface Config {
   settledRetainBytes?: number
   /** Poll interval for a job's pull sources, in milliseconds; omission defaults to 150. */
   pumpPollMs?: number
+  /** Time allowed for producer settlement after execution expiry before a diagnostic (default 10000 ms). */
+  stopConfirmationTimeoutMs?: number
 }
 
 /**
@@ -81,6 +83,11 @@ interface TrackedJob {
   kind: JobKind
   label: string
   outputLimitBytes: number | undefined
+  executionTimeoutMs: number | undefined
+  executionTimeout: JobExecutionTimeout | undefined
+  executionTimer: ReturnType<typeof setTimeout> | undefined
+  stopConfirmationTimer: ReturnType<typeof setTimeout> | undefined
+  stopUnconfirmedReported: boolean
   /** Exact lifecycle owner; session-id authorization is derived from it. */
   owner: Agent | undefined
   cancel: (reason?: string) => void
@@ -154,6 +161,7 @@ export class LocalJobRegistry extends JobRegistry {
       .min(1)
       .max(Number.MAX_SAFE_INTEGER)
       .default(DEFAULT_SETTLED_RETAIN_BYTES),
+    stopConfirmationTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).default(10_000),
     pumpPollMs: z.number()
       .step(1)
       .min(1)
@@ -169,6 +177,7 @@ export class LocalJobRegistry extends JobRegistry {
   private readonly settledRetainBytes: number
   /** Schemastery-defaulted pull-source poll interval. */
   private readonly pumpPollMs: number
+  private readonly stopConfirmationTimeoutMs: number
   private store = new Map<JobId, TrackedJob>()
   /**
    * Controllers and scoped subscriptions layered by the scope that registered
@@ -200,6 +209,11 @@ export class LocalJobRegistry extends JobRegistry {
     this.retainBytes = resolved.retainBytes
     this.settledRetainBytes = resolved.settledRetainBytes
     this.pumpPollMs = resolved.pumpPollMs
+    this.stopConfirmationTimeoutMs = resolved.stopConfirmationTimeoutMs
+    if (!Number.isFinite(this.stopConfirmationTimeoutMs) || this.stopConfirmationTimeoutMs <= 0
+      || this.stopConfirmationTimeoutMs > MAX_TIMER_DELAY_MS) {
+      throw new Error(`jobs-local: stopConfirmationTimeoutMs must be positive, finite, and no greater than ${MAX_TIMER_DELAY_MS}`)
+    }
     this.selfCtx = ctx
     this.hub = new JobEventHub(this.layers, (message) => { ctx.logger.warn(message) })
     this.prepareHub = new JobEventHub(this.prepareLayers, (message) => { ctx.logger.warn(message) })
@@ -221,6 +235,10 @@ export class LocalJobRegistry extends JobRegistry {
   }
 
   start(spec: JobSpec): JobId {
+    if (spec.executionTimeoutMs !== undefined
+      && (!Number.isFinite(spec.executionTimeoutMs) || spec.executionTimeoutMs <= 0 || spec.executionTimeoutMs > MAX_TIMER_DELAY_MS)) {
+      throw new JobError(`invalid executionTimeoutMs: expected a positive finite number no greater than ${MAX_TIMER_DELAY_MS}`, 'JOB_INVALID_EXECUTION_TIMEOUT')
+    }
     const owner = this.resolveOwner(spec.owner)
     if (!this.servesOwner(owner)) {
       throw new JobError(
@@ -258,6 +276,8 @@ export class LocalJobRegistry extends JobRegistry {
       append: (text, options) => { this.appendRing(state, ring, text, options, 'producer') },
       updateProgress: (line) => { this.updateProgress(state, line) },
     }
+    const startedAt = Date.now()
+    const executionStartedAt = performance.now()
     const hooks = spec.run(handle)
 
     let markSettled!: () => void
@@ -268,6 +288,11 @@ export class LocalJobRegistry extends JobRegistry {
       kind: spec.kind,
       label: spec.label,
       outputLimitBytes: spec.outputLimitBytes,
+      executionTimeoutMs: spec.executionTimeoutMs,
+      executionTimeout: undefined,
+      executionTimer: undefined,
+      stopConfirmationTimer: undefined,
+      stopUnconfirmedReported: false,
       owner,
       cancel: hooks.cancel.bind(hooks),
       status: 'running',
@@ -278,7 +303,7 @@ export class LocalJobRegistry extends JobRegistry {
       detail: undefined,
       exitCode: undefined,
       result: undefined,
-      startedAt: Date.now(),
+      startedAt,
       finishedAt: undefined,
       killReason: undefined,
       settleCause: undefined,
@@ -299,6 +324,11 @@ export class LocalJobRegistry extends JobRegistry {
     // pump drains its sources once synchronously, and that drain may append
     // and announce output: a job's first event is always `registered`.
     this.emit({ type: 'registered', job: this.view(job) }, owner)
+    if (job.executionTimeoutMs !== undefined) {
+      const remainingMs = job.executionTimeoutMs - (performance.now() - executionStartedAt)
+      if (remainingMs <= 0) this.expireExecution(job)
+      else job.executionTimer = setTimeout(() => { this.expireExecution(job) }, remainingMs)
+    }
 
     // The producer's settlement or a registry-forced one ends the pump; the
     // pump's final drain then lands before this registry trims the ring.
@@ -307,7 +337,13 @@ export class LocalJobRegistry extends JobRegistry {
       (error: unknown): { outcome: JobOutcome; producerReported: boolean } => {
         // Contain a producer contract violation (`done` rejected) so cleanup and waiters cannot hang.
         this.selfCtx.logger.warn(`jobs: job ${job.id} producer done promise rejected (producer contract violation): ${String(error)}`)
-        return { outcome: { status: 'failed', detail: String(error) }, producerReported: false }
+        return {
+          outcome: {
+            status: 'failed', detail: String(error),
+            ...job.executionTimeoutMs === undefined ? {} : { resourcesReleased: false },
+          },
+          producerReported: false,
+        }
       },
     )
     if (spec.output !== undefined && spec.output.length > 0) {
@@ -322,6 +358,18 @@ export class LocalJobRegistry extends JobRegistry {
       )
     }
     void producerDone.then(async ({ outcome, producerReported }) => {
+      if (outcome.resourcesReleased === false || outcome.executionTimeout?.stopConfirmed === false) {
+        if (isTerminal(job.status)) return
+        job.status = 'stopping'
+        job.detail = outcome.detail ?? 'producer could not confirm execution resource release; work may still run'
+        if (job.executionTimeout === undefined && outcome.executionTimeout !== undefined) {
+          job.executionTimeout = { ...outcome.executionTimeout }
+        }
+        this.emit({ type: 'stopping', job: this.view(job) }, job.owner)
+        this.reportStopUnconfirmed(job)
+        return
+      }
+      this.clearExecutionTimers(job)
       if (job.pump !== undefined) await job.pump.done
       this.settle(job, outcome, job.settleCause ?? 'producer', producerReported)
     })
@@ -462,6 +510,7 @@ export class LocalJobRegistry extends JobRegistry {
       ...job.state.progress !== undefined ? { progress: job.state.progress } : {},
       ...job.detail !== undefined ? { detail: job.detail } : {},
       ...job.exitCode !== undefined ? { exitCode: job.exitCode } : {},
+      ...job.executionTimeout === undefined ? {} : { executionTimeout: { ...job.executionTimeout } },
       startedAt: job.startedAt,
       ...job.finishedAt !== undefined ? { finishedAt: job.finishedAt } : {},
       output: {
@@ -479,7 +528,7 @@ export class LocalJobRegistry extends JobRegistry {
   /** Publish committed facts before live subscribers or completion waiters react. */
   private recordSessionEvent(
     job: TrackedJob,
-    settlement?: Pick<JobSettledData, 'finishedAt' | 'status' | 'cause' | 'producerReported' | 'detail'>,
+    settlement?: Pick<JobSettledData, 'finishedAt' | 'status' | 'cause' | 'producerReported' | 'detail' | 'executionTimeout'>,
   ): void {
     const owner = job.owner
     if (owner === undefined) return
@@ -491,6 +540,7 @@ export class LocalJobRegistry extends JobRegistry {
       jobId: job.id, owner: owner.id,
       kind: job.kind, label: boundSnapshotField(job.label).text, startedAt: job.startedAt,
       ...job.toolCall !== undefined ? { toolCall: job.toolCall } : {},
+      ...job.executionTimeoutMs === undefined ? {} : { executionTimeoutMs: job.executionTimeoutMs },
     }
     try {
       if (settlement === undefined) session.append('job/registered', data)
@@ -518,6 +568,67 @@ export class LocalJobRegistry extends JobRegistry {
       ...result !== undefined ? { result } : {},
       job: this.view(job),
     }
+  }
+
+  /** Request an execution stop without certifying release or consuming manual-kill delivery. */
+  private expireExecution(job: TrackedJob): void {
+    if (isTerminal(job.status) || job.executionTimeoutMs === undefined) return
+    job.executionTimer = undefined
+    job.executionTimeout = { timeoutMs: job.executionTimeoutMs, stopConfirmed: false }
+    job.status = 'stopping'
+    const reason = `total execution wall-clock limit of ${job.executionTimeoutMs}ms expired; narrow the scope, split the work, or choose another method instead of repeating the same operation`
+    job.detail = reason
+    if (job.owner !== undefined) {
+      try {
+        job.owner.session.append('job/execution-timeout', {
+          jobId: job.id, owner: job.owner.id, kind: job.kind, label: boundSnapshotField(job.label).text,
+          startedAt: job.startedAt, executionTimeoutMs: job.executionTimeoutMs, timeoutMs: job.executionTimeoutMs,
+          ...job.toolCall === undefined ? {} : { toolCall: job.toolCall },
+        })
+      } catch (error: unknown) {
+        this.selfCtx.logger.warn(`jobs: execution timeout journal failed for ${job.id}: ${String(error)}`)
+      }
+    }
+    job.stopConfirmationTimer = setTimeout(() => {
+      job.stopConfirmationTimer = undefined
+      this.reportStopUnconfirmed(job)
+    }, this.stopConfirmationTimeoutMs)
+    this.emit({ type: 'stopping', job: this.view(job) }, job.owner)
+    try {
+      job.cancel(reason)
+    } catch (error: unknown) {
+      job.detail = `${reason}; cancellation threw; resource release is unconfirmed: ${String(error)}`
+      this.selfCtx.logger.warn(`jobs: execution timeout cancellation failed for ${job.id}; work may still run: ${String(error)}`)
+    }
+  }
+
+  /** Announce overdue or explicitly unknown resource release once per execution. */
+  private reportStopUnconfirmed(job: TrackedJob): void {
+    if (isTerminal(job.status) || job.stopUnconfirmedReported) return
+    job.stopUnconfirmedReported = true
+    if (job.owner !== undefined) {
+      try {
+        job.owner.session.append('job/resources-unconfirmed', {
+          jobId: job.id, owner: job.owner.id, kind: job.kind, label: boundSnapshotField(job.label).text,
+          startedAt: job.startedAt,
+          ...job.toolCall === undefined ? {} : { toolCall: job.toolCall },
+          ...job.executionTimeoutMs === undefined ? {} : { executionTimeoutMs: job.executionTimeoutMs },
+          detail: boundSnapshotField(job.detail ?? 'execution resource release is unconfirmed; work may still run').text,
+        })
+      } catch (error: unknown) {
+        this.selfCtx.logger.warn(`jobs: resource-release uncertainty journal failed for ${job.id}: ${String(error)}`)
+      }
+    }
+    this.selfCtx.logger.warn(`jobs: stop of ${job.id} is unconfirmed; work may still run; diagnose it without starting an overlapping copy`)
+    this.emit({ type: 'stop-unconfirmed', job: this.view(job) }, job.owner)
+  }
+
+  /** Disarm owned timers once the producer reports settlement or teardown forces the record closed. */
+  private clearExecutionTimers(job: TrackedJob): void {
+    clearTimeout(job.executionTimer)
+    clearTimeout(job.stopConfirmationTimer)
+    job.executionTimer = undefined
+    job.stopConfirmationTimer = undefined
   }
 
   private killJob(job: TrackedJob, reason?: string): 'requested' | 'already-finished' {
@@ -641,6 +752,15 @@ export class LocalJobRegistry extends JobRegistry {
    */
   private settle(job: TrackedJob, outcome: JobOutcome, cause: JobSettleCause, producerReported: boolean): void {
     if (isTerminal(job.status)) return
+    this.clearExecutionTimers(job)
+    if (job.executionTimeout !== undefined) {
+      job.executionTimeout = {
+        timeoutMs: job.executionTimeout.timeoutMs,
+        stopConfirmed: producerReported && outcome.executionTimeout?.stopConfirmed !== false,
+      }
+    } else if (outcome.executionTimeout !== undefined) {
+      job.executionTimeout = { ...outcome.executionTimeout }
+    }
     job.status = outcome.status
     // A killed settlement carries the recorded kill reason in its detail:
     // producer facts first (`signal: SIGTERM; cancelled by the user`). A job
@@ -674,6 +794,7 @@ export class LocalJobRegistry extends JobRegistry {
       this.recordSessionEvent(job, {
         finishedAt: job.finishedAt, status: outcome.status, cause, producerReported,
         ...job.detail === undefined ? {} : { detail: boundSnapshotField(job.detail).text },
+        ...job.executionTimeout === undefined ? {} : { executionTimeout: { ...job.executionTimeout } },
       })
     } else {
       this.selfCtx.logger.warn(`jobs: settlement journal omitted after preparation failure for ${job.id}`)
@@ -753,6 +874,7 @@ export class LocalJobRegistry extends JobRegistry {
       // Whatever settles this job from here on, its owner or the service is
       // being destroyed: the settlement announces `teardown` so a completion
       // reporter does not address a reader that no longer exists.
+      this.clearExecutionTimers(job)
       job.settleCause = 'teardown'
       try {
         job.cancel(reason)

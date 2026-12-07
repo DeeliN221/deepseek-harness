@@ -930,7 +930,7 @@ Execute a bash command (`bash -c`) and return its stdout/stderr. Each call runs 
     },
     "timeoutMs": {
       "type": "number",
-      "description": "Timeout in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed."
+      "description": "Foreground wait in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed. The same job retains its original total execution limit."
     },
     "workdir": {
       "type": "string",
@@ -938,7 +938,7 @@ Execute a bash command (`bash -c`) and return its stdout/stderr. Each call runs 
     },
     "run_in_background": {
       "type": "boolean",
-      "description": "Run in the background and return a job id immediately (collect with job_output, stop with job_kill). No timeout applies."
+      "description": "Run in the background and return a job id immediately (collect with job_output, stop with job_kill). Total execution, including preparation and any foreground wait, is limited to 600000ms; promotion does not reset it."
     }
   },
   "required": [

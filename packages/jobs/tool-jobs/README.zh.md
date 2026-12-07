@@ -43,6 +43,8 @@ kind: "package-reference"
 
 每个所有者默认最多连续自动唤醒三次，之后的通知在注入通道等待。领取 `source.kind: user` 的消息会重置预算，但仅凭该来源不能证明发送者是真人。`completionDelivery: quiet` 让空闲所有者也使用注入通道。自动投递要求注册表支持 `beforeSettled`；旧注册表可通过 `autoDelivery: false` 加载手动工具。
 
+执行超时通知包含总墙钟预算、资源释放确认及部分输出的获取方式，要求 agent 缩小范围、拆批或换方法，避免无限重复原操作。`stop-unconfirmed` 诊断使用同一持久化 callback 与唤醒预算，警告不得叠加启动同操作副本，并将输出留给 `job_output`；后续确认释放的结算同时更新运行期与持久快照，不再次唤醒，并保留通知标识、投递回执与待收输出。生产方明确无法确认释放时，诊断可先于执行期限到期；通知描述记录时的状态，并引导读取最新状态。公共快照与 callback 恢复保留结构化的 `executionTimeout` 事实。
+
 ### 最小配置
 
 不带配置加载插件是常用路径；`waitTimeoutMs` 高于 `maxWaitTimeoutMs` 时会在加载时失败。

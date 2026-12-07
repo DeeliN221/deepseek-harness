@@ -27,6 +27,7 @@ export type {
   JobEventFilter,
   JobEventListener,
   JobEvents,
+  JobExecutionTimeout,
   JobHandle,
   JobHooks,
   JobKind,
@@ -80,6 +81,10 @@ declare module '@deepseek-ai/cordis' {
  *   owner-relative rather than process-wide: registrations made from an
  *   unscoped context serve every owner, and registrations made under an agent
  *   composition's scope serve exactly the agents composed under it.
+ * - An optional executionTimeoutMs covers preparation and execution from start.
+ *   Expiry latches executionTimeout, requests cancellation, and keeps stopping
+ *   work admitted until its producer settles. Stop confirmation is independent
+ *   of terminal status; a producer may explicitly report it as false.
  * - Every job owns one output ring. Pull sources named by the spec are pumped
  *   by the registry and drained once more before settlement; pushed appends
  *   land whole. The model's consuming cursor and observers' absolute offsets

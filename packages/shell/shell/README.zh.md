@@ -41,11 +41,13 @@ console.log(result.exitCode, result.stdout.text)
 
 以 `onExpiry: 'none'` 解析请求并保留句柄：不布置任何 deadline，进程一直跑到被 kill 或自行结束。用 `readOutput()` 增量读取输出——连续读取绝不会重复交付，有损读取会指向完整流的 spill 文件。用 `kill()` 终止由提供方管理的进程范围（直接命令结束后返回 `false`），并等待 `done` 完成直接命令结算。job id、所有权、轮询与通知属于通用 `ctx.jobs` 运行时，工具层会把句柄注册进去。`ShellProcess.observed` 在同一份捕获流上暴露非消费的偏移读取器——供独立于消费游标的观察者使用，例如任务注册表的拉取源——包括被拒绝的 spawn 留在 stderr 上的 `spawn failed: …` 提示。
 
+`ShellProcess.waitForExit(): Promise<void>` 确认直接命令完成且提供方受管进程范围已空；观察范围失败时会拒绝。仅有 `done` 不能确认后代已释放。负责资源记账的生产方必须等待两者，并在范围观察失败时保留未确认工作。平台约束仍然适用，包括兜底宿主上逃逸的后代进程。
+
 ### deadline 与有界等待
 
 deadline 包含异步准备耗时。进程启动前到期会返回已结算的句柄，其结果为 `timedOut: true`，输出为空。取消或准备失败会在发布句柄前拒绝 `execute`；迟到的准备结果不会启动进程。
 
-seam 只有两种到期策略，没有任何移交协议。`'kill'` 在 deadline 停下命令并把结果归类为 `timedOut`；`'none'` 不设 deadline，只有调用方的信号和 `kill()` 能停下命令。只想等一段时间的调用方以 `'none'` 运行命令并自己限定等待时长：调用方停止等待后句柄依然有效，那一刻没有任何东西易手。`bash`/`pwsh` 工具正是这样做的——组合中有 job registry 时，每条命令一启动就登记到 `ctx.jobs` 并等待该 job，所以超时后仍在运行的前台命令只是继续作为它本来就是的那个 job 运行。
+seam 只有两种到期策略，没有任何移交协议。`'kill'` 在 deadline 停下命令并把结果归类为 `timedOut`；`'none'` 不设 deadline，只有调用方的信号和 `kill()` 能停下命令。只想等一段时间的调用方以 `'none'` 运行命令并自己限定等待时长：调用方停止等待后句柄依然有效，那一刻没有任何东西易手。`bash`/`pwsh` 工具正是这样做的——组合中有 job registry 时，每条命令一启动就登记到 `ctx.jobs` 并等待该 job，所以等待超时后仍在运行的前台命令只是继续作为它本来就是的那个 job 运行。Bash 消费方另行向注册表提供总执行期限；`onExpiry: none` 仅关闭执行器计时器。
 
 ### 请求与已解析 spec
 
@@ -133,7 +135,7 @@ seam 本身不是执行器：每个组合只挂载一个提供方，工具即可
 这些限制说明该 seam 不提供什么。它们是当前包约束，不是路线图。
 
 - **没有交互式输入词汇**——`stdin` 只在 spawn 时写入一次并关闭；seam 没有向运行中任务继续输入的通道，也没有 PTY 会话概念。
-- **前台超时始终由执行器负责**——seam 上由调用方负责 deadline 的模式已由[工具调用超时策略笔记](../../../.agents/notes/implemented/architecture/2026-07-07-tool-call-timeout-policy.zh.md)明确延期。
+- **deadline 归属取决于消费方**——`onExpiry: none` 不设置执行器期限。保留执行的消费方必须负责取消与资源释放确认；Bash 工具通过任务运行时提供独立总期限。
 
 <a id="dev-note"></a>
 ### 开发备注
