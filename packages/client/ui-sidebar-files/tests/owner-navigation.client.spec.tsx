@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent } from '@testing-library/react'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import { sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
-import { mountBody, PANE, ROOT, SESSION } from './mount.client.tsx'
+import { mountBody, mountNavigator, PANE, ROOT, SESSION } from './mount.client.tsx'
 import { answer, searchesSettled } from './search-fixture.client.ts'
 import { zh } from '../src/client/locales.ts'
 import type { DirLevel } from '../src/client/store.ts'
@@ -24,22 +24,40 @@ async function mounted() {
   return h
 }
 function submit(h: Awaited<ReturnType<typeof mounted>>, path: string) {
-  const input = h.view.getByRole('textbox', { name: zh['path.label'] })
-  fireEvent.change(input, { target: { value: path } })
-  fireEvent.submit(input.closest('form')!)
+  act(() => { h.face.navigate(PANE, path) })
 }
 describe('owner directory navigation', () => {
   it('opens the Host parent and keeps external file addresses absolute', async () => {
     const h = await mounted()
-    fireEvent.click(h.view.getByRole('button', { name: zh['path.parent'] }))
+    const parent = h.view.getByRole('button', { name: zh['path.parent'] })
+    expect(parent.textContent).toBe('')
+    expect(parent.querySelector('svg')).not.toBeNull()
+    expect(h.view.queryByRole('textbox', { name: zh['path.label'] })).toBeNull()
+    expect(h.view.queryByRole('button', { name: zh['path.go'] })).toBeNull()
+    fireEvent.click(parent)
+    expect(parent.hasAttribute('disabled')).toBe(true)
     expect(h.script.outstanding()).toEqual(['/work'])
     expect(h.view.container.querySelector('[data-files-root]')?.getAttribute('data-files-root')).toBe(ROOT)
     await act(() => h.script.settle({ ok: true, value: level('/work', '/') }))
     await act(() => h.script.watches.ready('/work'))
     await act(() => h.script.settle({ ok: true, value: level('/work', '/') }))
-    expect(h.view.getByRole('textbox', { name: zh['path.label'] }).getAttribute('value')).toBe('/work')
+    expect(h.view.container.querySelector('[data-files-page] [data-files-path]')?.textContent).toBe('/work')
     fireEvent.click(h.view.getByRole('button', { name: 'note.txt' }))
     expect(h.tabActions.openResource).toHaveBeenCalledWith(sessionFileAddress(SESSION, '/work/note.txt'), { paneId: PANE })
+  })
+  it('keeps parent navigation beside the search field while previewing a file', async () => {
+    const h = mountNavigator(sessionFileAddress(SESSION, `${ROOT}/note.txt`))
+    fireEvent.click(h.view.getByRole('button', { name: zh['navigator.show'] }))
+    const parent = h.view.getByRole('button', { name: zh['path.parent'] })
+    expect(parent.hasAttribute('disabled')).toBe(true)
+    await act(() => h.script.watches.ready(ROOT))
+    await act(() => h.script.settle({ ok: true, value: level(ROOT, '/work') }))
+    expect(parent.hasAttribute('disabled')).toBe(false)
+    expect(parent.textContent).toBe('')
+    expect(h.view.queryByRole('textbox', { name: zh['path.label'] })).toBeNull()
+    fireEvent.click(parent)
+    expect(h.script.outstanding()).toEqual(['/work'])
+    expect(parent.hasAttribute('disabled')).toBe(true)
   })
   it('accepts canonical absolute directories and disables parent at the filesystem root', async () => {
     const h = await mounted()
