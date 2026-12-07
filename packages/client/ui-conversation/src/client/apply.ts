@@ -18,6 +18,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { ShortcutCommandId, ShortcutFixedCommand } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { CommandExecution, CommandSubmitAttachment } from '@deepseek-ai/dsh-commands/types'
 import { UiConversation } from './conversation/assembly.ts'
+import { setSendGestureSource } from './input/send-gesture.ts'
 import { UserText, PlainUserText, SessionReference } from './user-text/UserText.tsx'
 import { sessionReferenceRule } from './user-text/session-reference-rule.ts'
 import { collapseWhitespaceRule, trimWhitespaceRule } from './user-text/whitespace-rules.ts'
@@ -298,12 +299,36 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
   }
   const stopShortcut = createSnapshotStore<readonly string[]>([])
   ctx.inject(['shortcuts'], (scope) => {
+    // Send is a real (rebindable) command: the catalog stores and documents the
+    // gesture, while the composer keymap performs it. Its resolve passes so the
+    // window dispatcher never delivers the same draft a second time. A host that
+    // mounts a reduced shortcuts face keeps the shipped default instead.
+    if (typeof scope.shortcuts.register === 'function') scope.effect(() => scope.shortcuts.register({
+      id: 'input.send' as ShortcutCommandId,
+      label: () => t('input.send'),
+      aliases: ['send', 'submit'],
+      defaults: {
+        'desktop:macos': { code: 'Enter', modifiers: ['primary'] },
+        'desktop:windows': { code: 'Enter', modifiers: ['primary'] },
+        'desktop:linux': { code: 'Enter', modifiers: ['primary'] },
+        'web:macos': { code: 'Enter', modifiers: ['primary'] },
+        'web:windows': { code: 'Enter', modifiers: ['primary'] },
+        'web:linux': { code: 'Enter', modifiers: ['primary'] },
+      },
+      regions: ['editable'],
+      modals: [],
+      resolve: () => ({ status: 'pass' }),
+    }), 'ui-conversation: send command')
+    // Republish the effective row on every catalog change so a rebind reaches the
+    // editor without re-mounting it; `modified` keeps the shipped default lenient.
+    if (typeof scope.shortcuts.catalog?.subscribe === 'function') scope.effect(() => setSendGestureSource(() => {
+      const row = scope.shortcuts.catalog.getSnapshot().find(entry => entry.id === 'input.send')
+      if (row === undefined || row.binding === null) return null
+      return { binding: row.binding, modified: row.modified }
+    }), 'ui-conversation: send gesture source')
     const fixedInputs: readonly ShortcutFixedCommand[] = [
-      { id: 'fixed.send' as ShortcutCommandId, label: () => t('input.send'),
-        keys: scope.shortcuts.describeBinding({ code: 'Enter', modifiers: ['primary'] }).keys,
-        bindings: [{ code: 'Enter', modifiers: ['control'] }, { code: 'Enter', modifiers: ['meta'] }], group: 'input' },
-      { id: 'fixed.newline' as ShortcutCommandId, label: () => t('shortcut.newline'), keys: ['Enter'],
-        bindings: [{ code: 'Enter', modifiers: [] }, { code: 'Enter', modifiers: ['shift'] }], group: 'input' },
+      { id: 'fixed.newline' as ShortcutCommandId, label: () => t('shortcut.newline'), keys: ['Shift', 'Enter'],
+        bindings: [{ code: 'Enter', modifiers: ['shift'] }], group: 'input' },
       { id: 'fixed.complementary' as ShortcutCommandId, label: () => t('shortcut.complementary'),
         keys: scope.shortcuts.describeBinding({ code: 'Enter', modifiers: ['alt'] }).keys,
         bindings: [{ code: 'Enter', modifiers: ['alt'] }], group: 'input' },

@@ -41,7 +41,15 @@ export interface ComposerKeymapHandlers {
   recallHistory(direction: 'older' | 'newer'): boolean
   /** Whether Enter may submit right now (locked/busy states refuse). */
   canSubmit(): boolean
-  /** Ctrl/Cmd+Enter submits; Alt+Enter selects complementary delivery on desktop. */
+  /**
+   * Whether this keydown carries the catalog-owned send gesture (`input.send`).
+   * The binding belongs to the shortcut settings, so a rebind must reach the
+   * editor; a keymap-local chord would ignore it. Absent means the shipped
+   * default (either primary modifier with Enter), which is what embedders that
+   * mount no shortcuts service keep.
+   */
+  sendMatches?(event: KeyboardEvent): boolean
+  /** The send gesture submits; Alt+Enter selects complementary delivery on desktop. */
   submit(accelerated: boolean): void
   /**
    * Pasted files with directory metadata supplied by the clipboard entry API.
@@ -51,6 +59,20 @@ export interface ComposerKeymapHandlers {
   intakeFiles(files: readonly File[], directories?: ReadonlySet<File>): void
   /** Pasted plain text (sanitized insertion through the shell). */
   pasteText(text: string): void
+}
+
+/**
+ * The shipped send chord: either primary modifier with Enter, but not both.
+ * Kept here for hosts that mount no shortcuts service, and for callers that
+ * supply no `sendMatches` seat.
+ */
+function isEnterKey(event: KeyboardEvent): boolean {
+  return event.code === 'Enter' || event.key === 'Enter'
+}
+
+function isPrimaryEnter(event: KeyboardEvent): boolean {
+  return (event.code === 'Enter' || event.key === 'Enter') && !event.altKey && !event.shiftKey
+    && (event.ctrlKey || event.metaKey) && !(event.ctrlKey && event.metaKey)
 }
 
 /** Composition state a keydown can trust (see the module doc's Safari note). */
@@ -275,6 +297,16 @@ export function registerComposerKeymap(editor: LexicalEditor, handlers: Composer
     }),
     editor.registerCommand(KEY_DOWN_COMMAND, (event) => {
       if (moveToLineBoundary(editor, event, recentlyComposing)) return true
+      // A gesture rebound off Enter (a letter chord, say) still has to submit, and no
+      // Enter command runs for it. Enter itself stays on KEY_ENTER_COMMAND below, so
+      // the submit contract keeps one home.
+      if (event.isTrusted && !isEnterKey(event) && (handlers.sendMatches?.(event) ?? isPrimaryEnter(event))
+        && !isComposingEvent(event, recentlyComposing)) {
+        // A completion menu owns this keystroke; otherwise it delivers the draft.
+        event.preventDefault()
+        if (handlers.arbitrate('enter', false) === 'pass' && !event.repeat && handlers.canSubmit()) handlers.submit(false)
+        return true
+      }
       if (!isApplePlatform() || !event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false
       const key = event.key.toLowerCase()
       if (key === 'a') return moveBeforeQuote(editor, event)
@@ -324,20 +356,21 @@ export function registerComposerKeymap(editor: LexicalEditor, handlers: Composer
       // Shift+Enter retains Lexical's line break, including composition.
       if (event.shiftKey) return false
       if (isComposingEvent(event, recentlyComposing)) return true
-      const primary = (event.ctrlKey || event.metaKey) && !event.altKey
-        && !(event.ctrlKey && event.metaKey)
+      // The send gesture is the catalog-owned binding; a rebind must submit here too.
+      const send = handlers.sendMatches?.(event) ?? isPrimaryEnter(event)
       const complementary = event.altKey && !event.ctrlKey && !event.metaKey
         && !event.getModifierState('AltGraph')
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey
       // Completion selection precedes every valid Enter gesture, including send chords.
-      if ((plain || primary || complementary) && handlers.arbitrate('enter', false) !== 'pass') {
+      if ((plain || send || complementary) && handlers.arbitrate('enter', false) !== 'pass') {
         event.preventDefault()
         return true
       }
-      if (plain) return false
+      // Unmodified Enter keeps Lexical's line break unless the user bound send to it.
+      if (plain && !send) return false
       // Mobile keyboards, dictation, and programmatic events only edit text.
       // Modified Enter must not fall through to another application's shortcut.
-      if (isMobileDevice() || !event.isTrusted || (!primary && !complementary)) return true
+      if (isMobileDevice() || !event.isTrusted || (!send && !complementary)) return true
       event.preventDefault()
       if (event.repeat || !handlers.canSubmit()) return true
       handlers.submit(complementary)
