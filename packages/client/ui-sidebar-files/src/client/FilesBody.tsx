@@ -1,7 +1,7 @@
 /**
  * The `files` page: a file browser with no file chosen yet.
  *
- * Its header spans the page: the workspace root's path, the tree's reload,
+ * Its header spans the page: the browsed directory's path, the parent control, the tree's reload,
  * the search-bar toggle, and the directory actions. The pane's navigator fills the page below it and
  * stays shown, so the page draws no navigator toggle; picking a file leaves this page as
  * it is and opens the file where the right Sidebar places it by default
@@ -16,7 +16,8 @@ import type {
   InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, PropsStore,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
-  IconPauseOutlineRegular, IconPlayOutlineRegular, IconRefreshOutlineRegular, IconSearchOutlineRegular, PathLabel, Tooltip,
+  IconChevronUpOutlineRegular, IconPauseOutlineRegular, IconPlayOutlineRegular, IconRefreshOutlineRegular,
+  IconSearchOutlineRegular, PathLabel, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { FilesInjected } from './face.ts'
 import type {} from './FileNavigator.tsx'
@@ -41,7 +42,7 @@ export type FilesBodyProps =
 export function FilesBody(props: FilesBodyProps): ReactNode {
   const {
     useTabInfo, sessionId, useSessions, useStore, actions, refresh, focus, placeBeside, reveal,
-    setAutoRefresh, renderSlot, renderFactorySlot, t, useContextMenu,
+    navigate, setAutoRefresh, renderSlot, renderFactorySlot, t, useContextMenu,
   } = props
   const { tab, panel } = useTabInfo()
   const { getTriggerProps } = useContextMenu()
@@ -54,8 +55,11 @@ export function FilesBody(props: FilesBodyProps): ReactNode {
     [tab.actions, panel.id, refresh],
   )
   const cwd = useSessions(sessions => selectSessionDirectory(sessions, sessionId))
-  // 本 pane 浏览到的目录优先（owner navigator 的显式导航），否则退回会话工作目录。
-  const directory = useStore(store => store.byPane[panel.id]?.directory) ?? cwd ?? ''
+  const state = useStore(store => store.byPane[panel.id])
+  const directory = state?.directory ?? cwd ?? ''
+  const tree = state?.tree?.root === directory ? state.tree : undefined
+  const rootLevel = tree?.levels[directory]
+  const parentDirectory = rootLevel?.kind === 'ready' ? rootLevel.level.parentPath : undefined
   // A directory link opens this page at that directory: the pane's tree expands
   // to it, marks its row, and scrolls it into view once, as a file tab's own
   // file is revealed once; another directory named later is revealed in turn.
@@ -85,6 +89,13 @@ export function FilesBody(props: FilesBodyProps): ReactNode {
       <div className={css.header}>
         <PathLabel path={directory} className={css.path} data-files-path
           {...getTriggerProps({ kind: 'directory', value: { sessionId, path: directory } })} />
+        <Tooltip label={t('path.parent')} side="bottom" portal>
+          <button type="button" className={css.tool} aria-label={t('path.parent')} data-files-parent
+            disabled={state?.navigating || parentDirectory === undefined || parentDirectory === directory}
+            onClick={() => { if (parentDirectory !== undefined) navigate(panel.id, parentDirectory) }}>
+            <IconChevronUpOutlineRegular />
+          </button>
+        </Tooltip>
         <span hidden>
           <button type="button" className={css.tool} aria-label={t('autoRefresh')}
             aria-pressed={automatic} disabled={autoRefresh === undefined} data-files-auto-refresh

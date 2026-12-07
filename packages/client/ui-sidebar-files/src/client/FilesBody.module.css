@@ -182,50 +182,6 @@
   margin-right: 12px;
 }
 
-.pathBar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 8px;
-  min-width: 0;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
-}
-
-.pathInput {
-  flex: 1;
-  min-width: 0;
-  padding: 5px 6px;
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-bg-base);
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: var(--dsw-radius-sm);
-  font: inherit;
-}
-
-.pathButton {
-  flex: none;
-  padding: 5px 6px;
-  color: var(--dsw-alias-label-primary);
-  background: transparent;
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: var(--dsw-radius-sm);
-  font: inherit;
-  cursor: pointer;
-}
-
-.pathButton:hover:not(:disabled) {
-  background: var(--dsw-alias-bg-layer-1);
-}
-
-.pathButton:disabled { opacity: 0.5; cursor: default; }
-.pathInput:focus-visible,
-.pathButton:focus-visible { outline: 2px solid var(--dsw-alias-label-primary); outline-offset: 2px; }
-
-@media (width < 768px) {
-  .pathInput { font-size: 16px; }
-}
-
 .body {
   flex: 1 1 auto;
   min-height: 0;
@@ -301,6 +257,16 @@
   cursor: pointer;
 }
 
+.tool:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.tool:focus-visible {
+  outline: 2px solid var(--dsw-alias-label-primary);
+  outline-offset: 2px;
+}
+
 .tool svg {
   width: 15px;
   height: 15px;
@@ -313,7 +279,7 @@
 }
 
 @media (hover: hover) {
-  .tool:hover {
+  .tool:hover:not(:disabled) {
     color: var(--dsw-alias-label-primary);
     background: var(--dsw-alias-interactive-bg-hover);
   }
@@ -335,6 +301,9 @@
    field, the hidden-entry control, and the clear control in one bordered box,
    drawn like the shared `Input` atom. */
 .searchBar {
+  display: flex;
+  gap: 4px;
+  align-items: center;
   flex: 0 0 auto;
   box-sizing: border-box;
   height: var(--files-search-bar-height);
@@ -342,6 +311,8 @@
 }
 
 .searchField {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   gap: 2px;
   align-items: center;

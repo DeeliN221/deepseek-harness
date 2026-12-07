@@ -62,6 +62,20 @@ it('lists the workspace without the document preview, leaving files nothing can 
   await row.click()
   expect(await column.locator('[data-dockkit-tab]').count()).toBe(tabs)
   expect(await column.locator('[data-files-page]').count()).toBe(1)
+  const parent = column.locator('[data-files-parent]')
+  expect(await parent.count()).toBe(1)
+  expect(await parent.textContent()).toBe('')
+  expect(await parent.getAttribute('aria-label')).toBe('Up')
+  expect(await column.locator('[data-files-path-input], [data-files-go]').count()).toBe(0)
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect.poll(async () => {
+      const path = await column.locator('[data-files-page] [data-files-path]:not(li)').boundingBox()
+      const up = await parent.boundingBox()
+      return path !== null && up !== null && path.width > 0
+        && path.x + path.width <= up.x && up.x + up.width <= width
+    }).toBe(true)
+  }
   expect(errors).toEqual({ warnings: [], pageErrors: [] })
 }, 120_000)
 

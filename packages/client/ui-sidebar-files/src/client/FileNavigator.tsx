@@ -16,8 +16,8 @@ import type { UseSidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-
 import type { FileTreeInput, TreeEntry } from './FileTree.tsx'
 import type { FactoryComponentPropsOf, RenderFactorySlot, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
-  Button, IconCloseOutlineRegular, IconEyeOffOutlineRegular, IconEyeOutlineRegular, IconInfoOutlineRegular, IconSearchOutlineRegular,
-  StateDot, Tooltip,
+  Button, IconChevronUpOutlineRegular, IconCloseOutlineRegular, IconEyeOffOutlineRegular, IconEyeOutlineRegular,
+  IconInfoOutlineRegular, IconSearchOutlineRegular, StateDot, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   fileAddressFor, relativeDirectoryUnder, relativizeToCwd, resolveWorkspacePath, sessionFileAddress,
@@ -293,7 +293,6 @@ export function FileNavigator({
   const tree = state?.tree?.root === directory ? state?.tree : undefined
   const rootLevel = tree?.levels[tree.root]
   const parentDirectory = rootLevel?.kind === 'ready' ? rootLevel.level.parentPath : undefined
-  const [pathDraft, setPathDraft] = useState<string | undefined>(undefined)
   // The face resolves every key to a source, so the renderer never reports one unavailable.
   /* v8 ignore next -- the fallback only satisfies the keyed hook's optional snapshot type. */
   const preferences: WorkspaceSearchPreferences = useSearchPreferences(cwd ?? '') ?? defaultSearchPreferences()
@@ -494,25 +493,16 @@ export function FileNavigator({
           }}
         />
       )}
-      <form className={css.pathBar} aria-label={t('path.label')} onSubmit={(event) => {
-        event.preventDefault()
-        navigate(paneId, pathDraft ?? directory ?? '')
-        setPathDraft(undefined)
-      }}>
-        <button type="button" className={css.pathButton} data-files-parent
-          disabled={state?.navigating || parentDirectory === undefined || parentDirectory === directory}
-          onClick={() => {
-            if (parentDirectory !== undefined) navigate(paneId, parentDirectory)
-            setPathDraft(undefined)
-          }}>{t('path.parent')}</button>
-        <input className={css.pathInput} name="directory" aria-label={t('path.label')} data-files-path-input
-          value={pathDraft ?? directory ?? ''} onChange={(event) => { setPathDraft(event.target.value) }}
-          spellCheck={false} autoComplete="off" autoCapitalize="none" />
-        <button type="submit" className={css.pathButton} disabled={state?.navigating} data-files-go>{t('path.go')}</button>
-      </form>
       {state?.navigating && <p className={css.note} role="status">{t('loading')}</p>}
       {state?.navigationFailure !== undefined && <p className={css.note} role="alert">{failureLine(t, state.navigationFailure)}</p>}
       {searchBarOpen && <div className={css.searchBar}>
+        {!page && <Tooltip label={t('path.parent')} side="bottom" portal>
+          <button type="button" className={css.tool} aria-label={t('path.parent')} data-files-parent
+            disabled={state?.navigating || parentDirectory === undefined || parentDirectory === directory}
+            onClick={() => { if (parentDirectory !== undefined) navigate(paneId, parentDirectory) }}>
+            <IconChevronUpOutlineRegular />
+          </button>
+        </Tooltip>}
         <div className={css.searchField}>
           <Tooltip label={t('search.settings')} side="bottom" portal>
             <button ref={trigger} type="button" className={clsx(css.tool, css.searchTool)} aria-label={t('search.settings')}
