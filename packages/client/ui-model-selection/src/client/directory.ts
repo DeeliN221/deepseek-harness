@@ -16,6 +16,7 @@ import { RemoteError, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol
 import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelCatalogDirectory } from './catalog.ts'
+import { replacesSession } from './draft-guard.ts'
 
 /** Directory snapshot both entries render from. */
 export interface ModelDirectoryState {
@@ -67,6 +68,9 @@ export class ModelDirectory {
    * @param projected - durable model selection projected from Session history.
    * @param isBlank - whether this Session has no first message yet.
    * @param track - desktop-only callback after a successful user selection.
+   * @param openSession - open the Session the Host created for a replacement switch.
+   * @param switchGate - refuse a switch that would strand composer state; `replacing`
+   *   is the pre-flight prediction, or true once the Host reports a new Session.
    */
   constructor(
     private readonly selectModel: (
@@ -79,7 +83,7 @@ export class ModelDirectory {
     private readonly isBlank: () => boolean,
     private readonly track?: TrackProductEvent,
     private readonly openSession?: (id: SessionId) => void,
-    private readonly beforeSwitch?: () => string | null,
+    private readonly switchGate?: (selection: ModelSelection, replacing: boolean) => string | null,
   ) {
     this.unsubscribeCatalog = catalog.store.subscribe(() => { this.syncInputs() })
     this.unsubscribeSelection = projected.subscribe(() => { this.syncInputs() })
@@ -107,6 +111,14 @@ export class ModelDirectory {
   async select(selection: ModelSelection): Promise<RemoteResult<void>> {
     this.assertAvailable()
     const previous = this.store.getSnapshot().current
+    // Pre-flight: a replacement switch is refused BEFORE the Host creates the
+    // Session it replaces this one with, so the refusal never leaves an empty
+    // Session behind in the workspace.
+    const blocker = this.switchGate?.(selection, replacesSession(selection, previous)) ?? null
+    if (blocker !== null) {
+      this.store.update((s) => { s.status = 'ready'; s.pending = null; s.error = blocker })
+      return { ok: false, error: new RemoteError('gateway/bad-request', blocker, {}) }
+    }
     const previousEffort = previous?.reasoningEffort ?? (previous === null ? undefined : this.catalog.reasoningFor(previous)?.defaultEffort)
     const nextEffort = selection.reasoningEffort ?? this.catalog.reasoningFor(selection)?.defaultEffort
     const generation = ++this.generation
@@ -124,13 +136,13 @@ export class ModelDirectory {
       return result
     }
     if (result.value.sessionId !== undefined && result.value.sessionId !== this.sessionId) {
-      this.store.update((state) => { state.pending = null; state.status = 'ready' })
-      // The switch replaces the Session. A draft or runtime attachment cannot
-      // be faithfully re-bound by this plugin, so refuse instead of losing it.
-      const blocked = this.beforeSwitch?.()
-      if (blocked !== null && blocked !== undefined) {
-        this.store.update((state) => { state.pending = null; state.status = 'ready'; state.error = blocked })
-        return { ok: false, error: new RemoteError('gateway/bad-request', blocked, {}) }
+      // The Host replaced the Session even though the pre-flight did not predict
+      // it: a runtime attachment still cannot be re-bound by this plugin, so the
+      // refusal stands rather than losing it.
+      const lateBlocker = this.switchGate?.(selection, true) ?? null
+      if (lateBlocker !== null) {
+        this.store.update((state) => { state.pending = null; state.status = 'ready'; state.error = lateBlocker })
+        return { ok: false, error: new RemoteError('gateway/bad-request', lateBlocker, {}) }
       }
       this.store.update((state) => { state.status = 'ready'; state.pending = null; state.error = null })
       this.openSession?.(result.value.sessionId)

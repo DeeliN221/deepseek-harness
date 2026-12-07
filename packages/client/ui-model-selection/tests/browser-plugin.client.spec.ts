@@ -70,6 +70,13 @@ const GROUPS = [{
   }],
 }]
 
+/** An External Agent engine: its own provider, so a switch into it replaces the Session. */
+const ENGINE_GROUP = {
+  id: 'acp:copilot',
+  name: 'GitHub Copilot',
+  models: [{ id: 'gpt-5', name: 'GPT-5', description: 'Subscription engine.' }],
+}
+
 /** Boot the plugin over fake faces + a stateful fake host (current moves on selectModel). */
 async function bench(locale: 'zh' | 'en' = 'zh') {
   const ctx = new Context()
@@ -137,9 +144,20 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
   ctx.reflect.provide('remote.session', sessionRemote)
   ctx.reflect.provide('remote.subagents', subagentRemote)
   const blocks = new Map<SessionId, { reason: string } | undefined>()
+  // Per-Session Composer input state: the draft guard reads it through the
+  // conversation service's Session-addressed facade.
+  const drafts = new Map<SessionId, unknown>()
+  const scopeSessions = new WeakMap<object, SessionId>()
+  const emptyDraft = { draft: '', attachmentIds: [] as string[] }
   ctx.provide('conversation', {
     blocks: {
       set: (id: SessionId, block: { reason: string } | undefined) => { blocks.set(id, block) },
+    },
+    input: {
+      for: (actx: object) => {
+        const id = scopeSessions.get(actx)
+        return { state: { getSnapshot: () => (id === undefined ? undefined : drafts.get(id)) ?? emptyDraft } }
+      },
     },
   })
   let contribution: CommandContribution | undefined
@@ -210,6 +228,7 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
       ctx: handle.ctx,
     }
     bindings.set(id, binding)
+    scopeSessions.set(handle.ctx, id)
     handle.ctx.effect(() => () => {
       if (bindings.get(id) === binding) bindings.delete(id)
     })
@@ -218,6 +237,7 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
   return {
     ctx, fiber, mint, calls, remote, track, openSession,
     redirectSelectionTo: (id: SessionId) => { selectedSessionId = id },
+    setDraft: (key: string, state: unknown) => { drafts.set(sid(key), state) },
     contribution: () => contribution!,
     popup: (): PopupSelectSpec => {
       const ui = contribution!.ui
@@ -258,6 +278,62 @@ describe('ui-model-selection dual entry', () => {
         .resolves.toEqual({ ok: true, value: undefined })
       expect(b.openSession).toHaveBeenCalledExactlyOnceWith(target)
       expect(face.directory.getSnapshot().pending).toBeNull()
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
+  })
+  it('switches engines while the composer holds text, keeping it in the source Session', async () => {
+    const b = await bench()
+    try {
+      b.setGroups([...GROUPS, ENGINE_GROUP])
+      b.remote.emit('llm/adapters-updated', [])
+      b.mint('typed')
+      b.setDraft('typed', { draft: '半句话还没发', attachmentIds: [] })
+      const target = sid('copilot-session')
+      b.redirectSelectionTo(target)
+      const face = b.seat().inject!(sid('typed'))
+      await expect(face.select({ provider: 'acp:copilot', model: 'gpt-5' }))
+        .resolves.toEqual({ ok: true, value: undefined })
+      expect(b.calls.select).toBe(1)
+      expect(b.openSession).toHaveBeenCalledExactlyOnceWith(target)
+      expect(face.directory.getSnapshot().error).toBeNull()
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
+  })
+  it('refuses an engine switch with attachments before the Host creates the Session', async () => {
+    const b = await bench()
+    try {
+      b.setGroups([...GROUPS, ENGINE_GROUP])
+      b.remote.emit('llm/adapters-updated', [])
+      b.mint('uploading')
+      b.setDraft('uploading', { draft: '', attachmentIds: ['draft-1'] })
+      b.redirectSelectionTo(sid('orphan'))
+      const face = b.seat().inject!(sid('uploading'))
+      const result = await face.select({ provider: 'acp:copilot', model: 'gpt-5' })
+      expect(result).toMatchObject({ ok: false, error: { code: 'gateway/bad-request' } })
+      // Nothing reached the Host: no empty replacement Session is left behind.
+      expect(b.calls.select).toBe(0)
+      expect(b.openSession).not.toHaveBeenCalled()
+      expect(face.directory.getSnapshot()).toMatchObject({ status: 'ready', pending: null })
+      // The refusal reason is what both entries surface (seat toast / popup error).
+      expect(result?.ok === false ? result.error.message : '').toContain('附件')
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
+  })
+  it('refuses an unpredicted replacement with attachments after the Host answers', async () => {
+    const b = await bench()
+    try {
+      b.mint('native-upload')
+      b.setDraft('native-upload', { draft: '', attachmentIds: ['draft-1'] })
+      b.redirectSelectionTo(sid('late-orphan'))
+      const face = b.seat().inject!(sid('native-upload'))
+      const result = await face.select({ provider: 'external', model: 'deepseek-v4-flash' })
+      expect(result).toMatchObject({ ok: false, error: { code: 'gateway/bad-request' } })
+      expect(b.calls.select).toBe(1)
+      expect(b.openSession).not.toHaveBeenCalled()
+      expect(result?.ok === false ? result.error.message : '').toContain('附件')
     } finally {
       await b.ctx.fiber.dispose()
     }
