@@ -2967,7 +2967,7 @@ def normalize_snapshot_value(
     if not isinstance(value, dict):
         return value
 
-    if value.get("type") in ("job/registered", "job/settled"):
+    if value.get("type") in ("job/registered", "job/settled", "job/execution-timeout", "job/resources-unconfirmed"):
         data = value.get("data")
         job_id = data.get("jobId") if isinstance(data, dict) else None
         if (isinstance(job_id, str) and not re.fullmatch(r"\{\{id:[1-9]\d*\}\}", job_id)
@@ -2985,7 +2985,7 @@ def normalize_snapshot_value(
         data = normalized.get("data")
         if isinstance(data, dict) and "childCreatedAt" in data:
             data["childCreatedAt"] = 0
-    if normalized.get("type") in ("job/registered", "job/settled"):
+    if normalized.get("type") in ("job/registered", "job/settled", "job/execution-timeout", "job/resources-unconfirmed"):
         data = normalized.get("data")
         if isinstance(data, dict):
             for field in ("startedAt", "finishedAt"):

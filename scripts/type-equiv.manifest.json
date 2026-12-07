@@ -1148,6 +1148,11 @@
     },
     {
       "doc": "docs/subsystems/jobs.md",
+      "symbol": "JobExecutionTimeout",
+      "source": "packages/jobs/jobs/src/view.ts"
+    },
+    {
+      "doc": "docs/subsystems/jobs.md",
       "symbol": "JobRegisteredData",
       "source": "packages/jobs/jobs/src/types.ts"
     },

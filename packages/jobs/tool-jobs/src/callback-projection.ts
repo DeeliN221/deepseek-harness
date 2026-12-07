@@ -125,6 +125,7 @@ const jobCallbackEntrySchema = z.object({
     id: z.string(), kind: z.string(), label: z.string(),
     status: z.enum(['running', 'stopping', 'completed', 'killed', 'failed']),
     detail: z.string().optional(), startedAt: z.number(), finishedAt: z.number().optional(),
+    executionTimeout: z.object({ timeoutMs: z.number().positive(), stopConfirmed: z.boolean() }).optional(),
   }).optional(),
   outputLimitBytes: z.number().optional(),
   truncation: z.object({
@@ -140,6 +141,7 @@ const jobCallbackEntrySchema = z.object({
       id: z.string(), kind: z.string(), label: z.string(),
       status: z.enum(['running', 'stopping', 'completed', 'killed', 'failed']),
       detail: z.string().optional(), startedAt: z.number(), finishedAt: z.number().optional(),
+      executionTimeout: z.object({ timeoutMs: z.number().positive(), stopConfirmed: z.boolean() }).optional(),
     }),
     truncation: z.object({
       originalBytes: z.number().int().nonnegative(),
@@ -430,6 +432,27 @@ export const jobCallbackProjectionDefinition: ProjectionDefinition<'tool-jobs/ca
     switch (event.type) {
       case 'job/callback':
         return applyJobCallbackEvent(state, event.data)
+      case 'job/execution-timeout': {
+        const entry = state.callbacks[event.data.jobId]
+        if (event.data.owner !== state.owner || entry?.owner !== state.owner || entry.job?.status !== 'stopping'
+          || entry.job.executionTimeout !== undefined) return state
+        return { ...state, callbacks: { ...state.callbacks, [entry.jobId]: {
+          ...entry, job: { ...entry.job, executionTimeout: { timeoutMs: event.data.timeoutMs, stopConfirmed: false } },
+        } } }
+      }
+      case 'job/settled': {
+        const entry = state.callbacks[event.data.jobId]
+        if (event.data.owner !== state.owner || entry?.owner !== state.owner || entry.job?.status !== 'stopping'
+          || !event.data.producerReported || event.data.executionTimeout?.stopConfirmed === false) return state
+        const previous = entry.job
+        const job: PublicJobSnapshot = {
+          id: previous.id, kind: previous.kind, label: previous.label, startedAt: previous.startedAt,
+          status: event.data.status, finishedAt: event.data.finishedAt,
+          ...event.data.detail === undefined ? {} : { detail: event.data.detail },
+          ...event.data.executionTimeout === undefined ? {} : { executionTimeout: { ...event.data.executionTimeout } },
+        }
+        return { ...state, callbacks: { ...state.callbacks, [entry.jobId]: { ...entry, job } } }
+      }
       case 'job/callback-delivered':
         return applyJobCallbackDelivered(state, event.data)
       case 'job/callback-collection': {
@@ -474,5 +497,5 @@ export const jobCallbackProjectionDefinition: ProjectionDefinition<'tool-jobs/ca
         return state
     }
   },
-  stateVersion: 7,
+  stateVersion: 9,
 }

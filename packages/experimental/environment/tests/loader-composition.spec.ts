@@ -1528,11 +1528,28 @@ describe('waiting for a cancelled run to stop', () => {
     controller.abort(new Error('stop'))
     const failure = await pending.then(() => undefined, (error: unknown) => error)
     expect(failure).toEqual(withCode('ENVIRONMENT_RUN_STOPPED'))
-    expect(failure).toMatchObject({ message: 'Environment "local" stopped the cancelled run; every process it started has ended' })
+    expect(failure).toMatchObject({ message: 'Environment "local" stopped the cancelled run; its managed process ranges have stopped' })
     expect(performance.now() - cancelledAt).toBeGreaterThanOrEqual(killGraceMs - 5)
     expect(exists(pid)).toBe(false)
     await expect(runOnce(ctx.environments, target(ctx), () => 'next', null, { signal: new AbortController().signal, awaitStop: true, result: z.string() }))
       .resolves.toBe('next')
+  })
+
+  it.each([false, true])('keeps an unconfirmed cleanup unknown when awaitStop is %s', async (awaitStop) => {
+    const ctx = await boot(serve)
+    const reached = Promise.withResolvers<undefined>()
+    daemonWith(ctx, 'unconfirmed-cleanup', async (signal) => {
+      reached.resolve(undefined)
+      if (awaitStop) await aborted(signal)
+      throw Object.assign(new Error('process range still exists'), { code: 'ENVIRONMENT_RESOURCES_UNCONFIRMED' })
+    })
+    const controller = new AbortController()
+    const call = ctx.environments.define(() => null, { result: z.null() })
+    const pending = call(EnvironmentHandle('unconfirmed-cleanup'), undefined, { signal: controller.signal, awaitStop })
+    const observed = expect(pending).rejects.toEqual(withCode('ENVIRONMENT_OUTCOME_UNKNOWN'))
+    await reached.promise
+    if (awaitStop) controller.abort(new Error('stop'))
+    await observed
   })
 
   it('resolves with the result of a run that finished before its cancellation reached the daemon', async () => {

@@ -34,6 +34,13 @@ Global model selection API over the LLM registry and the configured Agent defaul
 
 ```ts cordis-catalog
 /**
+ * Contribute model groups and engine failures the LLM registry cannot list.
+ * @param source - reads the contribution on every catalog build.
+ * @returns the disposer that removes it; register it through the caller's `ctx.effect`.
+ */
+registerCatalogSource(source: ModelCatalogSource): () => void
+
+/**
  * Make the default an account model after login when no provider API key is configured.
  * A saved default naming a listed account model is retained with its reasoning effort.
  * @returns after saving the first available model or retaining the existing default.

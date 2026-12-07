@@ -45,6 +45,7 @@ function observableProcess(streams: { stdout: { text: string }; stderr: { text: 
     exitCode: null,
     signal: null,
     done,
+    waitForExit: () => Promise.resolve(),
     readOutput: () => ({ delta: '', lossy: false }),
     kill: () => false,
     observed: { stdout: scriptedReader(streams.stdout), stderr: scriptedReader(streams.stderr) },
@@ -171,6 +172,7 @@ describe('background pwsh output', () => {
       exitCode: null,
       signal: null,
       done,
+      waitForExit: () => Promise.resolve(),
       readOutput: () => ({ delta: '', lossy: false }),
       kill: () => false,
       observed: {
@@ -264,6 +266,7 @@ describe('foreground commands as jobs (pwsh)', () => {
       exitCode: null,
       signal: null,
       done: new Promise<void>((resolve) => { resolveDone = resolve }),
+      waitForExit: () => Promise.resolve(),
       readOutput: () => ({ delta: '', lossy: false }),
       observed: { stdout: scriptedReader({ text: partial }), stderr: scriptedReader({ text: '' }) },
       kill: () => {

@@ -170,7 +170,7 @@ interface ShellSandboxInfo {
 
 ## 后台进程：`ShellProcess`
 
-`start()` 在异步启动准备完成后返回句柄；取消或准备失败会在发布前拒绝调用。该句柄没有 id 或 owner。`dsh-tool-bash` 将它适配为 `ctx.jobs.start()` 钩子；随后由通用运行时拥有任务标识与生命周期。`done` 会在底层进程结算时完成且绝不 reject；subprocess 提供方的 rejection 会生成状态为 `killed` 的进程，并把不声明阶段的错误写入 stderr。进程结算后仍可读取，并且沙箱事实会在 `done` 完成前写入。
+`start()` 在异步启动准备完成后返回句柄；取消或准备失败会在发布前拒绝调用。该句柄没有 id 或 owner。`dsh-tool-bash` 将它适配为 `ctx.jobs.start()` 钩子；随后由通用运行时拥有任务标识与生命周期。`done` 会在底层进程结算时完成且绝不 reject；subprocess 提供方的 rejection 会生成状态为 `killed` 的进程，并把不声明阶段的错误写入 stderr。进程结算后仍可读取，并且沙箱事实会在 `done` 完成前写入。 `waitForExit()` 还会确认提供方管理的进程范围已为空；直接进程结束不能确认后代已释放。直接命令结束后，`kill()` 仍可终止该受管范围。
 
 ```ts type-equiv
 /**
@@ -191,6 +191,13 @@ interface ShellProcess {
    * rejection settles as `killed` with a stage-neutral error on stderr).
    */
   readonly done: Promise<void>
+  /**
+   * Wait for direct completion and confirmation that the provider-managed range is empty.
+   * Rejects when range observation fails; direct completion alone does not release descendants.
+   * Platform containment limits still apply, including escaped descendants on fallback hosts.
+   * @returns completion only after the provider confirms its managed range empty.
+   */
+  waitForExit(): Promise<void>
   /** Sandbox facts, stamped once a confined process settles. */
   sandbox?: ShellSandboxInfo
   /**
@@ -207,8 +214,8 @@ interface ShellProcess {
    */
   observed: ShellObservedStreams
   /**
-   * Terminate the provider-managed range. Returns false when it had already finished
-   * (no-op); idempotent.
+   * Request termination of the provider-managed range, including descendants after direct completion.
+   * Returns false when its exit was confirmed or termination was already requested; idempotent.
    */
   kill(): boolean
 }

@@ -10,6 +10,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
  * - `JOB_FOREIGN_SESSION` — the job belongs to another Session.
  * - `JOB_OWNER_NOT_LIVE` — the owning Agent is no longer live.
  * - `JOB_OWNER_REGISTRY_UNAVAILABLE` — a job names an owner, but the composition has no Agent registry to resolve it.
+ * - `JOB_INVALID_EXECUTION_TIMEOUT` — the requested execution budget is outside the platform timer range.
  * - `JOB_LIMIT_REACHED` — the registry's configured job limit is reached.
  */
 export const JOB_ERROR_CODES = [
@@ -19,6 +20,7 @@ export const JOB_ERROR_CODES = [
   'JOB_OWNER_NOT_LIVE',
   'JOB_OWNER_REGISTRY_UNAVAILABLE',
   'JOB_LIMIT_REACHED',
+  'JOB_INVALID_EXECUTION_TIMEOUT',
 ] as const
 
 /** One code from {@link JOB_ERROR_CODES}. */

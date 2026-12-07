@@ -282,7 +282,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-session-controller`
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `llm` · `remoteAccess` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `typertGateway` · `workspaceRegistry`
-- `source`: [`packages/api/session-controller/src/index.ts:74`](../packages/api/session-controller/src/index.ts)
+- `source`: [`packages/api/session-controller/src/index.ts:76`](../packages/api/session-controller/src/index.ts)
 
 ```ts config-catalog
 /** Session Controller deployment policy. */
@@ -347,7 +347,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-api-settings-controller`
 
-- `source`: [`packages/api/settings-controller/src/index.ts:36`](../packages/api/settings-controller/src/index.ts)
+- `source`: [`packages/api/settings-controller/src/index.ts:37`](../packages/api/settings-controller/src/index.ts)
 
 ```ts config-catalog
 /** Host integrations replaceable by direct unit tests. */
@@ -1350,8 +1350,8 @@ export interface Config {
   /**
    * Time the daemon has to answer a cancelled run before the connection closes and the next run reconnects. The daemon
    * terminates the worker thread of a run that has not stopped within half of it, and answers only once the run's
-   * `exec` process groups have ended, which takes up to `killGraceMs` while a command still runs; below `killGraceMs`
-   * the connection closes before such a run's answer arrives, and the run is reported as an unknown outcome.
+   * `exec` process groups have ended. Cleanup allows `killGraceMs` after TERM and again after KILL; an unconfirmed
+   * release or a connection that closes before the answer reports an unknown outcome.
    */
   cancelGraceMs: number
   /** Time between SIGTERM and SIGKILL for the process groups of a run's remaining `exec` calls. */
@@ -2743,6 +2743,8 @@ export interface Config {
   settledRetainBytes?: number
   /** Poll interval for a job's pull sources, in milliseconds; omission defaults to 150. */
   pumpPollMs?: number
+  /** Time allowed for producer settlement after execution expiry before a diagnostic (default 10000 ms). */
+  stopConfirmationTimeoutMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-jobs-local -->
@@ -5414,8 +5416,8 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-tool-bash`
 
-- `inject`: `tools` · `shell` · `systemPrompt` · `shellEnv` · `workingDirectory`
-- `source`: [`packages/shell/tool-bash/src/index.ts:45`](../packages/shell/tool-bash/src/index.ts)
+- `inject`: `tools` · `shell` · `systemPrompt` · `shellEnv` · `workingDirectory` · `sessionProjections`
+- `source`: [`packages/shell/tool-bash/src/index.ts:47`](../packages/shell/tool-bash/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the bash tool. */
@@ -5435,6 +5437,12 @@ export interface Config {
    * controller) also runs under the deadline kill.
    */
   promoteOnTimeout?: boolean
+  /** Total execution time including preparation and foreground waiting (default 600000 ms); promotion does not reset it. */
+  executionTimeoutMs?: number
+  /** Same command/directory timeouts allowed per admitted user request before repeat admission is refused (default 1). */
+  maxTimeoutsPerCommand?: number
+  /** Total Bash execution timeouts allowed per admitted user request before recovery requires user input (default 3). */
+  maxTimeoutsPerRequest?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-bash -->

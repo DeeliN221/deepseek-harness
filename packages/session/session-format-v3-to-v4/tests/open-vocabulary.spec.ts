@@ -8,6 +8,19 @@ function artifact(events: readonly { type: string; data: unknown; ignorable?: tr
 }
 
 describe('known V4 event interpretation', () => {
+  it.each([
+    { type: 'bash/execution-registered', data: { jobId: 'bash-1', fingerprint: 'scope' } },
+    { type: 'bash/execution-timeout', data: { fingerprint: 'scope' } },
+    { type: 'job/execution-timeout', data: { jobId: 'bash-1', owner: 'owner', kind: 'bash', label: 'search', startedAt: 1, timeoutMs: 600000 } },
+    { type: 'job/resources-unconfirmed', data: { jobId: 'bash-1', owner: 'owner', kind: 'bash', label: 'search', startedAt: 1, detail: 'release unknown' } },
+  ])('refuses required recovery event $type before interpreting its payload with an older vocabulary', (event) => {
+    const input = artifact([event])
+    const before = JSON.stringify(input)
+    expect(() => restoreReleasedV4Artifact(input, new Set())).toThrow(/unknown event type/)
+    expect(JSON.stringify(input)).toBe(before)
+    expect(restoreReleasedV4Artifact(input, new Set([event.type]))).toBe(input)
+  })
+
   it('keeps unknown ignorable payloads and coordinates opaque to every native semantic pass', () => {
     const unknown = ['tool/result', 'system/message', 'request/header', 'session/title-llm-request', 'subagent/catalog', 'session-log-deepseek/delivery-accepted', 'compaction/start', 'compaction/end', 'session/end-seed'].map(type => ({ type, data: null, ignorable: true as const }))
     const input = artifact([...unknown, { type: 'turn/start', data: { turn: 1 } }, { type: 'turn/end', data: { turn: 1 } }])

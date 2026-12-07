@@ -8,3 +8,5 @@ header:
   pin: true
   systemPromptSource: text-turn
   toolSchemasSource: session/text-turn
+replay:
+  override: true

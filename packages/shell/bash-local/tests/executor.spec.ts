@@ -276,10 +276,10 @@ describe('LocalBashExecutor.start (background process handles)', () => {
     expect(proc.kill()).toBe(false)
   })
 
-  it('kill() returns false for a naturally completed process', async () => {
+  it('kill() returns false after the managed range is confirmed empty', async () => {
     const { bash } = await setup()
     const proc = (await start(bash, bash.resolve({ command: 'true' })))
-    await proc.done
+    await proc.waitForExit()
     expect(proc.status).toBe('completed')
     expect(proc.kill()).toBe(false)
   })
@@ -322,6 +322,26 @@ describe('LocalBashExecutor.start (background process handles)', () => {
     await proc.done
     expect(proc.observed.stderr.readFrom(0).text).toBe('err\n')
     expect(proc.observed.stdout.readFrom(0).text).toBe('')
+  })
+
+  it('can terminate a surviving managed range after the direct command completed', async () => {
+    const { ctx, bash } = await setup()
+    const range = Promise.withResolvers<boolean>()
+    const reader: SubprocessOutputReader = { readFrom: () => ({ text: '', nextOffset: 0, lossy: false }) }
+    const terminate = vi.fn()
+    vi.spyOn(ctx.subprocess, 'spawn').mockReturnValue({
+      control: undefined, stdin: undefined, stdout: undefined, stderr: undefined,
+      collected: { stdout: reader, stderr: reader },
+      done: Promise.resolve({ exitCode: 0, signal: null }), terminate, waitForExit: () => range.promise,
+    } satisfies SubprocessHandle)
+    const proc = await start(bash, bash.resolve({ command: 'direct command with descendants' }))
+    await proc.done
+    expect(proc.status).toBe('completed')
+    expect(proc.kill()).toBe(true)
+    expect(terminate).toHaveBeenCalledOnce()
+    range.resolve(true)
+    await proc.waitForExit()
+    expect(proc.kill()).toBe(false)
   })
 
   it('reports both unread stderr and an asynchronous provider rejection exactly once', async () => {

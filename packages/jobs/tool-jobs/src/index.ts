@@ -125,6 +125,14 @@ const PUBLIC_JOB_SCHEMA = {
       enum: ['running', 'stopping', 'completed', 'killed', 'failed'],
     },
     detail: { type: 'string' },
+    executionTimeout: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        timeoutMs: { type: 'number', required: true },
+        stopConfirmed: { type: 'boolean', required: true },
+      },
+    },
     startedAt: { type: 'integer', required: true },
     finishedAt: { type: 'integer' },
   },
@@ -213,6 +221,7 @@ function boundedSnapshot(summary: {
   readonly startedAt: number
   readonly detail?: string | undefined
   readonly finishedAt?: number | undefined
+  readonly executionTimeout?: JobView['executionTimeout']
 }): PublicJobSnapshot {
   const bounded: PublicJobSnapshot = {
     id: summary.id,
@@ -221,6 +230,7 @@ function boundedSnapshot(summary: {
     status: summary.status,
     startedAt: summary.startedAt,
     ...(summary.finishedAt === undefined ? {} : { finishedAt: summary.finishedAt }),
+    ...(summary.executionTimeout === undefined ? {} : { executionTimeout: { ...summary.executionTimeout } }),
   }
   return summary.detail === undefined
     ? bounded
@@ -323,7 +333,7 @@ function noticeDetail(job: JobView): string {
   const text = job.label.trimStart()
   const newline = text.indexOf('\n')
   const label = boundContextSummary(newline === -1 ? text : `${text.slice(0, newline)}…`)
-  return ` (${job.kind}: ${label}) finished ${statusLine(boundedSnapshot(publicJob(job)))}`
+  return ` (${job.kind}: ${label}) ${job.status === 'stopping' ? 'reported stopping when this notice was recorded' : 'finished'} ${statusLine(boundedSnapshot(publicJob(job)))}`
 }
 
 /**
@@ -336,16 +346,26 @@ function noticeDetail(job: JobView): string {
  */
 function inlineCompletionNotice(job: JobView, output: string, maxBytes: number): string | undefined {
   const head = `background job ${job.id}${noticeDetail(job)}`
-  const text = output.length === 0 ? `${head}. No new output.` : `${head}. Output:\n${output.replace(/\n$/, '')}`
+  const outputLabel = job.executionTimeout === undefined ? 'Output' : 'Partial output'
+  const text = (output.length === 0 ? `${head}. No new output.` : `${head}. ${outputLabel}:\n${output.replace(/\n$/, '')}`) + timeoutRecovery(job)
   const bytes = encoder.encode(text).byteLength
   return bytes <= maxBytes && bytes <= (job.outputLimitBytes ?? Infinity) ? text : undefined
+}
+
+/** Recovery guidance accompanies both inline and deferred timeout output. */
+function timeoutRecovery(job: JobView): string {
+  if (job.executionTimeout === undefined && job.status !== 'stopping') return ''
+  const stop = job.executionTimeout?.stopConfirmed === true
+    ? 'The producer confirmed execution resource release.'
+    : 'At the time this notice was recorded, stopping was unconfirmed; the operation may still run. Check the latest state with job_output. Diagnose it without starting an overlapping copy of the same operation.'
+  return `\n${stop} Output may be partial; use job_output for retained output and the latest state. Narrow the scope, split work into batches, or choose another method. Do not repeat the same operation indefinitely.`
 }
 
 function fitCompletionNotice(job: JobView): string {
   const prefix = `background job ${job.id}`
   const detail = noticeDetail(job)
-  const action = '\nDone; job_output.'
-  const complete = `${prefix}${detail}. Read its output with job_output.`
+  const action = job.executionTimeout === undefined && job.status !== 'stopping' ? '\nDone; job_output.' : timeoutRecovery(job)
+  const complete = `${prefix}${detail}. Read its output with job_output.${timeoutRecovery(job)}`
   const maxBytes = job.outputLimitBytes
   if (maxBytes === undefined || encoder.encode(complete).byteLength <= maxBytes) return complete
   const omitted = '\n[notice truncated]'
@@ -583,8 +603,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   // cannot report it `awaited`, because releasing the wait already left the
   // waiter set. One pending claim per released read keeps parallel waits on the
   // same job covered until the last of their reads commits.
-  /** A settlement event, the one kind this plugin delivers. */
+  /** Terminal settlements share callback delivery with unconfirmed-stop diagnostics. */
   type SettledEvent = Extract<JobEvent, { type: 'settled' }>
+  type NoticeEvent = SettledEvent | Extract<JobEvent, { type: 'stop-unconfirmed' }>
   const beginReleasedRead = (id: JobId): (() => void) => {
     const claim = releasedReads.get(id) ?? { pending: 0 }
     releasedReads.set(id, claim)
@@ -706,15 +727,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     entry.collection === undefined && entry.inline !== true && (entry.held === undefined || entry.job === undefined)
     && !ctx.jobs.list(owner.id).some(job => job.id === entry.jobId)
 
-  const unavailableMessage = (message: UserMessage, entry: JobCallbackEntry): UserMessage => ({
-    ...message,
-    content: [{
-      type: 'text',
-      text: entry.held === undefined
+  const unavailableMessage = (message: UserMessage, entry: JobCallbackEntry): UserMessage => {
+    let text: string
+    if (entry.job?.status === 'stopping' || entry.job?.executionTimeout?.stopConfirmed === false) {
+      const expiry = entry.job.executionTimeout === undefined
+        ? '' : ` exceeded its total execution wall-clock limit of ${entry.job.executionTimeout.timeoutMs}ms and`
+      text = `Background job ${entry.jobId}${expiry} has unconfirmed resource release; its state after restart is unknown. Diagnose the original operation without starting an overlapping copy. Narrow the scope, split work into batches, or choose another method. Output may be partial and unavailable after restart.`
+    } else {
+      text = entry.held === undefined
         ? `Background job ${entry.jobId} finished; its output is unavailable after restart.`
-        : `Background job ${entry.jobId} finished; output was retained but cannot be retrieved after restart.`,
-    }],
-  })
+        : `Background job ${entry.jobId} finished; output was retained but cannot be retrieved after restart.`
+    }
+    return { ...message, content: [{ type: 'text', text }] }
+  }
 
   const processCallbackEntry = async (owner: Agent, jobId: JobId): Promise<void> => {
     if (!isCurrentOwner(owner) || releasedReads.has(jobId)) return
@@ -897,8 +922,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * Deliver one settlement that no caller already collected.
    * @param event - the settlement to announce.
    */
-  const deliverSettlement = (event: SettledEvent): void => {
-    if (!autoDelivery || disposed || event.cause === 'teardown' || event.job.owner === undefined) return
+  const deliverSettlement = (event: NoticeEvent): void => {
+    if (!autoDelivery || disposed || (event.type === 'settled' && event.cause === 'teardown') || event.job.owner === undefined) return
     // The destination is the agent registered for the owner session now. An
     // owned job needed the agent registry to start, so the registry is only
     // absent here when it left before settlement — and then no inbox is left.
@@ -910,7 +935,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     // A stream longer than the bound cannot fit, so the read stays in the
     // registry. A read whose result makes the notice too long is held for
     // `job_output`, whose result the tool pipeline bounds and spills.
-    const preview = inlineBytes > 0 && event.job.output.total <= inlineBytes
+    const preview = event.type === 'settled' && inlineBytes > 0 && event.job.output.total <= inlineBytes
       ? ctx.jobs.previewRead(event.job.id, event.job.owner)
       : undefined
     const held = preview === undefined ? undefined : readBody(preview).text
@@ -983,11 +1008,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       message,
       deliveryMode: intendedMode,
       inline: inline !== undefined,
+      job: persistedSnapshot,
       ...(persistedHeld === undefined
         ? {}
         : {
           held: persistedHeld,
-          job: persistedSnapshot,
           ...(heldFacts === undefined ? {} : { truncation: heldFacts }),
         }),
       ...(event.job.outputLimitBytes === undefined ? {} : { outputLimitBytes: event.job.outputLimitBytes }),
@@ -1058,6 +1083,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           if (withdrawRemoved(owner, event.job.id)) void flushOwner(owner, event.job.id)
         }
       }
+      return
+    }
+    if (event.type === 'stop-unconfirmed') {
+      deliverSettlement(event)
       return
     }
     if (event.type !== 'settled') return
@@ -1183,7 +1212,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
               || (entry.status !== 'canceled' && entry.held !== undefined
                 && (entry.inline !== true || (entry.status === 'delivered' && !entry.consumed)))
               || entry.collection !== undefined)
-          if (eligible) {
+          const unconfirmedLive = entry?.job?.status === 'stopping'
+            && jobs.list(agent?.id).some(job => job.id === id && (job.status === 'running' || job.status === 'stopping'))
+          if (eligible && !unconfirmedLive) {
             const live = jobs.list(agent.id).some(job => job.id === id)
             const preview = live ? jobs.previewRead(id, agent.id) : undefined
             if (live && preview === undefined) throw new Error(`job ${id}: registry cannot preview output safely`)

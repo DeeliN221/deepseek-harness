@@ -15,6 +15,7 @@ function processHandle() {
   const readOutput = vi.fn(() => ({ delta: 'output', lossy: false }))
   const process: ShellProcess = {
     status: 'running', exitCode: null, signal: null, done: exited.promise,
+    waitForExit: () => Promise.resolve(),
     readOutput, kill,
     observed: {
       stdout: { readFrom: fromByte => ({ text: 'output'.slice(fromByte), nextOffset: 6, lossy: false }) },

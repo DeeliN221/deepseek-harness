@@ -12,7 +12,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session as SessionInterface, SessionEvent } from '@deepseek-ai/dsh-session'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { MemorySessionDataService, createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { bindScopeParent, createScope, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
@@ -20,6 +20,7 @@ import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { JobAppendOptions, JobHandle, JobHooks, JobOutcome, JobOutputSource, JobSpec, JobView } from '@deepseek-ai/dsh-jobs'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import { publicJob, renderModelDelta, statusLine } from '../src/render.ts'
+import { jobCallbackProjectionDefinition } from '../src/callback-projection.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 declare module '@deepseek-ai/dsh-jobs' {
@@ -38,6 +39,7 @@ const fakeInboxes = new WeakMap<Agent, ReturnType<typeof createUserMessage>[]>()
 /** Registry knobs a test may narrow; every producer here pushes, so the pump stays idle. */
 interface RegistryConfig {
   retainBytes?: number
+  stopConfirmationTimeoutMs?: number
 }
 
 /** First-seen ids are test-local ordinals; the runtime id is opaque. */
@@ -162,7 +164,7 @@ function producer(overrides: Partial<Omit<JobSpec, 'run' | 'output'> & JobHooks>
   let settle!: (outcome: JobOutcome) => void
   let handle: JobHandle | undefined
   const cancels: (string | undefined)[] = []
-  const { kind = 'bash', label = 'sleep 60', owner, outputLimitBytes, ...hookOverrides } = overrides
+  const { kind = 'bash', label = 'sleep 60', owner, outputLimitBytes, executionTimeoutMs, ...hookOverrides } = overrides
   const hooks: JobHooks = {
     cancel(reason) { cancels.push(reason) },
     done: new Promise<JobOutcome>((res) => { settle = res }),
@@ -173,6 +175,7 @@ function producer(overrides: Partial<Omit<JobSpec, 'run' | 'output'> & JobHooks>
     label,
     ...owner !== undefined ? { owner } : {},
     ...outputLimitBytes !== undefined ? { outputLimitBytes } : {},
+    ...executionTimeoutMs === undefined ? {} : { executionTimeoutMs },
     run: (job) => { handle = job; return hooks },
   }
   const started = (): JobHandle => {
@@ -1732,4 +1735,140 @@ describe('released waits crossed by a settlement', () => {
       } finally { p.settle({ status: 'completed' }) }
     } finally { await ctx.fiber.dispose() }
   })
+})
+
+
+describe('execution timeout callback delivery', () => {
+  it('persists one unconfirmed diagnostic, keeps output readable, and does not wake again on later settlement', async () => {
+    const { ctx } = await setup({}, { stopConfirmationTimeoutMs: 10 })
+    const followup = vi.fn()
+    const resume = vi.fn()
+    const owner = await fakeAgent(ctx, 'timeout-callback-owner', { status: 'idle', followup, resume })
+    const p = producer({ owner: owner.id, executionTimeoutMs: 100 })
+    vi.useFakeTimers()
+    try {
+      const id = ctx.jobs.start(p.spec)
+      p.append('partial output\n')
+      await vi.advanceTimersByTimeAsync(110)
+      expect(followup).toHaveBeenCalledTimes(1)
+      expect(resume).toHaveBeenCalledTimes(1)
+      const pending = owner.session.snapshotEvents().find(event => event.type === 'job/callback' && event.data.status === 'pending')
+      expect(pending).toMatchObject({ data: { job: { status: 'stopping', executionTimeout: { timeoutMs: 100, stopConfirmed: false } } } })
+      expect(JSON.stringify(pending)).toContain('Diagnose it without starting an overlapping copy')
+      expect(JSON.stringify(pending)).toContain('split work into batches')
+      const definition = jobCallbackProjectionDefinition
+      const history = owner.session.snapshotEvents()
+      const boundary = history.findIndex(event => event.type === 'job/callback') + 1
+      const initial = definition.init(owner.session.header, 0 as SessionLogOffset)
+      const prefix = history.slice(0, boundary).reduce((state, event) => definition.apply(state, event), initial)
+      const checkpoint = definition.stateSchema.parse(JSON.parse(JSON.stringify(prefix)))
+      const restored = history.slice(boundary).reduce((state, event) => definition.apply(state, event), checkpoint)
+      const replayed = history.reduce((state, event) => definition.apply(state, event), initial)
+      expect(restored).toEqual(replayed)
+      expect(restored.callbacks[id]?.job?.executionTimeout).toEqual({ timeoutMs: 100, stopConfirmed: false })
+
+      const interim = await call(ctx, 'job_output', { job_id: id }, owner)
+      expect(interim.isError).not.toBe(true)
+      expect(interim.value).toMatchObject({ text: 'partial output\n', job: { status: 'stopping', executionTimeout: { stopConfirmed: false } } })
+      const finished = ctx.jobs.wait(id, 1000, owner.id)
+      p.settle({ status: 'completed', exitCode: 0 })
+      await finished
+      await vi.advanceTimersByTimeAsync(0)
+      expect(followup).toHaveBeenCalledTimes(1)
+      expect(resume).toHaveBeenCalledTimes(1)
+      const settledHistory = owner.session.snapshotEvents()
+      const settledState = settledHistory.reduce((state, event) => definition.apply(state, event), initial)
+      const settledFromCheckpoint = settledHistory.slice(boundary).reduce((state, event) => definition.apply(state, event), checkpoint)
+      expect(settledFromCheckpoint).toEqual(settledState)
+      expect(settledState.callbacks[id]?.job).toMatchObject({ status: 'completed', executionTimeout: { stopConfirmed: true } })
+      expect(settledState.callbacks[id]?.messageId).toBe(restored.callbacks[id]?.messageId)
+      expect(settledState.callbacks[id]?.held).toBe(restored.callbacks[id]?.held)
+      const oldEntry = restored.callbacks[id]
+      const settlement = settledHistory.find(event => event.type === 'job/settled' && event.data.jobId === id)
+      if (oldEntry?.job === undefined || settlement === undefined) throw new Error('missing callback or settlement fixture')
+      const retained = { ...restored, callbacks: { ...restored.callbacks, [id]: {
+        ...oldEntry, held: 'uncollected held output',
+        collection: { callId: brandString<ToolCallId>('collection-before-confirmation'), text: 'retry-safe result', job: oldEntry.job },
+      } } }
+      const refreshed = definition.apply(retained, settlement)
+      expect(refreshed.callbacks[id]?.held).toBe('uncollected held output')
+      expect(refreshed.callbacks[id]?.collection).toBe(retained.callbacks[id]?.collection)
+      expect(refreshed.callbacks[id]?.message).toBe(oldEntry.message)
+      expect(refreshed.callbacks[id]?.status).toBe(oldEntry.status)
+      expect(refreshed.callbacks[id]?.job?.executionTimeout?.stopConfirmed).toBe(true)
+      expect(definition.apply(refreshed, settlement)).toBe(refreshed)
+      const final = await call(ctx, 'job_output', { job_id: id }, owner)
+      expect(final.isError).not.toBe(true)
+      expect(final.value).toMatchObject({ job: { status: 'completed', executionTimeout: { timeoutMs: 100, stopConfirmed: true } } })
+      expect(text(final)).toContain('execution resources released')
+    } finally {
+      p.settle({ status: 'killed' })
+      await ctx.fiber.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('reports a confirmed timeout even when the command exits successfully after cancellation', async () => {
+    const { ctx } = await setup()
+    const followup = vi.fn()
+    const owner = await fakeAgent(ctx, 'confirmed-timeout-owner', { status: 'idle', followup })
+    const p = producer({ owner: owner.id, executionTimeoutMs: 100 })
+    vi.useFakeTimers()
+    try {
+      const id = ctx.jobs.start(p.spec)
+      await vi.advanceTimersByTimeAsync(100)
+      p.settle({ status: 'completed', exitCode: 0 })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(followup).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(followup.mock.calls)).toContain('total execution wall-clock limit: 100ms expired')
+      expect(JSON.stringify(followup.mock.calls)).toContain('producer confirmed execution resource release')
+      const pending = owner.session.snapshotEvents().find(event => event.type === 'job/callback' && event.data.status === 'pending')
+      expect(pending).toMatchObject({ data: { job: { executionTimeout: { timeoutMs: 100, stopConfirmed: true } } } })
+      expect(ctx.jobs.get(id, owner.id)).toMatchObject({ status: 'completed', exitCode: 0 })
+    } finally {
+      p.settle({ status: 'killed' })
+      await ctx.fiber.dispose()
+      vi.useRealTimers()
+    }
+  })
+})
+
+
+it('delivers an immediate diagnostic for resource uncertainty without inventing a timeout', async () => {
+  const { ctx } = await setup()
+  const followup = vi.fn()
+  const owner = await fakeAgent(ctx, 'early-unknown-notice', { status: 'idle', followup })
+  const p = producer({ owner: owner.id, executionTimeoutMs: 600_000, cancel: () => { throw new Error('resource unavailable') } })
+  const delivered = Promise.withResolvers<undefined>()
+  ctx.on('session/event', (_session, event) => {
+    if (event.type === 'job/callback-delivered') delivered.resolve(undefined)
+  })
+  vi.useFakeTimers()
+  try {
+    const id = ctx.jobs.start(p.spec)
+    p.append('partial output before uncertainty\n')
+    p.settle({ status: 'failed', resourcesReleased: false, detail: 'resource observation failed' })
+    await delivered.promise
+    expect(followup).toHaveBeenCalledTimes(1)
+    const text = JSON.stringify(followup.mock.calls)
+    expect(text).toContain('At the time this notice was recorded, stopping was unconfirmed')
+    expect(text).toContain('job_output')
+    expect(text).not.toContain('wall-clock limit:')
+    expect(owner.session.snapshotEvents().filter(event => event.type === 'job/execution-timeout')).toHaveLength(0)
+    expect(ctx.jobs.get(id, owner.id).executionTimeout).toBeUndefined()
+    const output = await call(ctx, 'job_output', { job_id: id }, owner)
+    expect(output.isError).not.toBe(true)
+    expect(output.value).toMatchObject({ text: 'partial output before uncertainty\n', job: { status: 'stopping' } })
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(followup).toHaveBeenCalledTimes(1)
+    const definition = jobCallbackProjectionDefinition
+    const state = owner.session.snapshotEvents().reduce(
+      (current, event) => definition.apply(current, event), definition.init(owner.session.header, 0 as SessionLogOffset),
+    )
+    expect(state.callbacks[id]?.job?.executionTimeout).toEqual({ timeoutMs: 600_000, stopConfirmed: false })
+
+  } finally {
+    await ctx.fiber.dispose()
+    vi.useRealTimers()
+  }
 })

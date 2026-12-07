@@ -812,3 +812,15 @@ def test_job_snapshot_normalization_preserves_pairing_and_uncertainty():
     assert normalize({"type": "tool/result", "data": {"startedAt": 100, "finishedAt": 200}}, []) == {
         "type": "tool/result", "data": {"startedAt": 100, "finishedAt": 200},
     }
+
+
+@pytest.mark.parametrize("event_type,data", [
+    ("job/execution-timeout", {"timeoutMs": 600000}),
+    ("job/resources-unconfirmed", {"detail": "release remains unknown"}),
+    ("job/settled", {"executionTimeout": {"timeoutMs": 600000, "stopConfirmed": False}}),
+])
+def test_bounded_job_snapshots_preserve_deadline_and_release_facts(event_type, data):
+    normalized = SMOKE["normalize_snapshot_value"](
+        {"type": event_type, "data": {"jobId": "bounded-job", "startedAt": 17, **data}}, [],
+    )
+    assert normalized == {"type": event_type, "data": {"jobId": "{{id:1}}", "startedAt": 0, **data}}

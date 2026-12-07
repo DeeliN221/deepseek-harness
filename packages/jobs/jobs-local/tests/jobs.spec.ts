@@ -1701,3 +1701,222 @@ describe('owned job Session lifecycle records', () => {
     }
   })
 })
+
+
+describe('job execution wall-clock limits', () => {
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, 2_147_483_648])('rejects an invalid budget before starting work: %s', async (executionTimeoutMs) => {
+    const ctx = await harness()
+    try {
+      const p = producer()
+      const run = vi.fn((job: JobHandle) => p.spec.run(job))
+      expect(() => ctx.jobs.start({ kind: 'bash', label: 'invalid budget', executionTimeoutMs, run }))
+        .toThrow(expect.objectContaining({ code: 'JOB_INVALID_EXECUTION_TIMEOUT' }))
+      expect(run).not.toHaveBeenCalled()
+      expect(ctx.jobs.list()).toEqual([])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('counts preparation and short waits in one budget, journals expiry, and confirms release independently of exit status', async () => {
+    const ctx = await harness({ stopConfirmationTimeoutMs: 10 })
+    const owner = await liveAgent(ctx, 'execution-timeout-owner')
+    const p = producer({ owner })
+    const events = collect(ctx)
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'performance'] })
+    try {
+      const startedAt = Date.now()
+      const id = ctx.jobs.start({ ...p.spec, executionTimeoutMs: 100, run: (job) => {
+        vi.advanceTimersByTime(30)
+        vi.setSystemTime(startedAt - 10_000)
+        return p.spec.run(job)
+      } })
+      expect(ctx.jobs.get(id, owner.id).startedAt).toBe(startedAt)
+      const shortWait = ctx.jobs.wait(id, 20, owner.id)
+      await vi.advanceTimersByTimeAsync(20)
+      expect((await shortWait).status).toBe('running')
+      await vi.advanceTimersByTimeAsync(49)
+      expect(p.cancels).toEqual([])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(p.cancels).toEqual([expect.stringContaining('total execution wall-clock limit of 100ms expired')])
+      expect(ctx.jobs.get(id, owner.id)).toMatchObject({ status: 'stopping', executionTimeout: { timeoutMs: 100, stopConfirmed: false } })
+      const expiries = owner.session.snapshotEvents().filter(event => event.type === 'job/execution-timeout')
+      expect(expiries).toHaveLength(1)
+      expect(expiries[0]?.data).toMatchObject({ jobId: id, owner: owner.id, startedAt, executionTimeoutMs: 100, timeoutMs: 100 })
+      await vi.advanceTimersByTimeAsync(10)
+      expect(events.filter(event => event.type === 'stop-unconfirmed')).toHaveLength(1)
+      const finished = ctx.jobs.wait(id, 1000, owner.id)
+      p.settle({ status: 'completed', exitCode: 0 })
+      expect(await finished).toMatchObject({ status: 'completed', exitCode: 0, executionTimeout: { timeoutMs: 100, stopConfirmed: true } })
+      expect(events.find(event => event.type === 'settled')).toMatchObject({ cause: 'producer' })
+      expect(owner.session.snapshotEvents().find(event => event.type === 'job/settled')).toMatchObject({
+        data: { executionTimeout: { timeoutMs: 100, stopConfirmed: true }, status: 'completed' },
+      })
+      await vi.advanceTimersByTimeAsync(200)
+      expect(events.filter(event => event.type === 'stop-unconfirmed')).toHaveLength(1)
+    } finally {
+      p.settle({ status: 'killed' })
+      await ctx.fiber.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps cancellation failures stopping and occupying capacity until real settlement', async () => {
+    const ctx = await harness({ maxConcurrentJobsPerOwner: 1, stopConfirmationTimeoutMs: 10 })
+    const p = producer({ cancel: () => { throw new Error('stop transport failed') } })
+    const events = collect(ctx)
+    vi.useFakeTimers()
+    try {
+      const id = ctx.jobs.start({ ...p.spec, executionTimeoutMs: 100 })
+      await vi.advanceTimersByTimeAsync(110)
+      expect(ctx.jobs.get(id)).toMatchObject({ status: 'stopping', executionTimeout: { stopConfirmed: false } })
+      expect(ctx.jobs.get(id).detail).toContain('cancellation threw')
+      expect(events.filter(event => event.type === 'stop-unconfirmed')).toHaveLength(1)
+      expect(() => ctx.jobs.start(producer().spec)).toThrow(expect.objectContaining({ code: 'JOB_LIMIT_REACHED' }))
+      const finished = ctx.jobs.wait(id, 1000)
+      p.settle({ status: 'killed' })
+      await finished
+      expect(ctx.jobs.get(id).executionTimeout?.stopConfirmed).toBe(true)
+    } finally {
+      p.settle({ status: 'killed' })
+      await ctx.fiber.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['resourcesReleased', 'executionTimeout'] as const)('retains capacity when the producer explicitly leaves %s unconfirmed', async (field) => {
+    const ctx = await harness({ maxConcurrentJobsPerOwner: 1, stopConfirmationTimeoutMs: 10 })
+    const p = producer({ cancel: () => { throw new Error('unreachable producer') } })
+    const events = collect(ctx)
+    vi.useFakeTimers()
+    try {
+      const id = ctx.jobs.start({ ...p.spec, executionTimeoutMs: 100 })
+      p.settle({ status: 'failed', ...(field === 'resourcesReleased' ? { resourcesReleased: false as const } : { executionTimeout: { timeoutMs: 100, stopConfirmed: false } }) })
+      await vi.advanceTimersByTimeAsync(110)
+      expect(ctx.jobs.get(id)).toMatchObject({ status: 'stopping', executionTimeout: { timeoutMs: 100, stopConfirmed: false } })
+      expect(events.filter(event => event.type === 'settled')).toHaveLength(0)
+      expect(() => ctx.jobs.start(producer().spec)).toThrow(expect.objectContaining({ code: 'JOB_LIMIT_REACHED' }))
+    } finally {
+      // A throwing teardown cancellation records a possible orphan instead of waiting for an unavailable producer.
+      await ctx.fiber.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('disarms limits after early settlement and leaves omitted budgets unlimited', async () => {
+    const ctx = await harness()
+    const early = producer()
+    const unlimited = producer()
+    vi.useFakeTimers()
+    try {
+      const id = ctx.jobs.start({ ...early.spec, executionTimeoutMs: 100 })
+      const finished = ctx.jobs.wait(id, 1000)
+      early.settle({ status: 'completed' })
+      await finished
+      ctx.jobs.start(unlimited.spec)
+      await vi.advanceTimersByTimeAsync(1_000_000)
+      expect(early.cancels).toEqual([])
+      expect(unlimited.cancels).toEqual([])
+      expect(ctx.jobs.get(id).executionTimeout).toBeUndefined()
+    } finally {
+      unlimited.settle({ status: 'completed' })
+      await ctx.fiber.dispose()
+      vi.useRealTimers()
+    }
+  })
+})
+
+
+it('requests cancellation immediately when synchronous preparation consumed the execution budget', async () => {
+  const ctx = await harness()
+  const p = producer()
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'performance'] })
+  try {
+    const id = ctx.jobs.start({ ...p.spec, executionTimeoutMs: 100, run: (handle) => {
+      vi.advanceTimersByTime(101)
+      return p.spec.run(handle)
+    } })
+    expect(p.cancels).toHaveLength(1)
+    expect(ctx.jobs.get(id)).toMatchObject({ status: 'stopping', executionTimeout: { timeoutMs: 100, stopConfirmed: false } })
+    const finished = ctx.jobs.wait(id, 1000)
+    p.settle({ status: 'killed' })
+    await finished
+  } finally {
+    p.settle({ status: 'killed' })
+    await ctx.fiber.dispose()
+    vi.useRealTimers()
+  }
+})
+
+
+it('retains timed execution capacity when producer completion rejects without release confirmation', async () => {
+  const ctx = await harness({ maxConcurrentJobsPerOwner: 1, stopConfirmationTimeoutMs: 10 })
+  const p = producer({ cancel: () => { throw new Error('producer unavailable') } })
+  vi.useFakeTimers()
+  try {
+    const id = ctx.jobs.start({ ...p.spec, executionTimeoutMs: 100 })
+    p.reject(new Error('lost producer completion'))
+    await vi.advanceTimersByTimeAsync(110)
+    expect(ctx.jobs.get(id)).toMatchObject({ status: 'stopping', executionTimeout: { timeoutMs: 100, stopConfirmed: false } })
+    expect(() => ctx.jobs.start(producer().spec)).toThrow(expect.objectContaining({ code: 'JOB_LIMIT_REACHED' }))
+  } finally {
+    await ctx.fiber.dispose()
+    vi.useRealTimers()
+  }
+})
+
+
+it.each(['outcome', 'rejection'] as const)('journals and announces resource uncertainty before the execution deadline: %s', async (kind) => {
+  const ctx = await harness({ maxConcurrentJobsPerOwner: 1 })
+  const owner = await liveAgent(ctx, `early-resource-unknown-${kind}`)
+  const p = producer({ owner, cancel: () => { throw new Error('resource observation unavailable') } })
+  let journalSeenAtNotice = false
+  const notice = Promise.withResolvers<undefined>()
+  ctx.jobs.events.subscribe({ owner: owner.id }, (event) => {
+    if (event.type !== 'stop-unconfirmed') return
+    journalSeenAtNotice = owner.session.snapshotEvents().some(item => item.type === 'job/resources-unconfirmed')
+    notice.resolve(undefined)
+  })
+  vi.useFakeTimers()
+  try {
+    const id = ctx.jobs.start({ ...p.spec, executionTimeoutMs: 600_000 })
+    if (kind === 'outcome') p.settle({ status: 'failed', detail: 'lost resource observation', resourcesReleased: false })
+    else p.reject(new Error('lost producer completion'))
+    await notice.promise
+    expect(journalSeenAtNotice).toBe(true)
+    expect(ctx.jobs.get(id, owner.id)).toMatchObject({ status: 'stopping' })
+    expect(ctx.jobs.get(id, owner.id).executionTimeout).toBeUndefined()
+    expect(owner.session.snapshotEvents().filter(event => event.type === 'job/execution-timeout')).toHaveLength(0)
+    const journal = owner.session.snapshotEvents().find(event => event.type === 'job/resources-unconfirmed')
+    expect(journal?.data).toMatchObject({ jobId: id, owner: owner.id, executionTimeoutMs: 600_000 })
+    expect(() => ctx.jobs.start({ ...producer().spec, owner: owner.id })).toThrow(expect.objectContaining({ code: 'JOB_LIMIT_REACHED' }))
+  } finally {
+    await ctx.fiber.dispose()
+    vi.useRealTimers()
+  }
+})
+
+
+it('reports resource uncertainty even when its durable journal append fails', async () => {
+  const ctx = await harness()
+  const owner = await liveAgent(ctx, 'resource-unknown-journal-failure')
+  const p = producer({ owner, cancel: () => { throw new Error('producer unavailable') } })
+  const notice = Promise.withResolvers<undefined>()
+  ctx.jobs.events.subscribe({ owner: owner.id }, (event) => {
+    if (event.type === 'stop-unconfirmed') notice.resolve(undefined)
+  })
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+  const append = vi.spyOn(owner.session, 'append').mockImplementation(() => { throw new Error('journal unavailable') })
+  try {
+    const id = ctx.jobs.start({ ...p.spec, executionTimeoutMs: 600_000 })
+    p.settle({ status: 'failed', resourcesReleased: false })
+    await notice.promise
+    expect(ctx.jobs.get(id, owner.id).status).toBe('stopping')
+    expect(warn.mock.calls.flat().join(' ')).toContain('resource-release uncertainty journal failed')
+    expect(warn.mock.calls.flat().join(' ')).toContain('work may still run')
+  } finally {
+    append.mockRestore()
+    await ctx.fiber.dispose()
+    warn.mockRestore()
+  }
+})

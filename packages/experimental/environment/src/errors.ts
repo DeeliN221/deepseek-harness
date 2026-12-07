@@ -10,9 +10,10 @@ export { SANDBOX_DENIED, SANDBOX_UNAVAILABLE }
 /**
  * Failure classes of a run:
  * - `ENVIRONMENT_UNREACHABLE`: the daemon could not be reached, refused the handshake or did not connect in time; nothing ran remotely.
- * - `ENVIRONMENT_OUTCOME_UNKNOWN`: the connection closed after the run was sent; its remote effects are unknown.
+ * - `ENVIRONMENT_OUTCOME_UNKNOWN`: the connection closed after the run was sent, or the daemon could not confirm
+ *   release of its managed process ranges; remote work may still run.
  * - `ENVIRONMENT_RUN_STOPPED`: a call with `awaitStop` was cancelled, and either it was never sent or the daemon
- *   reported the run ended once every process it started had ended; effects it completed before stopping remain.
+ *   reported the run ended after its managed process ranges stopped; effects it completed before stopping remain.
  * - `ENVIRONMENT_REQUEST_REFUSED`: the run was not sent: too many outstanding runs, or its source, arguments and method
  *   names cannot be structured-cloned or exceed `maxMessageBytes`.
  * - `ENVIRONMENT_RUN_FAILED`: the remote function threw, its worker thread failed or exited, or the daemon could not
@@ -43,7 +44,8 @@ export class EnvironmentError extends HarnessError {
   /**
    * For `ENVIRONMENT_RUN_FAILED`, the name, message and string code of the error the remote function threw, or of the
    * failure of its worker thread or of the daemon to send its result; for `SANDBOX_UNAVAILABLE` the daemon's refusal of a
-   * command it could not confine. Otherwise undefined.
+   * command it could not confine. An `ENVIRONMENT_OUTCOME_UNKNOWN` caused by failed daemon cleanup keeps its remote
+   * release failure here too. Otherwise undefined.
    */
   readonly remote: EnvironmentRemoteFailure | undefined
 

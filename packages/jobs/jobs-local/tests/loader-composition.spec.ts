@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,6 +14,7 @@ let context: Context | undefined
 afterEach(async () => {
   await context?.fiber.dispose()
   context = undefined
+  vi.useRealTimers()
   if (root !== undefined) await rm(root, { recursive: true, force: true })
   root = undefined
 })
@@ -26,6 +27,7 @@ describe('jobs-local through a real Loader composition', () => {
       "- name: '@deepseek-ai/dsh-jobs-local'",
       '  config:',
       '    maxConcurrentJobsPerOwner: 1',
+      '    stopConfirmationTimeoutMs: 10',
       '',
     ].join('\n'))
 
@@ -48,10 +50,12 @@ describe('jobs-local through a real Loader composition', () => {
 
     expect(context.jobs).toBeInstanceOf(LocalJobRegistry)
     context.jobs.attachController('loader-test')
+    vi.useFakeTimers()
     let settle!: (outcome: { status: 'killed' }) => void
-    context.jobs.start({
+    const id = context.jobs.start({
       kind: 'bash',
       label: 'hold loader slot',
+      executionTimeoutMs: 100,
       run: () => ({
         cancel: () => { settle({ status: 'killed' }) },
         done: new Promise((resolve) => { settle = resolve }),
@@ -62,5 +66,7 @@ describe('jobs-local through a real Loader composition', () => {
       label: 'blocked loader job',
       run: () => ({ cancel: () => {}, done: Promise.resolve({ status: 'completed' }) }),
     })).toThrow('(limit: 1)')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(context.jobs.get(id)).toMatchObject({ status: 'killed', executionTimeout: { timeoutMs: 100, stopConfirmed: true } })
   })
 })

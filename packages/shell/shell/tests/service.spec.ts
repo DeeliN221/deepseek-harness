@@ -31,6 +31,7 @@ class StubExecutor extends ShellExecutor {
       exitCode: null,
       signal: null,
       done: Promise.resolve(),
+      waitForExit: () => Promise.resolve(),
       readOutput: (): ShellProcessRead => ({ delta: '', lossy: false }),
       observed: { stdout: silentReader, stderr: silentReader },
       kill: (): boolean => {

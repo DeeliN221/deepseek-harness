@@ -119,6 +119,7 @@ function fakeProcess(delta = 'bg-ok\n'): ShellProcess {
     exitCode: 0,
     signal: null,
     done: Promise.resolve(),
+    waitForExit: () => Promise.resolve(),
     readOutput: () => ({ delta: '', lossy: false }),
     kill: () => false,
     // ASCII only: the observed offsets are string indexes.
@@ -138,6 +139,7 @@ function killableProcess(): ShellProcess {
     exitCode: null,
     signal: null,
     done,
+    waitForExit: () => Promise.resolve(),
     readOutput: () => ({ delta: '', lossy: false }),
     observed: { stdout: silentReader, stderr: silentReader },
     kill: () => {
@@ -1229,6 +1231,7 @@ describe('processOutcome', () => {
       exitCode: 0,
       signal: null,
       done: Promise.resolve(),
+      waitForExit: () => Promise.resolve(),
       readOutput: () => ({ delta: '', lossy: false }),
       observed: { stdout: silentReader, stderr: silentReader },
       kill: () => false,

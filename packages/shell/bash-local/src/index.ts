@@ -299,6 +299,8 @@ export class LocalBashExecutor extends ShellExecutor {
     let stdoutOffset = 0
     let stderrOffset = 0
     let resultPromise: Promise<ShellRunResult> | undefined
+    let rangeExitConfirmed = false
+    let terminationRequested = false
     const proc: ShellExecution = {
       status: 'running',
       exitCode: null,
@@ -339,6 +341,11 @@ export class LocalBashExecutor extends ShellExecutor {
         this.onProcessDone(proc, providerFailure.note, true, error)
         disarm()
       }),
+      waitForExit: async (): Promise<void> => {
+        await proc.done
+        await running?.waitForExit()
+        rangeExitConfirmed = true
+      },
       readOutput: (): ShellProcessRead => {
         const out = collected.stdout.readFrom(stdoutOffset)
         const err = collected.stderr.readFrom(stderrOffset)
@@ -362,9 +369,10 @@ export class LocalBashExecutor extends ShellExecutor {
         }
       },
       kill: (): boolean => {
-        if (proc.status !== 'running') return false
-        proc.status = 'killed'
-        running?.terminate()
+        if (running === undefined || rangeExitConfirmed || terminationRequested) return false
+        terminationRequested = true
+        if (proc.status === 'running') proc.status = 'killed'
+        running.terminate()
         return true
       },
       result: (): Promise<ShellRunResult> => {

@@ -650,6 +650,65 @@ describe('execution environment daemon', () => {
     }
   })
 
+  it.skipIf(process.platform === 'win32')('reaps surviving group members before returning an exec whose direct child exited', async () => {
+    directory = await mkdtemp(join(tmpdir(), 'dsh-remote-daemon-'))
+    const pidFile = join(directory, 'survivor')
+    const survivor = "process.on('SIGTERM', () => {}); process.send('ready'); setInterval(() => {}, 1000)"
+    const script = `const child = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(survivor)}], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] }); child.on('message', () => { require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(child.pid)); process.exit(0) })`
+    const { peer } = await daemon()
+    let pid: number | undefined
+    try {
+      const result = await run(peer, async (args: { node: string; script: string }, env) => await env.exec([args.node, '-e', args.script]), { node, script })
+      pid = Number(await readFile(pidFile, 'utf8'))
+      expect(result).toMatchObject({ exitCode: 0, signal: null })
+      // Linux init may retain an orphan zombie; it has no executable work left.
+      if (process.platform === 'linux') {
+        const stat = await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => '')
+        expect(stat === '' || stat.slice(stat.lastIndexOf(')') + 2).startsWith('Z ')).toBe(true)
+      } else {
+        expect(exists(pid)).toBe(false)
+      }
+    } finally {
+      pid ??= Number(await readFile(pidFile, 'utf8').catch(() => '0'))
+      if (pid > 0 && exists(pid)) {
+        try { process.kill(pid, 'SIGKILL') } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+        }
+      }
+    }
+  })
+
+  it.skipIf(process.platform === 'win32')('fails the run as resource release unknown even when its function catches an exec failure', async () => {
+    directory = await mkdtemp(join(tmpdir(), 'dsh-remote-daemon-'))
+    const pidFile = join(directory, 'unconfirmed')
+    const kill = process.kill.bind(process)
+    let pid = 0
+    const { peer } = await daemon(async () => {
+      pid = Number(await readFile(pidFile, 'utf8'))
+      vi.spyOn(process, 'kill').mockImplementation((target, signal) => {
+        if (target === -pid && (signal === 'SIGTERM' || signal === 'SIGKILL')) {
+          throw Object.assign(new Error('fixture denied signal'), { code: 'EPERM' })
+        }
+        return kill(target, signal)
+      })
+    })
+    const script = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`
+    try {
+      await expect(run(peer, async (args: { node: string; script: string; file: string }, env) => {
+        env.exec([args.node, '-e', args.script]).catch(() => {})
+        while (await env.fs.readFile(args.file, 'utf8').catch(() => '') === '') await new Promise(resolve => setTimeout(resolve, 5))
+        await env.origin.ready!()
+        return 'caught'
+      }, { node, script, file: pidFile }, undefined, ['ready'])).rejects.toMatchObject({ code: 'ENVIRONMENT_RESOURCES_UNCONFIRMED' })
+    } finally {
+      vi.restoreAllMocks()
+      if (pid > 0) {
+        kill(-pid, 'SIGKILL')
+        await expect.poll(() => exists(pid)).toBe(false)
+      }
+    }
+  })
+
   it('rejects sources that are not functions, invalid run parameters and unknown methods', async () => {
     const { peer } = await daemon()
     await expect(peer.request('run', { run: 1, ...shipped('1'), args: null })).rejects.toThrow('must evaluate to a function')

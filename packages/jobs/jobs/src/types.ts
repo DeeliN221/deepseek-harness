@@ -7,10 +7,10 @@
 
 import type { SessionEventMap, SessionId } from '@deepseek-ai/dsh-session/types'
 import type { JobId } from './brand.ts'
-import type { JobChannel, JobChunk, JobKind, JobView } from './view.ts'
+import type { JobChannel, JobChunk, JobExecutionTimeout, JobKind, JobView } from './view.ts'
 
 export type { JobId } from './brand.ts'
-export type { JobChannel, JobChunk, JobKind, JobKindMap, JobStatus, JobView } from './view.ts'
+export type { JobChannel, JobChunk, JobExecutionTimeout, JobKind, JobKindMap, JobStatus, JobView } from './view.ts'
 
 /** Tool dispatch that created a job; nested calls retain their root invocation. */
 export interface JobToolCall {
@@ -30,10 +30,12 @@ export interface JobRegisteredData {
   readonly kind: string
   /** Producer-supplied label. */
   readonly label: string
-  /** Unix epoch milliseconds when registration committed. */
+  /** Unix epoch milliseconds when the producer starter was invoked. */
   readonly startedAt: number
   /** Creating tool invocation, when the producer was called through a tool. */
   readonly toolCall?: JobToolCall
+  /** Total execution budget; absent means no registry execution deadline. */
+  readonly executionTimeoutMs?: number
 }
 
 /** Registry settlement, including whether the producer reported a terminal outcome. */
@@ -48,6 +50,8 @@ export interface JobSettledData extends JobRegisteredData {
   readonly producerReported: boolean
   /** Terminal reason, including a recorded kill reason when applicable. */
   readonly detail?: string
+  /** Deadline expiry and resource-release confirmation, independent of status. */
+  readonly executionTimeout?: JobExecutionTimeout
 }
 
 declare module '@deepseek-ai/dsh-session/types' {
@@ -62,6 +66,16 @@ declare module '@deepseek-ai/dsh-session/types' {
      * @param data - Registration facts plus settlement time, outcome, and producer acknowledgement.
      */
     'job/settled': JobSettledData
+    /**
+     * Required execution deadline expiry; cancellation may still be unconfirmed.
+     * @param data - Registration identity and elapsed total wall-clock budget.
+     */
+    'job/execution-timeout': JobRegisteredData & { readonly timeoutMs: number }
+    /**
+     * Required resource-release uncertainty; does not imply execution deadline expiry.
+     * @param data - Registration identity and bounded resource-release diagnostic.
+     */
+    'job/resources-unconfirmed': JobRegisteredData & { readonly detail: string }
     /** Required marker: settlement preparation failed; delivery may be incomplete. */
     'job/callback-preparation-failed': { readonly jobId: JobId; readonly owner: SessionId }
   }
@@ -71,6 +85,8 @@ declare module '@deepseek-ai/dsh-session/types' {
 export interface JobOutcome {
   /** How the job ended: finished (`completed`), cancelled (`killed`), or broke (`failed`). */
   status: 'completed' | 'killed' | 'failed'
+  /** False when the producer could not confirm resource release; the registry retains stopping capacity. */
+  resourcesReleased?: false
   /**
    * Terminal reason rendered into status lines (`exit code: 3`, `max-tokens`).
    * When the job settles `killed` after a {@link JobRegistry.kill} with a
@@ -83,6 +99,8 @@ export interface JobOutcome {
    * the job itself finished.
    */
   exitCode?: number
+  /** Deadline facts; stopConfirmed false explicitly reports unknown resource release. */
+  executionTimeout?: JobExecutionTimeout
   /**
    * Return value for jobs whose result is a value rather than a stream (a
    * workflow's rendered result, a subagent's report). The output ring carries
@@ -184,7 +202,11 @@ export interface JobHooks {
   cancel(reason?: string): void
   /**
    * Resolves after the producer releases its resources, not merely when work
-   * finishes. Must not reject; the runtime converts a rejection to `failed`.
+   * finishes. A producer unable to confirm release returns resourcesReleased: false;
+   * the registry then keeps stopping capacity, journals resource uncertainty, and
+   * announces stop-unconfirmed immediately instead of recording a terminal state.
+   * An executionTimeout with stopConfirmed: false has the same retention semantics.
+   * Must not reject; the runtime converts a rejection to `failed`.
    * If teardown cancellation throws, the runtime may force-fail only the
    * registry record without claiming that the work stopped.
    */
@@ -217,6 +239,13 @@ export interface JobSpec {
    * retention: it bounds the consuming model surface, never observers.
    */
   outputLimitBytes?: number
+  /**
+   * Total wall-clock budget from the starter invocation, including preparation.
+   * Omission arms no execution deadline. Must be positive, finite, and no greater
+   * than the platform timer maximum (2147483647 ms); validated before admission.
+   * Expiry requests cancellation without forcing settlement or releasing capacity.
+   */
+  executionTimeoutMs?: number
   /**
    * Pull sources the registry pumps into the ring at its own cadence.
    * Producers that narrate their own progress use {@link JobHandle.append}
@@ -277,6 +306,11 @@ export type JobEvent =
   | {
     /** Registration commit, progress line change, stopping transition, or removal from the visible set. */
     readonly type: 'registered' | 'progress' | 'stopping' | 'removed'
+    readonly job: JobView
+  }
+  | {
+    /** Stop confirmation is overdue or explicitly unknown; the job stays stopping and retains capacity. */
+    readonly type: 'stop-unconfirmed'
     readonly job: JobView
   }
   | {

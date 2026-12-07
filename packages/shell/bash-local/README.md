@@ -64,6 +64,8 @@ if (result.timedOut) console.log('timed out after', result.timeoutMs)
 
 Resolve with `onExpiry: 'none'` and await `execute` to run a command in the background; no deadline is armed. Cancellation or preparation failure rejects before a handle is published. `readOutput()` merges the stream deltas into one consuming read, marking stderr under a `[stderr]` section; `kill()` terminates the provider-managed range; `done` settles when the direct command closes and never rejects. Job ids, ownership, polling, and notices belong to the generic `ctx.jobs` runtime, which the tool layer registers the handle with.
 
+Use `waitForExit()` to await both direct completion and confirmation that the subprocess provider-managed range is empty; observation failure rejects rather than certifying release. `done` alone only reports direct command settlement. A job producer must retain work whose release cannot be confirmed. Disabling the executor deadline with `onExpiry: none` does not disable a total deadline supplied by a consumer such as [`dsh-tool-bash`](../tool-bash/README.md).
+
 <a id="adjusting-budgets-at-runtime"></a>
 ### Adjusting budgets at runtime
 

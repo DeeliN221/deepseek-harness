@@ -117,6 +117,7 @@ export function processJob(
   const controller = new AbortController()
   let process: ShellProcess | undefined
   let failure: { error: unknown } | undefined
+  let resourcesReleased = false
   const done: Promise<JobOutcome> = (async () => {
     try {
       process = await start(controller.signal)
@@ -124,6 +125,8 @@ export function processJob(
         if (controller.signal.aborted) process.kill()
       } finally {
         await process.done
+        await process.waitForExit()
+        resourcesReleased = true
       }
       return outcome(process)
     } catch (error: unknown) {
@@ -132,6 +135,7 @@ export function processJob(
       return {
         status: killed ? 'killed' : 'failed',
         detail: error instanceof Error ? error.message : String(error),
+        ...(process !== undefined && !resourcesReleased ? { resourcesReleased: false as const } : {}),
       }
     }
   })()

@@ -12,7 +12,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type {
-  EnvironmentContext, EnvironmentHandle, EnvironmentRegistry, EnvironmentRunner, EnvironmentSandboxEnforcement,
+  EnvironmentContext, EnvironmentError, EnvironmentHandle, EnvironmentRegistry, EnvironmentRunner, EnvironmentSandboxEnforcement,
 } from '@deepseek-ai/dsh-environment'
 import type { JobHandle, JobHooks, JobOutcome } from '@deepseek-ai/dsh-jobs'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
@@ -40,6 +40,8 @@ interface EnvironmentBashRequest {
   readonly workdir: string | undefined
   /** Largest UTF-8 byte length kept of each stream; the tail is kept. */
   readonly maxBytes: number
+  /** Target-side execution budget from function entry; omission leaves timing to the caller. */
+  readonly executionTimeoutMs?: number
 }
 
 /** One captured stream, as the local executor reports it but without a spill file. */
@@ -81,37 +83,53 @@ type EnvironmentBashOutcome = z.infer<typeof outcomeSchema>
  * truncated when `exec` or this bound discarded earlier bytes.
  */
 async function environmentBash(request: EnvironmentBashRequest, env: EnvironmentContext): Promise<EnvironmentBashOutcome> {
-  if (env.platform === 'win32') return { kind: 'platform', platform: env.platform }
-  const base = request.cwd ?? env.cwd
-  const cwd = request.workdir === undefined ? base : env.path.resolve(base, request.workdir)
-  let directory = false
+  const body = async (): Promise<EnvironmentBashOutcome> => {
+    if (env.platform === 'win32') return { kind: 'platform', platform: env.platform }
+    const base = request.cwd ?? env.cwd
+    const cwd = request.workdir === undefined ? base : env.path.resolve(base, request.workdir)
+    let directory = false
+    try {
+      directory = (await env.fs.stat(cwd)).isDirectory()
+    } catch (_missing) {
+      // A missing or unreadable directory is reported as an unusable workdir below.
+    }
+    if (!directory) return { kind: 'workdir', cwd }
+    // A string result counts at most two bytes per UTF-16 code unit, and a code unit never exceeds its UTF-8 bytes; the
+    // result also carries `cwd`, whose length is the caller's.
+    const budget = Math.max(0, Math.min(request.maxBytes, Math.floor((env.limits.maxMessageBytes - 4096 - 2 * cwd.length) / 4)))
+    const tail = (text: string, discarded: boolean): { text: string; truncated: boolean } => {
+      const bytes = Buffer.from(text, 'utf8')
+      if (bytes.length <= budget) return { text, truncated: discarded }
+      let start = bytes.length - budget
+      // Start at a character boundary: skip UTF-8 continuation bytes.
+      while (start < bytes.length && ((bytes[start] as number) & 0xc0) === 0x80) start++
+      return { text: bytes.subarray(start).toString('utf8'), truncated: true }
+    }
+    const result = await env.exec(['/usr/bin/env', 'bash', '-c', request.command], { cwd })
+    const { sandbox } = result
+    return {
+      kind: 'exited',
+      cwd,
+      exitCode: result.exitCode,
+      signal: result.signal,
+      stdout: tail(result.stdout, result.stdoutTruncated),
+      stderr: tail(result.stderr, result.stderrTruncated),
+      ...sandbox === undefined ? {} : { sandbox },
+    }
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    directory = (await env.fs.stat(cwd)).isDirectory()
-  } catch (_missing) {
-    // A missing or unreadable directory is reported as an unusable workdir below.
-  }
-  if (!directory) return { kind: 'workdir', cwd }
-  // A string result counts at most two bytes per UTF-16 code unit, and a code unit never exceeds its UTF-8 bytes; the
-  // result also carries `cwd`, whose length is the caller's.
-  const budget = Math.max(0, Math.min(request.maxBytes, Math.floor((env.limits.maxMessageBytes - 4096 - 2 * cwd.length) / 4)))
-  const tail = (text: string, discarded: boolean): { text: string; truncated: boolean } => {
-    const bytes = Buffer.from(text, 'utf8')
-    if (bytes.length <= budget) return { text, truncated: discarded }
-    let start = bytes.length - budget
-    // Start at a character boundary: skip UTF-8 continuation bytes.
-    while (start < bytes.length && ((bytes[start] as number) & 0xc0) === 0x80) start++
-    return { text: bytes.subarray(start).toString('utf8'), truncated: true }
-  }
-  const result = await env.exec(['/usr/bin/env', 'bash', '-c', request.command], { cwd })
-  const { sandbox } = result
-  return {
-    kind: 'exited',
-    cwd,
-    exitCode: result.exitCode,
-    signal: result.signal,
-    stdout: tail(result.stdout, result.stdoutTruncated),
-    stderr: tail(result.stderr, result.stderrTruncated),
-    ...sandbox === undefined ? {} : { sandbox },
+    if (request.executionTimeoutMs === undefined) return await body()
+    const expired = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(Object.assign(new Error(`Total execution wall-clock limit of ${request.executionTimeoutMs}ms expired in the target environment`), {
+          code: 'BASH_EXECUTION_TIMEOUT',
+        }))
+      }, request.executionTimeoutMs)
+    })
+    return await Promise.race([body(), expired])
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -153,6 +171,8 @@ export interface EnvironmentBashCommand {
   readonly command: string
   readonly workdir: string | undefined
   readonly maxBytes: number
+  /** Target-side execution budget from function entry; omission leaves timing to the caller. */
+  readonly executionTimeoutMs?: number
   /**
    * The sandbox policy this host resolved for the call, or undefined when the composition mounts no policy. Its mode
    * is enforced on the target machine — `danger-full-access` runs there unconfined, exactly as it does locally — and
@@ -279,6 +299,7 @@ async function execute(
     cwd: target.cwd,
     workdir: command.workdir,
     maxBytes: command.maxBytes,
+    ...command.executionTimeoutMs === undefined ? {} : { executionTimeoutMs: command.executionTimeoutMs },
   }, { signal, awaitStop, ...sandbox === undefined ? {} : { sandbox } })
 }
 
@@ -289,7 +310,7 @@ async function execute(
  * @param workdir - the call's `workdir`.
  * @returns the directory.
  */
-function requestedDirectory(target: ToolEnvironmentTarget, workdir: string | undefined): string {
+export function requestedDirectory(target: ToolEnvironmentTarget, workdir: string | undefined): string {
   if (workdir === undefined) return target.cwd ?? '.'
   return posix.isAbsolute(workdir) || target.cwd === undefined ? workdir : posix.join(target.cwd, workdir)
 }
@@ -318,17 +339,28 @@ function refusal(outcome: Exclude<EnvironmentBashOutcome, { kind: 'exited' }>, e
  * @returns `killed` once the environment confirmed the stop or nothing was sent; otherwise `failed`, with a detail
  *   that says the command's state is unknown when the connection ended before the environment answered.
  */
-function rejectedOutcome(error: unknown, signal: AbortSignal, environment: string): JobOutcome {
+function rejectedOutcome(error: unknown, signal: AbortSignal, environment: string, executionTimeoutMs?: number): JobOutcome {
   const code = error instanceof HarnessError ? error.code : undefined
+  if (code === 'ENVIRONMENT_RUN_FAILED' && executionTimeoutMs !== undefined
+    && (error as EnvironmentError).remote?.code === 'BASH_EXECUTION_TIMEOUT') {
+    return {
+      status: 'killed', detail: `total execution wall-clock limit expired in environment "${environment}"`,
+      executionTimeout: { timeoutMs: executionTimeoutMs, stopConfirmed: true },
+    }
+  }
   if (code === ENVIRONMENT_RUN_STOPPED || (signal.aborted && error === signal.reason)) {
     return { status: 'killed', detail: `stopped in environment "${environment}"` }
   }
   const { message } = error as Error
   if (code !== ENVIRONMENT_OUTCOME_UNKNOWN) return { status: 'failed', detail: message }
+  if ((error as EnvironmentError).remote?.code === 'ENVIRONMENT_RESOURCES_UNCONFIRMED') {
+    return { status: 'failed', resourcesReleased: false, detail: `execution resource release in environment "${environment}" was not confirmed: ${message}` }
+  }
   const ended = signal.aborted ? 'before it confirmed that the command stopped' : 'before the command finished'
   return {
     status: 'failed',
     detail: `the connection to environment "${environment}" ended ${ended}, so whether the command still runs there is unknown: ${message}`,
+    resourcesReleased: false,
   }
 }
 
@@ -434,12 +466,14 @@ export function environmentBashRunners(ctx: Context, escalationModes: readonly S
           const definition = registered(target)
           // The job outlives the call that started it, so only a kill of the job cancels its run.
           const controller = new AbortController()
+          let stopFailure: HarnessError | undefined
           const done = (async (): Promise<JobOutcome> => {
             let outcome: EnvironmentBashOutcome
             try {
               outcome = await execute(definition, target, controller.signal, command, true)
             } catch (error) {
-              return rejectedOutcome(withEscalationHint(error, escalationModes), controller.signal, target.id)
+              if (error instanceof HarnessError && error.code === ENVIRONMENT_OUTCOME_UNKNOWN) stopFailure = error
+              return rejectedOutcome(withEscalationHint(error, escalationModes), controller.signal, target.id, command.executionTimeoutMs)
             }
             if (outcome.kind !== 'exited') return { status: 'failed', detail: refusal(outcome, target.id).message }
             appendStream(job, outcome.stdout, 'stdout')
@@ -453,7 +487,10 @@ export function environmentBashRunners(ctx: Context, escalationModes: readonly S
             }, escalationModes)
           })()
           // The environment rethrows a native Error reason as the same object, which marks a cancellation before the run was sent.
-          return { cancel: () => { controller.abort(new Error('the background job was stopped')) }, done }
+          return { cancel: () => {
+            if (stopFailure !== undefined) throw stopFailure
+            controller.abort(new Error('the background job was stopped'))
+          }, done }
         },
       }
     },

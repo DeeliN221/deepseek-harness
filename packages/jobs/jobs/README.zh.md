@@ -35,6 +35,8 @@ kind: "package-reference"
 
 随附提供方还会在 Session 中记录有所有者 job 的生命周期元数据。工具创建 job 时，生产方附加 `JobSpec.toolCall`，保留嵌套调用与根调用标识。时间与重启语义见[持久化事件字段](../../../docs/subsystems/jobs.zh.md#session-lifecycle-records)。
 
+生产方可通过 `executionTimeoutMs` 设置不超过 2147483647 毫秒的正有限总墙钟预算；省略则执行不限期。注册表在准备前开始计时，到期请求取消。`executionTimeout` 独立于终态记录耗尽的预算及资源释放确认。生产方报告 `resourcesReleased: false` 或显式未确认的超时时，任务保持停止中并占用容量；参见[超时语义](../../../docs/subsystems/jobs.zh.md#session-lifecycle-records)。
+
 ### 归属边界
 
 任务属于启动它的 agent 会话：其他 agent 无法读取或停止它。id 可能出现在工具输出中；注册表按所有者校验每次控制操作。没有所有者启动的任务对任何调用方开放，并持续到服务被释放为止。

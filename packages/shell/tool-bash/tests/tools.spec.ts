@@ -1,7 +1,7 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { createLiveSession, MemorySessionDataService, provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createLiveSession, MemorySessionDataService, provideWorkingDirectoryFixture, unsupportedModel, unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -93,14 +93,21 @@ async function setupWithJobs() {
  * Build a fake {@link Agent} with the shared agent/session identity, give it a
  * dedicated lifecycle fiber for `Agent.ctx`, and register it in `ctx.agents`.
  */
-async function registerFakeAgent(ctx: Context, sessionId: string, inject: (...args: unknown[]) => void = () => {}): Promise<Agent> {
+async function registerFakeAgent(
+  ctx: Context, sessionId: string, inject: (...args: unknown[]) => void = () => {}, cwd?: string,
+): Promise<Agent> {
   const scopeFiber = ctx.plugin(() => {})
   const id = brandString<SessionId>(sessionId)
   // A job callback log needs the durable Session surface: projections fold the
   // Session, and removing a foreground job flushes it through the store that
   // owns it, so the owner must be a live Session of this context.
-  const session = await createLiveSession(ctx, { id })
-  const agent = { id, ctx: scopeFiber.ctx, inject, session } as Agent
+  const session = await createLiveSession(ctx, { id, ...cwd === undefined ? {} : { meta: { cwd } } })
+  const agent = { id, session, options: {}, model: unsupportedModel(), inbox: unsupportedInbox(), status: 'idle' as const,
+    ctx: scopeFiber.ctx, inject, send: () => {}, followup: () => {},
+    steer: () => ({ outcome: Promise.resolve({ status: 'rejected' as const }) }), cancel: () => {},
+    runMaintenance: <T>(job: (signal: AbortSignal) => Promise<T>) => job(new AbortController().signal),
+    whenIdle: () => Promise.resolve(),
+  } satisfies Agent
   await ctx.agents.register(agent)
   return agent
 }
@@ -168,6 +175,7 @@ class RecordingSandboxExecutor extends ShellExecutor {
       signal: null,
       done: Promise.resolve(),
       sandbox: { mode: spec.sandboxPolicy?.mode ?? 'read-only', denied: false },
+      waitForExit: () => Promise.resolve(),
       readOutput: () => ({ delta: '', lossy: false }),
       observed: { stdout: silentReader, stderr: silentReader },
       kill: () => false,
@@ -213,6 +221,7 @@ class CountingStartExecutor extends ShellExecutor {
       exitCode: 0,
       signal: null,
       done: Promise.resolve(),
+      waitForExit: () => Promise.resolve(),
       readOutput: () => ({ delta: '', lossy: false }),
       observed: { stdout: silentReader, stderr: silentReader },
       kill: () => false,
@@ -308,7 +317,7 @@ describe('bash tool', () => {
     const ctx = await setup()
     const result = await call(ctx, 'bash', { command: 'sleep 60', description: 'test command', timeoutMs: 100 })
     expect(result.isError).toBe(false)
-    expect(text(result)).toBe('(no output)\n[timed out after 100ms]\n[killed by signal: SIGTERM]')
+    expect(text(result)).toBe('(no output)\n[timed out after 100ms]\n[Use partial results to narrow the scope, split the work, or choose another method; do not repeat the same command unchanged.]\n[killed by signal: SIGTERM]')
   })
 
   it('reports a timeout even when the command traps the signal and exits 0', async () => {
@@ -319,7 +328,7 @@ describe('bash tool', () => {
     const ctx = await setup()
     const result = await call(ctx, 'bash', { command: 'trap "exit 0" TERM; sleep 60', description: 'test command', timeoutMs: 100 })
     expect(result.isError).toBe(false)
-    expect(text(result)).toContain('[timed out after 100ms]')
+    expect(text(result)).toContain('[timed out after 100ms]\n[Use partial results to narrow the scope, split the work, or choose another method; do not repeat the same command unchanged.]')
     expect(text(result)).not.toContain('[exit code:')
   })
 
@@ -541,7 +550,7 @@ describe('bash tool', () => {
     await ctx.plugin(LocalJobRegistry)
     await ctx.plugin(LocalSubprocessRuntime)
     await ctx.plugin(LocalBashExecutor, {})
-    ToolBash.apply(ctx, {})
+    await ToolBash.apply(ctx, {})
     // The job-backed variant registers from the registry fork, one turn later.
     await new Promise(resolve => setTimeout(resolve, 0))
     const schema = ctx.tools.getAll()[0]!
@@ -992,7 +1001,7 @@ describe('sandbox escalation through the generic task producer', () => {
     const result = await call(ctx, 'bash', { command: 'true', description: 'confined preparation', timeoutMs: 100 })
     if (result.isError) throw new Error('expected a foreground result')
     expect(result.value).toMatchObject({ kind: 'foreground', timedOut: true, exitCode: null, sandbox: { mode: 'read-only', denied: false } })
-    expect(text(result)).toBe('(no output)\n[timed out after 100ms]\n[exit code: null]')
+    expect(text(result)).toBe('(no output)\n[timed out after 100ms]\n[Use partial results to narrow the scope, split the work, or choose another method; do not repeat the same command unchanged.]\n[exit code: null]')
     expect(ctx.jobs.list()).toEqual([])
   })
 
@@ -1058,6 +1067,7 @@ describe('processOutcome', () => {
       exitCode: 0,
       signal: null,
       done: Promise.resolve(),
+      waitForExit: () => Promise.resolve(),
       readOutput: () => ({ delta: '', lossy: false }),
       observed: { stdout: silentReader, stderr: silentReader },
       kill: () => false,
@@ -1098,32 +1108,33 @@ describe('processOutcome', () => {
 
 describe('session-cwd routing (per-session workdir)', () => {
   // An agent whose session header carries a cwd (what session/new records).
-  const agentInCwd = (cwd: string) =>
-    ({ inject: () => undefined, session: { header: { version: 0, id: 'c', createdAt: 0, cwd } } }) as unknown as Agent
+  const agentInCwd = async (ctx: Context, cwd: string): Promise<Agent> => {
+    return registerFakeAgent(ctx, `cwd-${++callCounter}`, () => {}, cwd)
+  }
 
   it('defaults bash to the agent\'s session cwd (not the server launch dir)', async () => {
     const ctx = await setup()
-    const result = await call(ctx, 'bash', { command: 'pwd', description: 'pwd' }, agentInCwd('/tmp'))
+    const result = await call(ctx, 'bash', { command: 'pwd', description: 'pwd' }, await agentInCwd(ctx, '/tmp'))
     expect(text(result).trim()).toMatch(/\/tmp$/)
   })
 
   it('an explicit absolute workdir overrides the session cwd', async () => {
     const ctx = await setup()
-    const result = await call(ctx, 'bash', { command: 'pwd', description: 'pwd', workdir: '/tmp' }, agentInCwd('/'))
+    const result = await call(ctx, 'bash', { command: 'pwd', description: 'pwd', workdir: '/tmp' }, await agentInCwd(ctx, '/'))
     expect(text(result).trim()).toMatch(/\/tmp$/)
   })
 
   it('a relative workdir is resolved against the session cwd', async () => {
     const ctx = await setup()
     // session cwd /usr + relative 'bin' → /usr/bin
-    const result = await call(ctx, 'bash', { command: 'pwd', description: 'pwd', workdir: 'bin' }, agentInCwd('/usr'))
+    const result = await call(ctx, 'bash', { command: 'pwd', description: 'pwd', workdir: 'bin' }, await agentInCwd(ctx, '/usr'))
     expect(text(result).trim()).toMatch(/\/usr\/bin$/)
   })
 
   it('two sessions with different cwds each run bash in their own dir', async () => {
     const ctx = await setup()
-    const inUsr = await call(ctx, 'bash', { command: 'pwd', description: 'pwd' }, agentInCwd('/usr'))
-    const inTmp = await call(ctx, 'bash', { command: 'pwd', description: 'pwd' }, agentInCwd('/tmp'))
+    const inUsr = await call(ctx, 'bash', { command: 'pwd', description: 'pwd' }, await agentInCwd(ctx, '/usr'))
+    const inTmp = await call(ctx, 'bash', { command: 'pwd', description: 'pwd' }, await agentInCwd(ctx, '/tmp'))
     expect(text(inUsr).trim()).toMatch(/\/usr$/)
     expect(text(inTmp).trim()).toMatch(/\/tmp$/)
   })
@@ -1173,12 +1184,12 @@ describe('renderResult', () => {
 
   it('reports a timeout that exited 0 (trapped signal) without a kill marker', () => {
     expect(renderResult({ ...base, exitCode: 0, signal: null, timedOut: true }))
-      .toBe('(no output)\n[timed out after 1000ms]')
+      .toBe('(no output)\n[timed out after 1000ms]\n[Use partial results to narrow the scope, split the work, or choose another method; do not repeat the same command unchanged.]')
   })
 
   it('orders the timeout marker before a kill marker', () => {
     expect(renderResult({ ...base, exitCode: null, signal: 'SIGTERM', timedOut: true }))
-      .toBe('(no output)\n[timed out after 1000ms]\n[killed by signal: SIGTERM]')
+      .toBe('(no output)\n[timed out after 1000ms]\n[Use partial results to narrow the scope, split the work, or choose another method; do not repeat the same command unchanged.]\n[killed by signal: SIGTERM]')
   })
 
   it('reports an outside stop by its reason, ahead of the signal marker the exit pill parses', () => {
@@ -1251,9 +1262,9 @@ describe('tool-owned UI presentation (presentCall / presentResult)', () => {
     const args = { command: 'x', description: 'x' }
     const timedOut = ctx.tools.get('bash')!.presentResult!(
       args,
-      { content: [{ type: 'text', text: 'slow\n[timed out after 100ms]\n[exit code: 143]' }], isError: false },
+      { content: [{ type: 'text', text: 'slow\n[timed out after 100ms]\n[Use partial results to narrow the scope, split the work, or choose another method; do not repeat the same command unchanged.]\n[exit code: 143]' }], isError: false },
     )
-    expect(timedOut).toEqual({ card: 'terminal', output: 'slow\n[timed out after 100ms]', exitCode: 143 })
+    expect(timedOut).toEqual({ card: 'terminal', output: 'slow\n[timed out after 100ms]\n[Use partial results to narrow the scope, split the work, or choose another method; do not repeat the same command unchanged.]', exitCode: 143 })
   })
 
   it('bash presentResult exit parse is the inverse of renderResult markers (round-trip)', async () => {
@@ -1392,6 +1403,7 @@ describe('the model-facing bash tool builds its request from named args only (no
         exitCode: 0,
         signal: null,
         done: Promise.resolve(),
+        waitForExit: () => Promise.resolve(),
         readOutput: () => ({ delta: '', lossy: false }),
         observed: { stdout: silentReader, stderr: silentReader },
         kill: () => false,

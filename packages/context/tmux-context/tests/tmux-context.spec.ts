@@ -82,7 +82,7 @@ class FakeBash extends ShellExecutor {
       status: 'completed',
       exitCode: 0,
       signal: null,
-      done: Promise.resolve(),
+      done: Promise.resolve(), waitForExit: () => Promise.resolve(),
       readOutput: () => ({ delta: '', lossy: false }),
       observed: { stdout: silentReader, stderr: silentReader },
       kill: () => false,
