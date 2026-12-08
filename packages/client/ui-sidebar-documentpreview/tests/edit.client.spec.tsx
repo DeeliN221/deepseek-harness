@@ -78,6 +78,27 @@ describe('explicit source editing', () => {
     expect(h.readEdit).toHaveBeenCalledTimes(1)
   })
 
+  it('paints the source with numbered lines, its language, and the save state', async () => {
+    const h = editorHarness('# Notes\nconst answer = 42\n')
+    const { view } = await enter(h)
+    const editor = view.container.querySelector('[data-source-editor]')
+    expect(editor?.getAttribute('data-source-editor')).toBe('highlighted')
+    expect(view.getByText('markdown')).toBeTruthy()
+    expect(view.getByRole('status').textContent).toBe('edit.saved')
+    expect(Array.from(view.container.querySelectorAll('[data-source-editor-line]')).map(row => row.textContent))
+      .toEqual(['1# Notes', '2const answer = 42', '3'])
+  })
+
+  it('toggles wrapping from the editor banner', async () => {
+    const h = editorHarness('wrapped source\n')
+    const { view } = await enter(h)
+    fireEvent.click(view.getByRole('button', { name: 'wrap.enable' }))
+    expect(h.instance.getSnapshot().byTab[TAB_ID]?.wrap).toBe(false)
+    expect(view.container.querySelector('[data-source-editor]')?.getAttribute('data-wrap')).toBe('nowrap')
+    fireEvent.click(view.getByRole('button', { name: 'wrap.enable' }))
+    expect(h.instance.getSnapshot().byTab[TAB_ID]?.wrap).toBe(true)
+  })
+
   it('keeps failed reads read-only and prevents saving an unknown binary source', async () => {
     const h = editorHarness()
     h.readEdit.mockResolvedValue({ ok: false, error: new RemoteError('workspace-file/not-text', 'binary', { path: ABSOLUTE_PATH }) })
