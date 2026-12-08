@@ -12,7 +12,7 @@
  * Nothing is rebuilt when nothing moved, so a no-op run costs a few shallow fetches.
  *
  * Usage:
- *   node update.mjs [--ref <base-ref>] [--dry-run] [--no-restart] [--relink-only]
+ *   node update.mjs [--ref <base-ref>] [--dry-run] [--no-restart] [--relink-only] [--force]
  *
  * Configuration: `$DSH_UPDATE_CONFIG` or `~/.dsh/update.json`
  *   {
@@ -45,6 +45,7 @@ const value = (name, fallback) => {
 const DRY = flag('--dry-run')
 const RESTART = !flag('--no-restart')
 const RELINK_ONLY = flag('--relink-only')
+const FORCE = flag('--force')
 const REF = value('--ref')
 
 const expand = path => path.startsWith('~/') ? join(homedir(), path.slice(2)) : path
@@ -118,8 +119,13 @@ for (const repo of repos) {
   const before = git(repo, 'rev-parse', 'HEAD')
   const after = DRY ? before : git(repo, 'rev-parse', 'FETCH_HEAD')
   if (after === undefined) continue
-  if (before === after) {
+  if (before === after && !FORCE) {
     console.log(`  = ${repo.path.split('/').at(-1)} already at ${String(before).slice(0, 10)}`)
+    continue
+  }
+  if (before === after) {
+    console.log(`  = ${repo.path.split('/').at(-1)} unchanged, rebuilding because --force`)
+    moved.push(repo)
     continue
   }
   console.log(`  > ${repo.path.split('/').at(-1)} ${String(before).slice(0, 10)} -> ${after.slice(0, 10)}`)
