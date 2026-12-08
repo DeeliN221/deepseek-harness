@@ -133,6 +133,15 @@ for (const repo of repos) {
   moved.push(repo)
 }
 
+// A checkout can be fresh (cloned moments ago) while its HEAD already matches the
+// remote, so "HEAD moved" misses the one case that matters most: no build output yet.
+if (typeof base.build === 'string' && !existsSync(join(base.path, 'apps/cli/lib/bin.js'))) {
+  if (!moved.includes(base)) {
+    console.log(`  ! ${base.path.split('/').at(-1)} has no build output yet — building it`)
+    moved.push(base)
+  }
+}
+
 if (moved.length === 0 && !RELINK_ONLY) {
   console.log('[2/5] nothing moved — no rebuild, no restart')
   process.exit(0)
