@@ -91,8 +91,20 @@ function git(repo, ...gitArgs) {
 console.log(`[1/5] fetch ${repos.length} repositories`)
 const moved = []
 for (const repo of repos) {
+  // A device bootstraps itself: a configured repository that is not checked out yet is
+  // cloned at its branch, so one config plus one command brings a machine to source mode.
   if (!existsSync(join(repo.path, '.git'))) {
-    console.error(`  skip (not a git checkout): ${repo.path}`)
+    if (typeof repo.url !== 'string') {
+      console.error(`  skip (not a git checkout and no url): ${repo.path}`)
+      continue
+    }
+    console.log(`  + clone ${repo.url} -> ${repo.path}`)
+    mkdirSync(dirname(repo.path), { recursive: true })
+    if (!DRY) {
+      const cloned = spawnSync('git', ['clone', '--depth', '1', '--branch', repo.branch, repo.url, repo.path], { encoding: 'utf8', stdio: 'inherit' })
+      if (cloned.status !== 0) { console.error(`  clone failed: ${repo.url}`); continue }
+    }
+    moved.push(repo)
     continue
   }
   const target = `${repo.base && REF !== undefined ? REF : repo.branch}`
