@@ -475,7 +475,13 @@ export function ModelSelect(
     // Disabled option rows cannot retain focus while a selection is pending.
     setSelectionFocus(true)
     triggerRef.current?.focus()
-    void select(selection).then(settleSelection)
+    void select(selection).then(settleSelection, (error: unknown) => {
+      toastSeq.current += 1
+      setToast({
+        seq: toastSeq.current,
+        text: t('error.action', { message: error instanceof Error ? error.message : String(error) }),
+      })
+    })
   }
 
   const choose = (selection: ModelSelection): void => {

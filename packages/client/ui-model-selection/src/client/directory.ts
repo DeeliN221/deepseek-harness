@@ -82,7 +82,7 @@ export class ModelDirectory {
     private readonly projected: ObservableSnapshot<unknown>,
     private readonly isBlank: () => boolean,
     private readonly track?: TrackProductEvent,
-    private readonly openSession?: (id: SessionId) => void,
+    private readonly openSession?: (id: SessionId) => void | Promise<void>,
     private readonly switchGate?: (selection: ModelSelection, replacing: boolean) => string | null,
   ) {
     this.unsubscribeCatalog = catalog.store.subscribe(() => { this.syncInputs() })
@@ -145,7 +145,7 @@ export class ModelDirectory {
         return { ok: false, error: new RemoteError('gateway/bad-request', lateBlocker, {}) }
       }
       this.store.update((state) => { state.status = 'ready'; state.pending = null; state.error = null })
-      this.openSession?.(result.value.sessionId)
+      await this.openSession?.(result.value.sessionId)
       return { ok: true, value: undefined }
     }
     if (previous !== null) {

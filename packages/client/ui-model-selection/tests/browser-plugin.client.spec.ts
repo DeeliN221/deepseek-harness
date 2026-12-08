@@ -196,10 +196,14 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     ctx: Context
   }>()
   const addressed = new Map<SessionId, SubagentAddress>()
+  const knownSessions = new Set<SessionId>()
+  const refreshProjections = vi.fn(async (id: SessionId) => { knownSessions.add(id) })
   ctx.provide('sessions', {
     scope: (id: SessionId) => scopes.get(id),
     binding: (id: SessionId) => bindings.get(id),
     subagentAddress: (id: SessionId) => addressed.get(id),
+    list: { getSnapshot: () => ({ byId: Object.fromEntries([...knownSessions].map(id => [id, { id }])) }) },
+    refreshProjections,
   })
   const openSession = vi.fn()
   // A sibling provider fiber enforces Cordis injection visibility; root provisions
@@ -235,7 +239,7 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     return { ...handle, projection }
   }
   return {
-    ctx, fiber, mint, calls, remote, track, openSession,
+    ctx, fiber, mint, calls, remote, track, openSession, refreshProjections, knownSessions,
     redirectSelectionTo: (id: SessionId) => { selectedSessionId = id },
     setDraft: (key: string, state: unknown) => { drafts.set(sid(key), state) },
     contribution: () => contribution!,
@@ -806,5 +810,26 @@ it.each([false, true])('reports accepted switches with blank=%s and no refused s
     b.rejectSelection()
     await face.select({ provider: 'deepseek-official', model: 'deepseek-v4-flash' })
     expect(b.track).not.toHaveBeenCalled()
+  } finally { await scope.fiber.dispose(); await b.ctx.fiber.dispose() }
+})
+
+it('primes session projections before openSession when replacement sessionId arrives ahead of api-session/added', async () => {
+  const b = await bench('en')
+  const scope = b.mint('origin', true)
+  const replacement = sid('replacement-acp')
+  const order: string[] = []
+  b.refreshProjections.mockImplementation(async (id: SessionId) => {
+    order.push(`refresh:${String(id)}`)
+    b.knownSessions.add(id)
+  })
+  b.openSession.mockImplementation((id: SessionId) => {
+    order.push(`open:${String(id)}`)
+  })
+  b.redirectSelectionTo(replacement)
+  try {
+    const face = b.seat().inject!(sid('origin'))
+    const result = await face.select({ provider: 'acp:agy', model: 'gemini-4-neon' })
+    expect(result).toEqual({ ok: true, value: undefined })
+    expect(order).toEqual([`refresh:${String(replacement)}`, `open:${String(replacement)}`])
   } finally { await scope.fiber.dispose(); await b.ctx.fiber.dispose() }
 })

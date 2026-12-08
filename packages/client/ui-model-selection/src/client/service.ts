@@ -120,7 +120,16 @@ export class ModelDirectoryResolver extends Service {
       binding.session.projections.faceOf('modelSelection'),
       () => binding.session.getSnapshot().blank,
       (name, attributes) => this.ctx.get('productAnalytics')?.track(name, attributes),
-      (id) => { this.ctx.uiWorkspace.openSession(id) },
+      async (id) => {
+        // Cross-engine selectModel returns the replacement Session id directly over RPC,
+        // which can arrive before `api-session/added` lands on the `$events` stream.
+        // Prime its projection metadata when absent so `sessions.retain(id)` never throws
+        // `unknown session`.
+        if (sessions.scope(id) === undefined && sessions.list.getSnapshot().byId[id] === undefined) {
+          await sessions.refreshProjections(id).catch(() => {})
+        }
+        this.ctx.uiWorkspace.openSession(id)
+      },
       (_selection, replacing) => replacing ? this.switchBlockReason(binding) : null,
     )
     live.directories.set(binding, directory)
