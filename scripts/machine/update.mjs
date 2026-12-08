@@ -206,7 +206,9 @@ function relinkInstance(instance, byName) {
     const destination = join(modules, name)
     if (DRY) return
     mkdirSync(dirname(destination), { recursive: true })
-    try { rmSync(destination, { force: true }) } catch {}
+    // A previous install may have materialised the package as a real directory (a store
+    // copy), so removal has to be recursive before the symlink can replace it.
+    try { rmSync(destination, { recursive: true, force: true }) } catch {}
     symlinkSync(resolve(target), destination, 'dir')
   }
   let official = 0
