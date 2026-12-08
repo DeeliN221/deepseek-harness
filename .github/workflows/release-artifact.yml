@@ -1,0 +1,69 @@
+# Build one release's self-contained artifact on a GitHub runner and attach the
+# per-target install subsets to that release. Machines whose link back to the
+# build host is slow fetch from the release instead (a few MB/s each) and install
+# offline with the artifact's own installer.
+name: Release artifact subset
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published dsh-v* tag whose artifact should be built'
+        type: string
+        required: true
+      targets:
+        description: 'Comma-separated install targets to attach'
+        type: string
+        required: false
+        default: 'darwin-arm64,linux-x64-glibc'
+
+permissions:
+  contents: read
+
+env:
+  PRIMARY_NODE_VERSION: '^24.22.3'
+  DSH_TELEMETRY_DISABLED: '1'
+  DSH_BUILD_CLIENT_PROFILE: 'official'
+
+jobs:
+  artifacts:
+    name: Build and attach install subsets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
+
+      - name: Configure pnpm store path
+        run: echo "PNPM_CONFIG_STORE_DIR=$HOME/.local/share/pnpm/store" >> "$GITHUB_ENV"
+
+      - name: Install (immutable)
+        run: pnpm install --frozen-lockfile
+
+      # `build:official` stages the published docs the release pack requires.
+      - name: Build
+        run: pnpm run build:official --serial
+
+      - name: Pack the self-contained artifact
+        run: pnpm run release:pack:selfcontained
+
+      - name: Split per-target install subsets
+        run: node .github/scripts/split-subsets.mjs dist/dsh-release dist/subsets '${{ inputs.targets }}'
+
+      - name: Attach subsets to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ inputs.tag }}" dist/subsets/*.tar.gz dist/subsets/subsets.json --clobber
