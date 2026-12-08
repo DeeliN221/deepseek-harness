@@ -72,3 +72,29 @@ git hook when the checkout is updated by hand:
 #!/bin/sh
 exec "$(git rev-parse --show-toplevel)/scripts/machine/update-from-git.sh" master
 ```
+
+## Source mode (no release artifact at all)
+
+`update-from-git.sh` still installs a *release artifact* (self-contained closure, one runtime
+directory per commit). When that ceremony is not wanted, `source-mode.sh` runs the instance
+straight from the checkout instead: the CLI is `apps/cli/lib/bin.js`, official packages resolve
+from the workspace's own links, and only plugin packages need profile-level symlinks.
+
+```sh
+# one-time switch of an instance onto the checkout
+DSH_MACHINE_HOME=$HOME/.dsh DSH_MACHINE_SERVICE=dsh \
+  scripts/machine/source-mode.sh init
+
+# everyday loop: pull, build only when the lockfile moved, restart
+DSH_MACHINE_HOME=$HOME/.dsh DSH_MACHINE_SERVICE=dsh \
+  scripts/machine/source-mode.sh update
+```
+
+What changes for that instance: `profiles/web/package.json` official dependencies become
+`link:<checkout>/packages/...`, `profiles/web/node_modules` holds one symlink per plugin, and the
+service launcher points at the checkout's CLI. A registry-specified plugin (one whose dependency is
+a version rather than a `link:`/`file:`) has to be built from its own repository and linked once;
+the script reports those by name.
+
+Rollback is the backup the script leaves next to the launcher, plus the previous profile manifest:
+an artifact-installed runtime directory is untouched and can be selected again.
