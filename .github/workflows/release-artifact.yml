@@ -60,8 +60,16 @@ jobs:
       - name: Pack the self-contained artifact
         run: pnpm run release:pack:selfcontained
 
+      # The split tooling is release engineering, not product content: the build uses
+      # the tag, while the script comes from the branch that dispatched this run (the
+      # tag may predate it).
+      - name: Materialize the split tooling
+        run: |
+          git fetch --no-tags --depth=1 origin master
+          git show origin/master:.github/scripts/split-subsets.mjs > "$RUNNER_TEMP/split-subsets.mjs"
+
       - name: Split per-target install subsets
-        run: node .github/scripts/split-subsets.mjs dist/dsh-release dist/subsets '${{ inputs.targets }}'
+        run: node "$RUNNER_TEMP/split-subsets.mjs" dist/dsh-release dist/subsets '${{ inputs.targets }}'
 
       - name: Attach subsets to the release
         env:
