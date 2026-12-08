@@ -1049,3 +1049,54 @@ it('leaves unnamed history titles empty for locale-owned row labels', () => {
   const sessions = list(item)
   expect(deriveFlat(sessions, [item.id], noRows, noAttention)[0]?.title).toBe('')
 })
+
+
+describe('spawned task conversations', () => {
+  const spawned = (id: string, parentId: string, updatedAt = 1): SessionSummary => ({
+    ...summary(id, updatedAt), origin: 'task', parentId: sid(parentId),
+  })
+
+  it('nests a spawned Session under its source row and leaves other rows flat', () => {
+    const sessions = list(summary('source', 4), spawned('run-1', 'source', 3), spawned('run-2', 'source', 2), summary('other', 1))
+    const [group] = deriveGroups(sessions, [workspace('ws', ['source', 'run-1', 'run-2', 'other'])], noRows, noAttention, view(['ws']))
+    expect(group?.sessions.map(session => session.id)).toEqual(['source', 'other'])
+    expect(group?.sessions[0]?.children?.map(child => child.id)).toEqual(['run-1', 'run-2'])
+    expect(group?.sessions[1]?.children).toBeUndefined()
+  })
+
+  it('keeps a spawned Session top-level when its source is not a row of the same group', () => {
+    const sessions = list(summary('source', 2), spawned('run-1', 'source'))
+    const groups = deriveGroups(
+      sessions,
+      [workspace('ws', ['run-1']), workspace('other-ws', ['source'])],
+      noRows, noAttention, view(['ws', 'other-ws']),
+    )
+    expect(groups[0]?.sessions.map(session => session.id)).toEqual(['run-1'])
+    expect(groups[1]?.sessions.map(session => session.id)).toEqual(['source'])
+  })
+
+  it('nests a chain of spawned Sessions one level per lineage link', () => {
+    const sessions = list(summary('source', 3), spawned('child', 'source', 2), spawned('grandchild', 'child', 1))
+    const [group] = deriveGroups(sessions, [workspace('ws', ['source', 'child', 'grandchild'])], noRows, noAttention, view(['ws']))
+    expect(group?.sessions[0]?.children?.[0]?.children?.map(node => node.id)).toEqual(['grandchild'])
+  })
+
+  it('carries a child run state up to the folded source row', () => {
+    const sessions = list(summary('source', 2), spawned('run-1', 'source'))
+    const statuses: SessionStatusSnapshot = new Map([[sid('run-1'), status(undefined, { running: true })]])
+    const [group] = deriveGroups(sessions, [workspace('ws', ['source', 'run-1'])], noRows, statuses, view(['ws']))
+    expect(group?.sessions[0]?.running).toBe(true)
+    expect(group?.sessions[0]?.children?.[0]?.running).toBe(true)
+  })
+
+  it('keeps a viewed spawned Session as its own row instead of resolving to its source', () => {
+    const sessions = withMain(list(summary('source', 2), spawned('run-1', 'source')), sid('run-1'))
+    expect(currentRowSessionId(sessions)).toBe('run-1')
+  })
+
+  it('hides an archived spawned Session with the default filter', () => {
+    const sessions = list(summary('source', 2), spawned('run-1', 'source'))
+    const [group] = deriveGroups(sessions, [workspace('ws', ['source', 'run-1'])], rowState({ archived: ['run-1'] }), noAttention, view(['ws']))
+    expect(group?.sessions[0]?.children).toBeUndefined()
+  })
+})

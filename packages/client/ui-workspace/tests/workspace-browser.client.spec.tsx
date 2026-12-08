@@ -3106,3 +3106,40 @@ describe('Workspace tree grouping', () => {
     expect(b.props.insertWorkspaceBefore).toHaveBeenCalledWith(wid('alpha'), wid('gamma'))
   })
 })
+
+
+describe('spawned task conversations', () => {
+  /** A group holding one source conversation and the run it spawned. */
+  function mountSpawned(main?: SessionId) {
+    const preferences = createWorkspaceViewStore().create()
+    preferences.actions.setGroupBy('workspace')
+    preferences.actions.setGroupExpanded('alpha', true)
+    return mount({
+      useSessions: hook(sessionState([
+        summary('source', 10),
+        summary('run-1', 5, { origin: 'task', parentId: sid('source') }),
+      ], main === undefined ? {} : { main })),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['source', 'run-1'])])),
+    })
+  }
+
+  it('folds the run under its source until the disclosure opens', () => {
+    const b = mountSpawned()
+    expect(screen.queryByText('run-1')).toBeNull()
+    const toggle = screen.getByRole('button', { name: '展开子会话' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByTitle('1 个子会话').textContent).toBe('1')
+    act(() => { fireEvent.click(toggle) })
+    expect(screen.getByText('run-1')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '收起子会话' }).getAttribute('aria-expanded')).toBe('true')
+    expect(screen.queryByTitle('1 个子会话')).toBeNull()
+    b.view.unmount()
+  })
+
+  it('reveals a run that is the restored main conversation', async () => {
+    const b = mountSpawned(sid('run-1'))
+    expect(await screen.findByText('run-1')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '收起子会话' }).getAttribute('aria-expanded')).toBe('true')
+    b.view.unmount()
+  })
+})

@@ -78,6 +78,12 @@ export interface SessionNode {
   updatedAt: number
   /** Workspace root the Session works in; absent when the Host reports none or an empty path. */
   cwd?: string
+  /**
+   * Spawned task Sessions listed under this row, in derivation order. Only an
+   * `origin: 'task'` Session whose parent is itself a row of the same group
+   * nests here; every other Session keeps its own top-level row.
+   */
+  children?: readonly SessionNode[]
 }
 
 /** Session order selected by the Workspace browser. */
@@ -438,7 +444,62 @@ function sessionNode(
 }
 
 /**
- * Derive the workspace browser groups with every session as a top-level row.
+ * Attach spawned task Sessions under the row of the conversation that spawned
+ * them, one level per lineage link.
+ *
+ * Only `origin: 'task'` Sessions nest, and only under a parent that this same
+ * derivation rendered: a spawned Session whose source is filtered out, archived
+ * away, or listed under another Workspace keeps its own top-level row, so a row
+ * can never disappear into a source the reader cannot see. A parent row
+ * aggregates its descendants' live attention (running, unread completion, and a
+ * pending interaction) because a collapsed subtree would otherwise hide the fact
+ * that one of its children needs the user.
+ * @param nodes - top-level row candidates in derivation order.
+ * @param summaries - Session metadata authority the origin and parent come from.
+ * @returns the rows that remain top-level, with their descendants attached.
+ */
+function nestTaskChildren(
+  nodes: readonly SessionNode[],
+  summaries: SessionListState['byId'],
+): SessionNode[] {
+  const known = new Set(nodes.map(node => node.id))
+  const childrenByParent = new Map<SessionId, SessionNode[]>()
+  const roots: SessionNode[] = []
+  for (const node of nodes) {
+    const summary = summaries[node.id]
+    const parentId = summary?.origin === 'task' ? summary.parentId : undefined
+    if (parentId === undefined || parentId === node.id || !known.has(parentId)) {
+      roots.push(node)
+      continue
+    }
+    const siblings = childrenByParent.get(parentId)
+    if (siblings === undefined) childrenByParent.set(parentId, [node])
+    else siblings.push(node)
+  }
+  if (childrenByParent.size === 0) return roots
+  /** Attach one row's descendants bottom-up, aggregating their live attention. */
+  const attach = (node: SessionNode, seen: ReadonlySet<SessionId>): SessionNode => {
+    const children = childrenByParent.get(node.id)
+    if (children === undefined || seen.has(node.id)) return node
+    const nextSeen = new Set(seen).add(node.id)
+    const nested = children.map(child => attach(child, nextSeen))
+    const pending = node.pendingInteraction ?? nested.find(child => child.pendingInteraction !== undefined)?.pendingInteraction
+    return {
+      ...node,
+      children: nested,
+      running: node.running || nested.some(child => child.running),
+      completed: node.completed || nested.some(child => child.completed),
+      failed: node.failed || nested.some(child => child.failed),
+      ...(pending === undefined ? {} : { pendingInteraction: pending }),
+    }
+  }
+  return roots.map(node => attach(node, new Set()))
+}
+
+/**
+ * Derive the workspace browser groups. Every visible Session starts as a
+ * top-level row; spawned task Sessions then nest under the row of their source
+ * (see {@link nestTaskChildren}).
  *
  * Every group shows, except that the archived-only filter drops groups
  * without visible members; sessions populate under expanded groups with
@@ -493,8 +554,11 @@ export function deriveGroups(
       expanded,
       containsCurrent: g.key === currentGroup,
       sessions: expanded
-        ? sectionMembers(members, pinned, archived)
-          .map(session => sessionNode(session, list, statuses, pinned, archived))
+        ? nestTaskChildren(
+          sectionMembers(members, pinned, archived)
+            .map(session => sessionNode(session, list, statuses, pinned, archived)),
+          list.byId,
+        )
         : [],
     })
   }
