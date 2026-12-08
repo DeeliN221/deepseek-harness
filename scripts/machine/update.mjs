@@ -246,13 +246,31 @@ function relinkInstance(instance, byName) {
       unresolved.push(`${name}@${spec} (registry)`)
     }
   }
+  // One manifest standard: the profile names the bundles it enables (plus the CLI and the
+  // few libraries that are not workspace members); everything else is resolved through the
+  // bundles' own trees. Redundant entries are what made two instances look like they loaded
+  // different code while composing to the identical plugin set.
+  let pruned = 0
+  if (instance.prune === true) {
+    const keep = new Set([
+      ...(data.dsh?.profile?.bundles ?? []),
+      '@deepseek-ai/dsh',
+      '@deepseek-ai/cordis',
+      '@deepseek-ai/cordis-plugin-loader',
+      '@deepseek-ai/schemastery',
+    ])
+    for (const name of Object.keys(data.dependencies)) {
+      if (name.startsWith('@deepseek-ai/') && !keep.has(name)) { delete data.dependencies[name]; pruned += 1 }
+    }
+  }
+
   // One backup per profile, so switching back to an artifact-installed runtime is a copy.
   const backup = join(profile, 'package.json.pre-source-mode')
   if (!DRY) {
     if (!existsSync(backup)) writeFileSync(backup, readFileSync(manifestPath))
     writeFileSync(manifestPath, JSON.stringify(data, null, 2) + '\n')
   }
-  console.log(`  ${instance.home}: official ${official}, plugins ${plugins}${unresolved.length === 0 ? '' : `, unresolved: ${unresolved.join(', ')}`}`)
+  console.log(`  ${instance.home}: official ${official}, plugins ${plugins}${pruned === 0 ? '' : `, pruned ${pruned} redundant official entries`}${unresolved.length === 0 ? '' : `, unresolved: ${unresolved.join(', ')}`}`)
 }
 
 const byName = packageIndex()
