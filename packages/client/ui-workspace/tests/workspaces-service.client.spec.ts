@@ -1998,4 +1998,60 @@ describe('UiWorkspaceService', () => {
       rpcError: { code: 'directory-picker/exists' },
     })
   })
+
+  it('archives an abandoned blank draft when switching to another Session, leaving non-blank Sessions intact', async () => {
+    const blank = sid('blank-draft')
+    const active = sid('active-chat')
+    const b = bench({
+      sessions: sessionState([
+        summary('blank-draft', { blank: true, cwd: '/w/a' }),
+        summary('active-chat', { blank: false, cwd: '/w/a' }),
+      ]),
+      workspaces: workspaceState([workspace('a', [blank, active])]),
+    })
+
+    b.uiWorkspace.openSession(blank)
+    expect(b.workspaces.archiveCalls).toEqual([])
+
+    b.uiWorkspace.openSession(active)
+    await vi.waitFor(() => {
+      expect(b.workspaces.archiveCalls).toEqual([blank])
+    })
+
+    // Switching away from a non-blank session does not archive it.
+    b.uiWorkspace.openSession(sid('other-chat'))
+    await Promise.resolve()
+    expect(b.workspaces.archiveCalls).toEqual([blank])
+  })
+
+  it('archives an unsent blank draft and clears persisted selection on pagehide, but preserves non-blank Sessions', async () => {
+    const blank = sid('closing-blank')
+    const active = sid('closing-active')
+    const backing = persistSelection({})
+    const events = new EventTarget()
+    vi.stubGlobal('addEventListener', events.addEventListener.bind(events))
+    vi.stubGlobal('removeEventListener', events.removeEventListener.bind(events))
+    const b = bench({
+      sessions: sessionState([
+        summary('closing-blank', { blank: true, cwd: '/w/a' }),
+        summary('closing-active', { blank: false, cwd: '/w/a' }),
+      ]),
+      workspaces: workspaceState([workspace('a', [blank, active])]),
+    })
+
+    b.uiWorkspace.openSession(blank)
+    expect(JSON.parse(backing.get('dsh.sessions.current') ?? '{}')).toEqual({ sessionId: blank })
+    events.dispatchEvent(new Event('pagehide'))
+    await vi.waitFor(() => {
+      expect(b.workspaces.archiveCalls).toEqual([blank])
+    })
+    expect(JSON.parse(backing.get('dsh.sessions.current') ?? '{}')).toEqual({})
+
+    b.uiWorkspace.openSession(active)
+    expect(JSON.parse(backing.get('dsh.sessions.current') ?? '{}')).toEqual({ sessionId: active })
+    events.dispatchEvent(new Event('pagehide'))
+    await Promise.resolve()
+    expect(b.workspaces.archiveCalls).toEqual([blank])
+    expect(JSON.parse(backing.get('dsh.sessions.current') ?? '{}')).toEqual({ sessionId: active })
+  })
 })
