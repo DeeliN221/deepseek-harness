@@ -134,6 +134,17 @@ export class SessionCommandController {
     if (request.workspaceId !== undefined && request.cwd !== undefined) {
       throw new RemoteError('gateway/bad-request', 'session.create accepts workspaceId or cwd, not both', {})
     }
+    // The Remote request is untrusted wire input, so the lineage pair is
+    // validated here rather than trusted from its declared type: an origin the
+    // process does not write would become unreadable durable data, and a parent
+    // link without the label would read as an ordinary fork.
+    const origin: string | undefined = request.origin
+    if (origin !== undefined && origin !== 'task') {
+      throw new RemoteError('gateway/bad-request', 'origin must be "task"', {})
+    }
+    if ((origin === 'task') !== (request.parentSessionId !== undefined)) {
+      throw new RemoteError('gateway/bad-request', 'origin "task" and parentSessionId must be given together', {})
+    }
     let workspace: Workspace | undefined
     if (request.workspaceId !== undefined) {
       workspace = this.ctx.workspaceRegistry.get(request.workspaceId)
@@ -150,6 +161,9 @@ export class SessionCommandController {
         ...(request.sessionId === undefined ? {} : { sessionId: request.sessionId }),
         cwd,
         ...(request.agentPreset === undefined ? {} : { agentPreset: request.agentPreset }),
+        ...(request.parentSessionId === undefined
+          ? {}
+          : { lineage: { parentSession: request.parentSessionId, origin: 'task' as const } }),
         reusable: sessionId => !this.ctx.workspaceRegistry.archivedSessionIds.includes(sessionId)
           && (workspace === undefined || workspace.sessionIds.includes(sessionId)),
       })

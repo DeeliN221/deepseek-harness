@@ -223,6 +223,17 @@ export interface SessionCreateRequest {
   readonly sessionId?: SessionId
   /** Preset the Session runs, replacing a reused Session's recorded preset; the configured default when omitted. */
   readonly agentPreset?: string
+  /**
+   * Conversation this spawned Session is listed under, recorded as its `parentSession`.
+   * Requires {@link origin} `task`; a reused Session keeps the lineage it already has.
+   */
+  readonly parentSessionId?: SessionId
+  /**
+   * Durable classification of a newly created Session. `task` marks a spawned
+   * execution conversation that stays listed under its source; omission creates
+   * an ordinary Session. A reused Session keeps its recorded classification.
+   */
+  readonly origin?: 'task'
 }
 
 /** Session creation response value. */

@@ -216,6 +216,27 @@ describe('ApiSession Agent lookup and recovery', () => {
   })
 })
 
+describe('Session lineage', () => {
+  it('forwards the spawning conversation and task classification to Agent creation', async () => {
+    const { ctx, agents } = await harness()
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-lineage-'))
+    tempDirs.push(dir)
+    const source = brandString<SessionId>('session-source')
+    const create = vi.spyOn(ctx.agents, 'create').mockResolvedValue({
+      agent: { id: brandString<SessionId>('session-task') } as Agent,
+    })
+
+    await agents.createSession({
+      cwd: dir,
+      reusable: () => false,
+      lineage: { parentSession: source, origin: 'task' },
+    })
+
+    const request = create.mock.calls[0]?.[0]
+    expect(request?.meta).toMatchObject({ parentSession: source, origin: 'task' })
+  })
+})
+
 describe('ApiSession creation', () => {
   it('rejects a resume that subagent routing adopts before publication', async () => {
     const child = await harness()

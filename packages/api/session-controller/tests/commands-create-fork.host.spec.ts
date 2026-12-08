@@ -163,6 +163,32 @@ describe('Session creation failures', () => {
     await ctx.fiber.dispose()
   })
 
+  it('records the spawning conversation as the new Session lineage', async () => {
+    const ctx = await baseContext()
+    ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [], archivedSessionIds: [] } as never)
+    const createSession = vi.fn(publishedSession(ctx, brandString<SessionId>('session-task')))
+    const controller = new SessionCommandController(ctx, controllerAgents(ctx, { createSession }), '/default')
+    const source = brandString<SessionId>('session-source')
+
+    await controller.create({ parentSessionId: source, origin: 'task' })
+
+    const request = createSession.mock.calls[0]?.[0]
+    expect(request?.lineage).toEqual({ parentSession: source, origin: 'task' })
+    await ctx.fiber.dispose()
+  })
+
+  it.each([
+    ['a task label without a source', { origin: 'task' as const }],
+    ['a source without a task label', { parentSessionId: brandString<SessionId>('session-source') }],
+    ['an unknown origin', { parentSessionId: brandString<SessionId>('session-source'), origin: 'side' as 'task' }],
+  ])('refuses %s', async (_label, lineage) => {
+    const ctx = await baseContext()
+    const controller = new SessionCommandController(ctx, controllerAgents(ctx), '/default')
+
+    await expectFailure(controller.create(lineage), 'gateway/bad-request')
+    await ctx.fiber.dispose()
+  })
+
 })
 
 async function completedSession(

@@ -174,9 +174,10 @@ interface SessionHeader {
    */
   readonly cwd?: string
   /**
-   * Direct creator of a subagent Session, or the source of a side conversation. Ordinary forks omit this field;
-   * historical ordinary forks may retain their source id here. Presence alone
-   * does not classify a Session as a subagent; use `origin` for that distinction.
+   * Direct creator of a subagent Session, the source of a side conversation, or the
+   * conversation a spawned task Session (`origin: 'task'`) is listed under. Ordinary
+   * forks omit this field; historical ordinary forks may retain their source id here.
+   * Presence alone does not classify a Session; use `origin` for that distinction.
    */
   readonly parentSession?: SessionId
   /**
@@ -186,8 +187,10 @@ interface SessionHeader {
   readonly isSeeded: boolean
   /**
    * Coarse product classification: `subagent` for a subagent child, `side` for
-   * a side conversation forked from another Session. Absence means an ordinary
-   * Session. This is presentation metadata, not proof that the Session is continuable.
+   * a side conversation forked from another Session, `task` for a spawned
+   * execution conversation still listed under its source. Absence means an
+   * ordinary Session. This is presentation metadata, not proof that the Session
+   * is continuable.
    */
   readonly origin?: SessionOrigin
   /**
@@ -222,7 +225,7 @@ Session data carries the header, inherited cut, event log, and writable handle. 
  */
 interface SessionHeaderMeta {
   readonly cwd?: string
-  /** Direct creator of a subagent Session or source of a side conversation; see {@link SessionHeader.parentSession}. */
+  /** Direct creator of a subagent Session, a side conversation, or a spawned task Session; see {@link SessionHeader.parentSession}. */
   readonly parentSession?: SessionId
   readonly createdAt?: number
   readonly isSeeded?: boolean
