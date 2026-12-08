@@ -64,7 +64,7 @@ describe('V4 framing and restoration', () => {
       [{ ...header, cwd: 7 }, 'cwd must be absolute'],
       [{ ...header, parentSession: 7 }, 'parentSession must be a string'],
       [{ ...header, agentPreset: 7 }, 'agentPreset must be a string'],
-      [{ ...header, origin: 'parent' }, 'origin must be "subagent" or "side"'],
+      [{ ...header, origin: 'parent' }, 'origin must be "subagent", "side", or "task"'],
     ] as const
     for (const [value, message] of malformed) {
       expect(() => { assertReleasedV4Header(value) }).toThrow(message)

@@ -62,11 +62,25 @@ export interface ApiSessionCreateRequest {
   /** Preset the Session runs; the configured default when omitted. */
   readonly agentPreset?: string
   /**
+   * Lineage recorded on a newly created Session: the conversation it is listed
+   * under and the product classification it carries. A reused Session keeps the
+   * header it already has.
+   */
+  readonly lineage?: SessionLineage
+  /**
    * Placement rule the caller owns, such as Workspace membership and archive state.
    * @param sessionId - existing Session named by the request.
    * @returns whether that Session may be reused.
    */
   readonly reusable: (sessionId: SessionId) => boolean
+}
+
+/** Lineage a creation request records on a newly created Session. */
+export interface SessionLineage {
+  /** Source conversation, recorded as the new Session's `parentSession`. */
+  readonly parentSession: SessionId
+  /** Product classification carried by the new Session. */
+  readonly origin: 'task'
 }
 
 /** The Session one creation request created or reused. */
@@ -230,7 +244,10 @@ export class ApiSessionAgentController {
    */
   async createSession(request: ApiSessionCreateRequest): Promise<ApiSessionCreated> {
     const named = request.sessionId
-    if (named === undefined) return this.created(await this.createMinted(request.cwd, await this.composeAgent(request.agentPreset)))
+    if (named === undefined) {
+      const composition = await this.composeAgent(request.agentPreset)
+      return this.created(await this.createMinted(request.cwd, composition, request.lineage))
+    }
     return this.inOrder(named, async () => this.created(await this.claim(named, request)))
   }
 
@@ -343,14 +360,14 @@ export class ApiSessionAgentController {
         throw new ApiSessionCwdConflict(live.id, request.cwd, live.session.header.cwd)
       }
       const composition = await this.composeAgent(request.agentPreset)
-      return await this.reuseLive(live, request, composition) ?? this.createMinted(request.cwd, composition)
+      return await this.reuseLive(live, request, composition) ?? this.createMinted(request.cwd, composition, request.lineage)
     }
     let observation: SessionObservation
     try {
       observation = await this.ctx.sessionQuery.observeSession(sessionId)
     } catch (error: unknown) {
       if (!(error instanceof SessionQueryError) || error.code !== 'SESSION_QUERY_SESSION_NOT_FOUND') throw error
-      return this.createAgent(sessionId, request.cwd, await this.composeAgent(request.agentPreset))
+      return this.createAgent(sessionId, request.cwd, await this.composeAgent(request.agentPreset), request.lineage)
     }
     let reusable: boolean
     {
@@ -364,7 +381,7 @@ export class ApiSessionAgentController {
       reusable = request.reusable(sessionId) && !observed.events.some(event => event.type === 'turn/start')
     }
     const composition = await this.composeAgent(request.agentPreset)
-    if (!reusable) return this.createMinted(request.cwd, composition)
+    if (!reusable) return this.createMinted(request.cwd, composition, request.lineage)
     this.assertPresetApplicable(sessionId, request.agentPreset)
     try {
       return (await this.ctx.agents.resume({
@@ -373,11 +390,11 @@ export class ApiSessionAgentController {
         setup: this.reuseSetup(composition),
       })).agent
     } catch (error: unknown) {
-      if (error instanceof ApiSessionStartedSinceObserved) return this.createMinted(request.cwd, composition)
+      if (error instanceof ApiSessionStartedSinceObserved) return this.createMinted(request.cwd, composition, request.lineage)
       if (!(error instanceof Error) || error.name !== 'SessionAlreadyOwnedError') throw error
       // Another resume in this process may hold the writer for the Agent it published.
       return this.ctx.agents.get(sessionId) === undefined
-        ? this.createMinted(request.cwd, composition)
+        ? this.createMinted(request.cwd, composition, request.lineage)
         : this.claim(sessionId, request)
     }
   }
@@ -432,11 +449,16 @@ export class ApiSessionAgentController {
     return { agent, agentPreset: this.presetForSession(agent.session) }
   }
 
-  private createMinted(cwd: string, composition: ApiSessionComposition): Promise<Agent> {
-    return this.createAgent(brandString<SessionId>(`session-${randomUUID()}`), cwd, composition)
+  private createMinted(cwd: string, composition: ApiSessionComposition, lineage?: SessionLineage): Promise<Agent> {
+    return this.createAgent(brandString<SessionId>(`session-${randomUUID()}`), cwd, composition, lineage)
   }
 
-  private async createAgent(sessionId: SessionId, cwd: string, composition: ApiSessionComposition): Promise<Agent> {
+  private async createAgent(
+    sessionId: SessionId,
+    cwd: string,
+    composition: ApiSessionComposition,
+    lineage?: SessionLineage,
+  ): Promise<Agent> {
     try {
       await mkdir(cwd, { recursive: true })
     } catch (error: unknown) {
@@ -448,6 +470,7 @@ export class ApiSessionAgentController {
       meta: {
         cwd: await this.canonical(cwd),
         ...(composition.agentPreset === undefined ? {} : { agentPreset: composition.agentPreset }),
+        ...(lineage === undefined ? {} : { parentSession: lineage.parentSession, origin: lineage.origin }),
       },
       setup: composition.setup,
     })).agent

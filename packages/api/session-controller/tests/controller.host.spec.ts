@@ -26,6 +26,21 @@ describe('SessionController facade', () => {
     expect(SessionController.inject).not.toContain('tools')
   })
 
+  it('creates a spawned task Session under its source conversation', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await mountAgentLoopTestDependencies(ctx)
+    await mountAgentLoopTestHarness(ctx)
+    const controller = await createSessionTestController(ctx, defaults)
+    const source = brandString<SessionId>('session-source')
+
+    const created = await controller.create({ parentSessionId: source, origin: 'task' })
+
+    const session = ctx.sessions.get(created.sessionId)
+    expect(session?.header.origin).toBe('task')
+    expect(session?.header.parentSession).toBe(source)
+  })
+
   it('keeps assistant stream observation live while list initialization awaits', async () => {
     const ctx = new Context()
     onTestFinished(() => ctx.fiber.dispose())

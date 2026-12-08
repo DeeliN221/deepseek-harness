@@ -12,19 +12,19 @@ import { assertV4ToolResultMessage } from './tool-role.ts'
 import { assertReleasedV4Header } from './validation.ts'
 
 /**
- * Split the V4-only `side` origin from a header, because the frozen V2 header codec admits only `subagent`.
+ * Split the V4-only listed origins from a header, because the frozen V2 header codec admits only `subagent`.
  * @param header - V4 header object.
  * @returns the header for the V2 codec and the origin fields to restore on its result.
  */
-function splitSideOrigin(header: Readonly<Record<string, unknown>>): readonly [Readonly<Record<string, unknown>>, { readonly origin?: 'side' }] {
+function splitListedOrigin(header: Readonly<Record<string, unknown>>): readonly [Readonly<Record<string, unknown>>, { readonly origin?: 'side' | 'task' }] {
   const { origin, ...rest } = header
-  return origin === 'side' ? [rest, { origin }] : [header, {}]
+  return origin === 'side' || origin === 'task' ? [rest, { origin }] : [header, {}]
 }
 
-function physicalV2(value: unknown): readonly [SessionFormatHeader, { readonly origin?: 'side' }] {
+function physicalV2(value: unknown): readonly [SessionFormatHeader, { readonly origin?: 'side' | 'task' }] {
   if (!isSessionFormatJsonObject(value) || value['version'] !== 4) throw new SessionFormatError('expected format v4 physical header')
-  const [header, side] = splitSideOrigin(value)
-  return [{ ...header, version: 2 } as SessionFormatHeader, side]
+  const [header, listed] = splitListedOrigin(value)
+  return [{ ...header, version: 2 } as SessionFormatHeader, listed]
 }
 
 /**
@@ -34,15 +34,15 @@ function physicalV2(value: unknown): readonly [SessionFormatHeader, { readonly o
 export const releasedV4SessionFormatCodec = Object.freeze({
   version: 4,
   decodeHeader(value: unknown) {
-    const [header, side] = physicalV2(value)
-    return { ...releasedV2SessionFormatCodec.decodeHeader(header), ...side, version: 4 }
+    const [header, listed] = physicalV2(value)
+    return { ...releasedV2SessionFormatCodec.decodeHeader(header), ...listed, version: 4 }
   },
   createDecoder(value, recovery) {
-    const [header, side] = physicalV2(value)
+    const [header, listed] = physicalV2(value)
     const decoder = releasedV2SessionFormatCodec.createDecoder(header, recovery)
     return {
       ...decoder,
-      header: { ...decoder.header, ...side, version: 4 },
+      header: { ...decoder.header, ...listed, version: 4 },
       decodeRow(row, context) {
         assertV4RowAdmission(row)
         decoder.decodeRow(row, {
@@ -54,9 +54,9 @@ export const releasedV4SessionFormatCodec = Object.freeze({
   },
   encodeHeader(header, inheritedEventCount) {
     assertReleasedV4Header(header)
-    const [v2, side] = splitSideOrigin(header)
+    const [v2, listed] = splitListedOrigin(header)
     const physical = releasedV2SessionFormatCodec.encodeHeader({ ...v2, version: 2 } as SessionFormatHeader, inheritedEventCount)
-    return { ...physical, ...side, version: 4 }
+    return { ...physical, ...listed, version: 4 }
   },
   encodeEvent(event: SessionFormatEvent) {
     if (event.type === 'developer/message' && event['ignorable'] === true) {
