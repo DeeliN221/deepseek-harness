@@ -224,6 +224,7 @@ describe('Session lineage', () => {
     const source = brandString<SessionId>('session-source')
     const create = vi.spyOn(ctx.agents, 'create').mockResolvedValue({
       agent: { id: brandString<SessionId>('session-task') } as Agent,
+      dispose: () => Promise.resolve(),
     })
 
     await agents.createSession({
