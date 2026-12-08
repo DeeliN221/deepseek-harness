@@ -246,6 +246,18 @@ function relinkInstance(instance, byName) {
       unresolved.push(`${name}@${spec} (registry)`)
     }
   }
+  // The enabled bundle set is part of the standard too: a device that should run the same
+  // plugin surface as the others gets its list from the config instead of drifting.
+  let bundlesChanged = 0
+  if (Array.isArray(instance.bundles) && instance.bundles.length > 0) {
+    const current = [...(data.dsh?.profile?.bundles ?? [])]
+    const same = current.length === instance.bundles.length && instance.bundles.every(name => current.includes(name))
+    if (!same) {
+      data.dsh = { ...(data.dsh ?? {}), profile: { ...(data.dsh?.profile ?? {}), bundles: [...instance.bundles] } }
+      bundlesChanged = instance.bundles.length
+    }
+  }
+
   // One manifest standard: the profile names the bundles it enables (plus the CLI and the
   // few libraries that are not workspace members); everything else is resolved through the
   // bundles' own trees. Redundant entries are what made two instances look like they loaded
@@ -270,7 +282,7 @@ function relinkInstance(instance, byName) {
     if (!existsSync(backup)) writeFileSync(backup, readFileSync(manifestPath))
     writeFileSync(manifestPath, JSON.stringify(data, null, 2) + '\n')
   }
-  console.log(`  ${instance.home}: official ${official}, plugins ${plugins}${pruned === 0 ? '' : `, pruned ${pruned} redundant official entries`}${unresolved.length === 0 ? '' : `, unresolved: ${unresolved.join(', ')}`}`)
+  console.log(`  ${instance.home}: official ${official}, plugins ${plugins}${pruned === 0 ? '' : `, pruned ${pruned} redundant official entries`}${bundlesChanged === 0 ? '' : `, bundles set to ${bundlesChanged}`}${unresolved.length === 0 ? '' : `, unresolved: ${unresolved.join(', ')}`}`)
 }
 
 const byName = packageIndex()
