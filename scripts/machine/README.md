@@ -1,100 +1,64 @@
-# Machine updates from git
+# Machine updates
 
-The machines that serve DSH do not share a fast link with the host that cuts releases:
-measuring one of them showed 66 KB/s toward the release host and 5.7 MB/s toward GitHub,
-so shipping a 1.9 GB artifact over the first link costs hours while the same change as
-source costs megabytes. `update-from-git.sh` exists for that shape of deployment: pull,
-build and pack here, install the runtime for this machine's target, rebind the profile,
-restart the service.
+Every instance on a device runs from **source checkouts**, not from a release artifact.
+The base and its fork plugins iterate fast, so the cost of an update is the pull plus a
+build of whatever moved — never a 1.9 GB artifact transfer, and never a rebind of the
+content-addressed store.
 
-## Usage
+## One script
 
 ```sh
-# Linux, systemd user unit named dsh
-DSH_MACHINE_HOME=$HOME/.dsh \
-DSH_MACHINE_SERVICE=dsh \
-DSH_MACHINE_NODE=/opt/node24/bin/node \
-scripts/machine/update-from-git.sh master
-
-# macOS, launchd agent
-DSH_MACHINE_HOME=$HOME/.dsh \
-DSH_MACHINE_SERVICE=site.xbugs.dsh \
-DSH_MACHINE_PLIST=$HOME/Library/LaunchAgents/site.xbugs.dsh.plist \
-DSH_MACHINE_LAUNCHER=$HOME/.local/bin/dsh-main.py \
-scripts/machine/update-from-git.sh master
+node scripts/machine/update.mjs [--ref <base-ref>] [--dry-run] [--no-restart] [--relink-only]
 ```
 
-`DSH_MACHINE_TARGET` overrides the detected install target (`darwin-arm64`,
-`linux-x64-glibc`, …). `DSH_MACHINE_NODE` must satisfy the engine range the release
-declares; a machine whose default `node` is too new should point at the binary it
-already trusts.
+1. `git fetch --depth 1` every repository in the config; nothing is rebuilt when nothing moved.
+2. Build only the repositories whose `HEAD` moved (`pnpm install` when the config says so).
+3. Relink each instance profile: `@deepseek-ai/*` dependencies become `link:<base checkout>/packages/...`,
+   plugin dependencies become `link:<plugin checkout>`, and `profiles/web/node_modules` gets one
+   symlink per package. A profile's previous manifest is kept as `package.json.pre-source-mode`.
+4. Compose every profile (`--dump-config`) and refuse to continue when one cannot compose.
+5. Restart each instance once and report its HTTP status.
 
-## What it leaves behind
+A no-op run costs a handful of shallow fetches (seconds). A base change costs one
+`build:official`; a plugin change costs that plugin's build.
 
-- One runtime per built commit under `$DSH_HOME/runtime/dsh-release-<version>-<commit>`;
-  the previous runtimes stay, so rolling back is pointing the service back at one of them.
-- `profiles/web/package.json`, `plugin-links.json` and every `@deepseek-ai/*` symlink are
-  rebound **by package name**: the runtime store is content addressed, so the directories
-  differ between releases and a path substitution cannot work.
-- A systemd drop-in (`99-current-runtime.conf`) or the launcher rewrite is the only thing
-  that decides which runtime the service starts.
-- The composed profile is dumped before the service starts; a non-empty stderr means the
-  update stopped with the service still on the previous runtime.
+## Configuration
 
-## Automatic runs
+`$DSH_UPDATE_CONFIG` or `~/.dsh/update.json`:
 
-A timer keeps a machine on the branch without a manual step:
-
-```ini
-# ~/.config/systemd/user/dsh-update.service
-[Service]
-Type=oneshot
-ExecStart=%h/dsh/scripts/machine/update-from-git.sh master
-Environment=DSH_MACHINE_HOME=%h/.dsh
-Environment=DSH_MACHINE_SERVICE=dsh
+```json
+{
+  "node": "/opt/node24/bin/node",
+  "repos": [
+    { "base": true, "install": true, "path": "~/dsh/.../deepseek-harness", "branch": "master",
+      "build": "build:official --serial" },
+    { "path": "~/dsh/.../plugins/dsh-im", "branch": "main", "build": "build",
+      "aliases": [{ "name": "@xmanrui/dsh-im", "dir": "." }] },
+    { "path": "~/dsh/.../plugins/dsh-session-memory", "branch": "main", "build": "build",
+      "aliases": [{ "name": "@deelin221/dsh-session-memory", "dir": "dsh-plugin" }] }
+  ],
+  "instances": [
+    { "home": "~/dsh/zzl/harness", "service": "dsh-zzl", "port": 3085 },
+    { "home": "~/.dsh", "service": "site.xbugs.dsh", "port": 3080,
+      "launchd": "gui/501/site.xbugs.dsh" }
+  ]
+}
 ```
 
-```ini
-# ~/.config/systemd/user/dsh-update.timer
-[Timer]
-OnCalendar=*-*-* 04:30:00
-Persistent=true
+`aliases` bridges the two names a plugin has: the repository's own `package.json` name and
+the name the profile depends on (a monorepo member or a renamed package). Without it the
+package is simply left as it was.
 
-[Install]
-WantedBy=timers.target
-```
+## What the service still takes from the last release build
 
-macOS uses the same command from a `launchd` calendar interval, or from a `post-merge`
-git hook when the checkout is updated by hand:
+The launcher (`svc/run.py` on the home instances, `dsh-main.py` on the Mac) reads the CLI
+from `plugin-links.json["@deepseek-ai/dsh"]`, which still points at an installed runtime.
+That is the *bootstrap* only: every package the profile loads — including `app-boot`'s
+counterparts and the client bundles — comes from the checkouts. Repointing that one entry
+at a runtime built from a newer commit is a one-line change when the bootstrap itself moves.
 
-```sh
-# .git/hooks/post-merge
-#!/bin/sh
-exec "$(git rev-parse --show-toplevel)/scripts/machine/update-from-git.sh" master
-```
+## Back to a release build
 
-## Source mode (no release artifact at all)
-
-`update-from-git.sh` still installs a *release artifact* (self-contained closure, one runtime
-directory per commit). When that ceremony is not wanted, `source-mode.sh` runs the instance
-straight from the checkout instead: the CLI is `apps/cli/lib/bin.js`, official packages resolve
-from the workspace's own links, and only plugin packages need profile-level symlinks.
-
-```sh
-# one-time switch of an instance onto the checkout
-DSH_MACHINE_HOME=$HOME/.dsh DSH_MACHINE_SERVICE=dsh \
-  scripts/machine/source-mode.sh init
-
-# everyday loop: pull, build only when the lockfile moved, restart
-DSH_MACHINE_HOME=$HOME/.dsh DSH_MACHINE_SERVICE=dsh \
-  scripts/machine/source-mode.sh update
-```
-
-What changes for that instance: `profiles/web/package.json` official dependencies become
-`link:<checkout>/packages/...`, `profiles/web/node_modules` holds one symlink per plugin, and the
-service launcher points at the checkout's CLI. A registry-specified plugin (one whose dependency is
-a version rather than a `link:`/`file:`) has to be built from its own repository and linked once;
-the script reports those by name.
-
-Rollback is the backup the script leaves next to the launcher, plus the previous profile manifest:
-an artifact-installed runtime directory is untouched and can be selected again.
+The runtime directories from previous releases are untouched. Point
+`plugin-links.json["@deepseek-ai/dsh"]` (and the profile, from `package.json.pre-source-mode`)
+back at one of them and restart.
