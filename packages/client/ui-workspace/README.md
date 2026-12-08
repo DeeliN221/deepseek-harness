@@ -11,7 +11,7 @@ Desktop product events use the optional [product analytics service](../product-a
 
 ## Summary
 
-This package lets users browse grouped or flat Session lists, choose a Workspace for a new Session, and manage Workspaces and Sessions through add, rename, reorder, search, fork, archive, and Workspace deletion; the Session row menu and its hover buttons are slot lists that client plugins extend. Pending interactions appear as warning dots, and subagent- and side-origin Sessions remain hidden. An idle, unarchived Session row with active scheduled tasks shows a clock mark, and its hover card lists those tasks. Canonically distinct folder paths remain separate Workspaces. Adding a Workspace requires a composed directory picker; without one, adding is unavailable.
+This package lets users browse grouped or flat Session lists, choose a Workspace for a new Session, and manage Workspaces and Sessions through add, rename, reorder, search, fork, archive, and Workspace deletion; the Session row menu and its hover buttons are slot lists that client plugins extend. Pending interactions appear as warning dots; subagent- and side-origin Sessions remain hidden, while a spawned `task` Session is listed folded under the conversation that spawned it. An idle, unarchived Session row with active scheduled tasks shows a clock mark, and its hover card lists those tasks. Canonically distinct folder paths remain separate Workspaces. Adding a Workspace requires a composed directory picker; without one, adding is unavailable.
 
 ## Table of Contents
 
@@ -54,6 +54,10 @@ Choose **Add workspace** and select a directory to register it and open a Sessio
 Hierarchy uses registered canonical paths only. It does not scan for projects or resolve symlink aliases. Nesting does not change Session working directories, logs, or Workspace membership. Deleting a parent Workspace leaves its child Workspaces registered and places them under their next registered ancestor, or at the root. Deleting the session-bearing container leaves its Sessions in Ungrouped and flattens the remaining tree to its children the same way.
 
 On devices without hover, expanded Workspace rows keep their menu and New Session controls visible, and archived search results keep the Unarchive control visible.
+
+### Spawned task conversations
+
+A Session whose header records the `task` origin and names its source conversation in `parentSession` is listed one level under that source row instead of beside it. The source keeps one row, and a disclosure chevron before its status cell opens the runs it spawned: they start folded, the count beside the row says how many are folded, and the folded state is browser-local, so a reload starts folded again. Opening a run, or navigating to one from search, unfolds its source and every ancestor above it. While folded, the source row carries its descendants' live state: running work, an unread completion, or an interaction awaiting the user. A spawned Session whose source is archived away, filtered out, or listed in another Workspace keeps its own top-level row rather than disappearing into a source the tree does not render. The single-list view stays flat, and a spawned row is not a reorder target: it follows the conversation that spawned it.
 
 ### Search
 

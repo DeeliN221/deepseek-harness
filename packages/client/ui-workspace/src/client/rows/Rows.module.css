@@ -8,7 +8,7 @@
   background-clip: padding-box;
   box-sizing: border-box;
   padding: 0 8px;
-  padding-inline-start: calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset) + var(--dsh-workspace-indent, 0px));
+  padding-inline-start: calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset) + var(--dsh-workspace-indent, 0px) + var(--dsh-session-indent, 0px));
   cursor: pointer;
   -webkit-user-select: none;
   user-select: none;
@@ -164,6 +164,47 @@
 /* Expand arrow (filled triangle): points right closed, rotates to point down open. */
 .arrow {
   transition: transform 150ms var(--ds-ease-in-out);
+}
+
+/* Disclosure of the spawned task conversations listed under a Session row.
+   It sits before the row's status cell and only exists on a row that has
+   children, so a leaf row keeps the plain 16px leading cell. */
+.taskToggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
+  margin-inline-end: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .taskToggle:hover {
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+/* Folded-child count: how many spawned conversations this row holds while the
+   disclosure is closed (touch devices never hover for the tooltip). */
+.taskChildCount {
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 .arrowOpen {

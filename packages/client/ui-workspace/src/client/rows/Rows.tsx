@@ -9,7 +9,7 @@
  * `sidebar.workspaces.session.row.action` list. Session and Workspace
  * hover cards are suppressed while their menu is open.
  */
-import { useCallback, useEffect, useId, useRef, type MouseEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, type CSSProperties, type MouseEvent } from 'react'
 import clsx from 'clsx'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
@@ -510,6 +510,10 @@ export function SearchResultItem({
  * @param props.onReveal - scroll the given row into view after search navigation, then acknowledge it.
  * @param props.drag - optional row-drag target wiring; blank rows, and rows whose access excludes
  * `workspace/insertSessionBefore`, cannot start a drag.
+ * @param props.depth - lineage depth: 0 for a conversation the user started, one more for each
+ * spawned task Session listed under it.
+ * @param props.expandable - disclosure facts when spawned conversations are listed under this row.
+ * @param props.onToggleChildren - toggle that disclosure; required alongside `expandable`.
  * @param props.home - host account home for POSIX hover-path abbreviation.
  * @param props.useSessionAccess - the browser root's Session access Hook; the title double-click
  * renames only while it allows `session/rename`.
@@ -518,7 +522,7 @@ export function SearchResultItem({
  */
 export function SessionNodeItem({
   node, currentId, now, onOpen, onRenameRequest, renderSlot, renderFactorySlot, useContextMenuOpener,
-  useContextMenu, onReveal, drag, home, useSessionAccess, t,
+  useContextMenu, onReveal, drag, depth = 0, expandable, onToggleChildren, home, useSessionAccess, t,
 }: {
   useContextMenu: WorkspaceBrowserProps['useContextMenu']
   renderFactorySlot: WorkspaceBrowserProps['renderFactorySlot']
@@ -533,6 +537,12 @@ export function SessionNodeItem({
   onReveal?: ((node: SessionNode) => void) | undefined
   /** Present on reorderable-list rows so every row can remain a drop target. */
   drag?: RowDragProps | undefined
+  /** Lineage depth: 0 for a top-level row, one more per spawned level. */
+  depth?: number
+  /** Disclosure of the spawned conversations listed under this row; absent on a leaf. */
+  expandable?: { readonly expanded: boolean; readonly count: number } | undefined
+  /** Toggle {@link expandable} for one row; stable across renders. */
+  onToggleChildren?: ((node: SessionNode) => void) | undefined
   /** Host account home; POSIX home-rooted hover paths display as `~`. */
   home?: string | undefined
   t: RowTranslate
@@ -590,6 +600,7 @@ export function SessionNodeItem({
     <div
       ref={rowRef}
       data-row-key={`session:${node.id}`}
+      style={{ '--dsh-session-indent': `${depth * 12}px` } as CSSProperties}
       className={clsx(
         css.sessionRow, selected && css.selected, menuOpen && css.menuOpen,
         row.archived && css.archived,
@@ -638,6 +649,20 @@ export function SessionNodeItem({
           drag.drop(rowHalf(e))
         }}
     >
+      {/* A row that lists spawned conversations carries the disclosure before
+          its status cell, so the tree reads like the Workspace folders above
+          it: closed by default, one click reveals what the source spawned. */}
+      {expandable !== undefined && (
+        <button
+          type="button"
+          className={css.taskToggle}
+          aria-expanded={expandable.expanded}
+          aria-label={t(expandable.expanded ? 'session.children.collapse' : 'session.children.expand')}
+          onClick={(e) => { e.stopPropagation(); onToggleChildren?.(node) }}
+        >
+          <IconTriangleRightFillRegular className={clsx(css.arrow, expandable.expanded && css.arrowOpen)} />
+        </button>
+      )}
       {/* Pending interaction and own or descendant activity outrank the
           unread reminder, which returns after activity stops
           and clears after the visible content is acknowledged. Archived rows keep the slot
@@ -660,6 +685,15 @@ export function SessionNodeItem({
           actions for existing content are available. */}
       {!row.blank && (
         <span className={css.rowResting}>
+          {expandable !== undefined && !expandable.expanded && (
+            <span
+              className={css.taskChildCount}
+              title={t('session.children.count', { n: expandable.count })}
+              aria-hidden="true"
+            >
+              {expandable.count}
+            </span>
+          )}
           <span
             className={clsx(css.time, primaryStatus.trailingLabel === undefined && css.timestamp)}
             aria-hidden={primaryStatus.trailingLabel === undefined ? undefined : true}
@@ -667,7 +701,7 @@ export function SessionNodeItem({
             {primaryStatus.trailingLabel ?? timeLabel(row.updatedAt, now, t)}
           </span>
           {renderSlot('sidebar.session.row.trailing', { sessionId: node.id })}
-          {row.pinned && !row.archived && <PinnedIndicator t={t} />}
+          {row.pinned && !row.archived && depth === 0 && <PinnedIndicator t={t} />}
         </span>
       )}
       {/* The strip's clicks stay in the strip: the trigger and every

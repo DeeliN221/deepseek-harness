@@ -15,7 +15,7 @@
  * action callbacks and hosts no action surface.
  */
 import {
-  type ComponentProps, type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState,
+  Fragment, type ComponentProps, type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState,
 } from 'react'
 import clsx from 'clsx'
 import { sidebarList, sidebarSearch } from '../sidebar-visibility.ts'
@@ -387,6 +387,11 @@ function SessionTree({
   const [storedWatermarks, setStoredWatermarks] = useState<Readonly<Record<string, number>>>({})
   // Advances on user-driven watermark changes so AnimatedRows settles them; automatic raises animate.
   const [watermarkMotionKey, setWatermarkMotionKey] = useState(0)
+  // Spawned task conversations stay folded under their source row until asked
+  // for: the tree lists one row per conversation the user started, and the runs
+  // a card opened are one disclosure click away. Browser-local, like the
+  // watermarks — a reload starts folded again.
+  const [taskExpanded, setTaskExpanded] = useState<ReadonlySet<SessionId>>(() => new Set())
   // Transient drag marker state; the selected mode owns the resulting order.
   const [drag, setDrag] = useState<DragState | null>(null)
   const sessionDropCommitted = useRef(false)
@@ -438,10 +443,68 @@ function SessionTree({
       }
     }
   }, [groupExpansion, parents, revealGroup, setGroupExpanded])
+  /** Every spawned-task ancestor of a Session, nearest first, stopping where the lineage stops. */
+  const taskAncestorIds = useCallback((id: SessionId | undefined): SessionId[] => {
+    const chain: SessionId[] = []
+    const seen = new Set<SessionId>()
+    let summary = id === undefined ? undefined : list.byId[id]
+    while (summary?.origin === 'task' && summary.parentId !== undefined && !seen.has(summary.parentId)) {
+      seen.add(summary.parentId)
+      chain.push(summary.parentId)
+      summary = list.byId[summary.parentId]
+    }
+    return chain
+  }, [list])
+  /** Folded state is the default, so opening a child must reveal the rows above it. */
+  const expandTaskAncestors = useCallback((id: SessionId | undefined): void => {
+    const chain = taskAncestorIds(id)
+    if (chain.length === 0) return
+    setTaskExpanded((expanded) => {
+      const next = new Set(expanded)
+      for (const ancestor of chain) next.add(ancestor)
+      return next.size === expanded.size ? expanded : next
+    })
+  }, [taskAncestorIds])
+  // One-shot per navigation target: a user who folds the current conversation's
+  // source afterwards is not fought by a re-expansion on the next status frame.
+  const autoExpandedFor = useRef<SessionId | undefined>(undefined)
+  useEffect(() => {
+    if (current === undefined || autoExpandedFor.current === current) return
+    autoExpandedFor.current = current
+    expandTaskAncestors(current)
+  }, [current, expandTaskAncestors])
+  const autoRevealed = useRef<SessionId | undefined>(undefined)
+  useEffect(() => {
+    if (revealSessionId === undefined || autoRevealed.current === revealSessionId) return
+    autoRevealed.current = revealSessionId
+    expandTaskAncestors(revealSessionId)
+  }, [revealSessionId, expandTaskAncestors])
+  const toggleTaskChildren = useCallback((id: SessionId): void => {
+    setTaskExpanded((expanded) => {
+      const next = new Set(expanded)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
+  }, [])
+  /** Row-seat callback: one stable identity for every disclosure button. */
+  const toggleChildrenOf = useCallback((node: SessionNode): void => { toggleTaskChildren(node.id) }, [toggleTaskChildren])
+  // Watermarks count top-level rows; a nested current/reveal row raises the
+  // watermark of the row that draws it.
+  const rowRootById = useMemo(() => {
+    const roots = new Map<SessionId, SessionId>()
+    const walk = (node: SessionNode, root: SessionId): void => {
+      roots.set(node.id, root)
+      for (const child of node.children ?? []) walk(child, root)
+    }
+    for (const group of groups) for (const node of group.sessions) walk(node, node.id)
+    return roots
+  }, [groups])
+  const currentRoot = current === undefined ? undefined : rowRootById.get(current)
+  const revealRoot = revealSessionId === undefined ? undefined : rowRootById.get(revealSessionId)
   const baselines = new Map(groups.map(group => [group.key, Math.max(SESSION_WATERMARK_BASE, requiredWatermark(
     group.sessions,
-    current,
-    group.key === revealGroup ? revealSessionId : undefined,
+    currentRoot,
+    group.key === revealGroup ? revealRoot : undefined,
   ))]))
   const foldedKeys = new Set(groups.filter(group => !group.expanded).map(group => group.key))
   const underFoldedAncestor = (key: string): boolean => {
@@ -529,7 +592,12 @@ function SessionTree({
     rowKeys.push(`workspace:${group.key}`)
     const childRows = group.expanded ? children.map(child => renderGroup(child, depth + 1)) : []
     const sessions = visible.rows
-    for (const node of sessions) rowKeys.push(`session:${node.id}`)
+    const pushSessionKeys = (node: SessionNode): void => {
+      rowKeys.push(`session:${node.id}`)
+      if (!taskExpanded.has(node.id)) return
+      for (const child of node.children ?? []) pushSessionKeys(child)
+    }
+    for (const node of sessions) pushSessionKeys(node)
     if (collapsed.hiddenCount > 0) rowKeys.push(`overflow:${group.key}`)
     const workspaceMarker = workspaceId !== undefined && workspaceDrag?.over?.id === workspaceId
       ? workspaceDrag.over.half
@@ -560,6 +628,67 @@ function SessionTree({
       : (half: 'before' | 'after') => {
         commitWorkspaceDrag(workspaceDrag, { id: workspaceId, half })
       }
+    /** One Session row plus, when disclosed, the spawned task conversations listed under it. */
+    const renderSessionRow = (node: SessionNode, depth: number): ReactNode => {
+      // Session drag never leaves its browser-local account, and pinned
+      // rows reorder only within their leading pinned block. A spawned child
+      // is not reorderable: it follows the conversation that spawned it.
+      const sameGroupDrag = drag !== null && drag.accountKey === group.key
+      const compatibleTarget = depth === 0 && sameGroupDrag && drag.pinned === node.pinned
+      const normalizeHalf = (half: 'before' | 'after'): 'before' | 'after' => (node.blank ? 'after' : half)
+      const dragProps = depth === 0
+        ? {
+          start: () => {
+            sessionDropCommitted.current = false
+            setDrag({ accountKey: group.key, sessionId: node.id, pinned: node.pinned, over: null })
+          },
+          active: compatibleTarget,
+          marker: sameGroupDrag && drag.over?.id === node.id ? drag.over.half : null,
+          hover: (half: 'before' | 'after') => {
+          /* v8 ignore next -- narrowing guard: Rows gates hover on `active`, which is false while the drag state is null. */
+            setDrag(d => (d === null ? d : {
+              ...d, over: { id: node.id, half: normalizeHalf(half) },
+            }))
+          },
+          drop: (half: 'before' | 'after') => {
+          /* v8 ignore next -- narrowing guard: Rows gates drop on `active`, which is false while the drag state is null. */
+            if (drag === null) return
+            commitSessionDrag(drag, { id: node.id, half: normalizeHalf(half) })
+          },
+          end: (claimed: boolean) => {
+            if (!claimed && drag?.over !== null && drag?.over !== undefined) commitSessionDrag(drag, drag.over)
+            else setDrag(null)
+            sessionDropCommitted.current = false
+          },
+        }
+        : undefined
+      const children = node.children ?? []
+      const expanded = taskExpanded.has(node.id)
+      return (
+        <Fragment key={node.id}>
+          <SessionNodeItem
+            node={node}
+            currentId={current}
+            now={now}
+            onOpen={open}
+            onRenameRequest={onSessionRenameRequest}
+            renderSlot={renderSlot}
+            renderFactorySlot={renderFactorySlot}
+            useContextMenu={useContextMenu}
+            useContextMenuOpener={useContextMenuOpener}
+            onReveal={node.id === revealSessionId && group.key === revealGroup ? revealSession : undefined}
+            drag={dragProps}
+            depth={depth}
+            expandable={children.length === 0 ? undefined : { expanded, count: children.length }}
+            onToggleChildren={children.length === 0 ? undefined : toggleChildrenOf}
+            home={home}
+            useSessionAccess={useSessionAccess}
+            t={t}
+          />
+          {expanded && children.map(child => renderSessionRow(child, depth + 1))}
+        </Fragment>
+      )
+    }
     return (
     // Group section: header, descendant Workspaces, and own Session rows. The
     // inter-group breathing room is the section's own margin
@@ -619,56 +748,7 @@ function SessionTree({
             {childRows}
           </div>
         )}
-        {sessions.map((node) => {
-        // Session drag never leaves its browser-local account, and pinned
-        // rows reorder only within their leading pinned block.
-          const sameGroupDrag = drag !== null && drag.accountKey === group.key
-          const compatibleTarget = sameGroupDrag && drag.pinned === node.pinned
-          const normalizeHalf = (half: 'before' | 'after'): 'before' | 'after' =>
-            node.blank ? 'after' : half
-          const dragProps = {
-            start: () => {
-              sessionDropCommitted.current = false
-              setDrag({ accountKey: group.key, sessionId: node.id, pinned: node.pinned, over: null })
-            },
-            active: compatibleTarget,
-            marker: sameGroupDrag && drag.over?.id === node.id ? drag.over.half : null,
-            hover: (half: 'before' | 'after') => {
-            /* v8 ignore next -- narrowing guard: Rows gates hover on `active`, which is false while the drag state is null. */
-              setDrag(d => (d === null ? d : {
-                ...d, over: { id: node.id, half: normalizeHalf(half) },
-              }))
-            },
-            drop: (half: 'before' | 'after') => {
-            /* v8 ignore next -- narrowing guard: Rows gates drop on `active`, which is false while the drag state is null. */
-              if (drag === null) return
-              commitSessionDrag(drag, { id: node.id, half: normalizeHalf(half) })
-            },
-            end: (claimed: boolean) => {
-              if (!claimed && drag?.over !== null && drag?.over !== undefined) commitSessionDrag(drag, drag.over)
-              else setDrag(null)
-              sessionDropCommitted.current = false
-            },
-          }
-          return (
-            <SessionNodeItem
-              key={node.id}
-              node={node}
-              currentId={current}
-              now={now}
-              onOpen={open}
-              onRenameRequest={onSessionRenameRequest}
-              renderSlot={renderSlot}
-              renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu}
-              useContextMenuOpener={useContextMenuOpener}
-              onReveal={node.id === revealSessionId && group.key === revealGroup ? revealSession : undefined}
-              drag={dragProps}
-              home={home}
-              useSessionAccess={useSessionAccess}
-              t={t}
-            />
-          )
-        })}
+        {sessions.map(node => renderSessionRow(node, 0))}
         {collapsed.hiddenCount > 0 && (
           <button
             type="button"
