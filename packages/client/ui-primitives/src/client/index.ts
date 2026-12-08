@@ -119,6 +119,8 @@ export type {
 } from './WebBlock.tsx'
 export { CodeBlock } from './markdown/CodeBlock.tsx'
 export type { CodeBlockProps } from './markdown/CodeBlock.tsx'
+export { SourceEditor } from './SourceEditor.tsx'
+export type { SourceEditorProps } from './SourceEditor.tsx'
 export { FenceCodeBlock, FenceMathBlock } from './markdown/FenceBlocks.tsx'
 export type { FenceCodeBlockProps } from './markdown/FenceBlocks.tsx'
 export { JsonBlock } from './markdown/JsonBlock.tsx'

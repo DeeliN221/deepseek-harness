@@ -693,3 +693,188 @@ export function highlightLines(code: string, lang: string | undefined): Highligh
     : tokens
   return lines.map(line => line.map(token => ({ text: token.content, style: { color: token.color } })))
 }
+
+/** One source line's highlighted runs, or nothing while the line still renders plain. */
+export type SourceLineRuns = readonly HighlightSpan[]
+
+/** The unchanged tail of the previous source, kept until the grammar state resynchronizes. */
+interface SourceTail {
+  /** New line index where the retained tail starts. */
+  readonly start: number
+  /** Runs of the tail, aligned to the new line indices; undefined where the previous pass stopped. */
+  readonly runs: (SourceLineRuns | undefined)[]
+  /** Grammar state entering each tail line, plus the state after the last one. */
+  readonly states: (GrammarState | undefined)[]
+}
+
+/**
+ * Whether two grammar states tokenize the following line identically.
+ * @param left - a recomputed state, or undefined for the grammar's initial state.
+ * @param right - a recorded state from an earlier pass.
+ * @returns whether both states hold the same rule stack.
+ */
+function sameGrammarState(left: GrammarState | undefined, right: GrammarState | undefined): boolean {
+  if (left === undefined || right === undefined) return left === right
+  const leftStack = left.getInternalStack()
+  const rightStack = right.getInternalStack()
+  if (leftStack === undefined || rightStack === undefined) return leftStack === rightStack
+  return leftStack.equals(rightStack)
+}
+
+/**
+ * Incremental tokenizer for one editing surface. TextMate tokenization is
+ * line-based and forward-only — a line's tokens depend only on its text and the
+ * grammar state entering it — so this session keeps the state after every line
+ * it tokenizes and resumes at the first changed line. Text after the change is
+ * adopted from the previous pass as soon as the recomputed state equals the
+ * state that pass recorded, so one keystroke re-tokenizes the edited line and
+ * only the lines whose state still differs, never the whole file.
+ *
+ * Tokenization runs a caller-supplied number of lines at a time
+ * ({@link advance}), because a large file's first pass costs far more than one
+ * frame; lines past the cursor render plain until their turn.
+ */
+export class SourceHighlightSession {
+  /** Grammar id the retained states belong to; absent while no grammar is available. */
+  private resolved: string | undefined
+  /** Current source lines, exactly as reconciled. */
+  private source: readonly string[] = []
+  /** Runs per line; {@link tokenized} holds entries for `[0, cursor)`. */
+  private tokenized: (SourceLineRuns | undefined)[] = []
+  /** Grammar state entering each tokenized line, with the state after the last one. */
+  private states: (GrammarState | undefined)[] = [undefined]
+  /** Next line index to tokenize. */
+  private cursor = 0
+  /** Unchanged tail retained from the previous source. */
+  private tail: SourceTail | undefined
+
+  /** Whether a grammar is loaded for the current language; otherwise every line renders plain. */
+  get highlightable(): boolean {
+    return this.resolved !== undefined
+  }
+
+  /** Whether every current line is tokenized. */
+  get complete(): boolean {
+    return this.cursor >= this.source.length
+  }
+
+  /** Current source lines. */
+  get lines(): readonly string[] {
+    return this.source
+  }
+
+  /**
+   * Tokenized runs of one line.
+   * @param index - zero-based line index.
+   * @returns its runs, or undefined while the line renders plain.
+   */
+  runs(index: number): SourceLineRuns | undefined {
+    return this.tokenized[index]
+  }
+
+  /**
+   * Adopt the current source and language. Every line before the first change
+   * keeps its runs; the remaining lines become pending again.
+   * @param lines - the surface's current source lines.
+   * @param lang - grammar hint selected from the source file name.
+   */
+  reconcile(lines: readonly string[], lang: string | undefined): void {
+    const resolved = grammarForHint(lang)
+    if (resolved === undefined || !ensureGrammar(resolved)) {
+      this.resolved = undefined
+      this.source = lines
+      this.tokenized = []
+      this.states = [undefined]
+      this.cursor = 0
+      this.tail = undefined
+      return
+    }
+    if (resolved !== this.resolved) {
+      // A different grammar invalidates every state it recorded.
+      this.resolved = resolved
+      this.source = lines
+      this.tokenized = []
+      this.states = [undefined]
+      this.cursor = 0
+      this.tail = undefined
+      return
+    }
+    if (lines === this.source) return
+    const previous = this.source
+    let prefix = 0
+    const limit = Math.min(previous.length, lines.length)
+    while (prefix < limit && previous[prefix] === lines[prefix]) prefix++
+    let suffix = 0
+    while (suffix < limit - prefix && previous[previous.length - suffix - 1] === lines[lines.length - suffix - 1]) suffix++
+    const tailStart = previous.length - suffix
+    this.tail = suffix > 0 && tailStart < this.cursor
+      ? {
+        start: lines.length - suffix,
+        runs: this.tokenized.slice(tailStart),
+        states: Array.from({ length: suffix + 1 }, (_, offset) => this.states[tailStart + offset]),
+      }
+      : undefined
+    const resume = Math.min(prefix, this.cursor)
+    this.tokenized.length = resume
+    this.states.length = resume + 1
+    this.cursor = resume
+    this.source = lines
+  }
+
+  /**
+   * Tokenize lines until the deadline or the end of the source.
+   * @param deadline - wall-clock time (ms, as `performance.now()`) at which to yield.
+   * @returns whether any line was tokenized.
+   */
+  advance(deadline: number): boolean {
+    if (this.resolved === undefined) return false
+    let progressed = false
+    while (this.cursor < this.source.length) {
+      const index = this.cursor
+      const state = this.states[index]
+      const tokens = highlighter().codeToTokensBase(this.source[index] ?? '', {
+        lang: this.resolved,
+        theme: 'css-variables',
+        tokenizeMaxLineLength: TOKENIZE_MAX_LINE_LENGTH,
+        ...(state === undefined ? {} : { grammarState: state }),
+      })
+      const first = tokens[0]
+      this.tokenized[index] = first === undefined ? [] : lineSpans(first)
+      this.states[index + 1] = highlighter().getLastGrammarState(tokens)
+      this.cursor = index + 1
+      progressed = true
+      if (this.adoptTail() || performance.now() >= deadline) break
+    }
+    if (this.complete) this.tail = undefined
+    return progressed
+  }
+
+  /**
+   * Continue from the retained tail once the recomputed grammar state matches
+   * the state the previous pass recorded there.
+   * @returns whether the tail was adopted.
+   */
+  private adoptTail(): boolean {
+    const tail = this.tail
+    if (tail === undefined) return false
+    const offset = this.cursor - tail.start
+    if (offset < 0) return false
+    if (!sameGrammarState(this.states[this.cursor], tail.states[offset])) {
+      // The changed region runs past the whole retained tail: nothing is left to adopt.
+      if (offset >= tail.runs.length) this.tail = undefined
+      return false
+    }
+    let next = offset
+    while (next < tail.runs.length) {
+      const runs = tail.runs[next]
+      const state = tail.states[next + 1]
+      if (runs === undefined || state === undefined) break
+      this.tokenized.push(runs)
+      this.states.push(state)
+      this.cursor++
+      next++
+    }
+    this.tail = undefined
+    return true
+  }
+}

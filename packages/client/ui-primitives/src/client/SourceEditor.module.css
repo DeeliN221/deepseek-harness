@@ -1,0 +1,162 @@
+/* The surface fills the pane below its banner. One scrollport moves the painted
+   layer and the editing textarea together, so the two never disagree about the
+   reader's scroll position. */
+
+.root {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  /* The banner sits on the pane's own background, as the code preview's does. */
+  --dsl-code-block-background: transparent;
+  --source-editor-pad-block: 16px;
+  --source-editor-pad-inline: 16px;
+  --source-editor-gap: 12px;
+  /* Line numbers plus the gap before the source text. */
+  --source-editor-inset: calc(var(--source-editor-gutter) + var(--source-editor-gap));
+  /* The code preview's role, which follows the reader's code-size setting. */
+  --source-editor-font: var(--dsw-font-markdown-code-block);
+  color: var(--dsw-alias-label-primary);
+}
+
+/* A touch surface keeps the 16px minimum that stops browsers from zooming a
+   focused field. The painted layer scales with it, or the caret leaves the glyphs. */
+@media (pointer: coarse) {
+  .root {
+    --source-editor-font: 16px / 24px var(--ds-font-family-code);
+  }
+}
+
+.scroller {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  /* The reading position is a pane offset, not an anchor the browser re-resolves. */
+  overflow-anchor: none;
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+}
+
+/* Keep the scrollbar track clear of the pane's ends, as the preview body does. */
+.scroller::-webkit-scrollbar-track {
+  margin: 2px;
+}
+
+.layer {
+  position: relative;
+  box-sizing: border-box;
+  /* The editing element covers the pane, so a reader can place the caret below
+     the last line and the focus ring frames the whole editing area. */
+  min-width: 100%;
+  min-height: 100%;
+}
+
+/* Source columns are preserved, so the layer grows to the longest line instead
+   of wrapping it; the scrollport then scrolls both layers horizontally. */
+.root[data-wrap='nowrap'] .layer {
+  width: max-content;
+}
+
+.code {
+  margin: 0;
+  padding: var(--source-editor-pad-block) var(--source-editor-pad-inline);
+  color: var(--shiki-foreground);
+  font: var(--source-editor-font);
+  overflow-wrap: break-word;
+  /* Text selection belongs to the textarea above; the layer only paints. */
+  user-select: none;
+  white-space: pre-wrap;
+  tab-size: 2;
+}
+
+.root[data-wrap='nowrap'] .code {
+  overflow-wrap: normal;
+  white-space: pre;
+}
+
+/* One source line. Wrapping gives a line several visual rows and the number
+   stays on its first one. */
+.line {
+  position: relative;
+  min-height: 1lh;
+  padding-inline-start: var(--source-editor-inset);
+  white-space: inherit;
+}
+
+.lineNumber {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  width: var(--source-editor-gutter);
+  color: var(--dsw-alias-label-tertiary);
+  text-align: end;
+  user-select: none;
+}
+
+/* The editing element covers the painted lines exactly: same font, same
+   padding, same wrapping. Its own glyphs stay transparent, so only the caret
+   and the selection paint over the layer. */
+.input {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: var(--source-editor-pad-block) var(--source-editor-pad-inline);
+  padding-inline-start: calc(var(--source-editor-pad-inline) + var(--source-editor-inset));
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  caret-color: var(--dsw-alias-label-primary);
+  color: transparent;
+  font: var(--source-editor-font);
+  overflow: hidden;
+  overflow-wrap: break-word;
+  resize: none;
+  tab-size: 2;
+  white-space: pre-wrap;
+}
+
+.root[data-wrap='nowrap'] .input {
+  overflow-wrap: normal;
+  white-space: pre;
+}
+
+/* A translucent band over the painted colors, so the selected text stays readable. */
+.input::selection {
+  background: var(--dsw-alias-bg-document-selection);
+  color: transparent;
+}
+
+/* A full-pane editing field keeps a one-pixel inset ring: the standard two-pixel
+   ring reads as a box around the whole source rather than as focus. */
+.input:focus-visible {
+  outline-offset: -1px;
+  outline-style: solid;
+  outline-width: 1px;
+}
+
+/* Above the caps the surface drops the painted layer and keeps only the
+   textarea, which scrolls itself instead of the pane-owned scrollport. */
+.root[data-source-editor='plain'] .scroller {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.root[data-source-editor='plain'] .layer {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.root[data-source-editor='plain'] .input {
+  position: static;
+  padding: var(--source-editor-pad-block) var(--source-editor-pad-inline);
+  overflow: auto;
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+}

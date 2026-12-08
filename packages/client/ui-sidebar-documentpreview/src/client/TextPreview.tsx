@@ -29,7 +29,7 @@ import {
   FileTypeIcon, IconCheckOutlineRegular, IconChevronLeftOutlineRegular, IconCopyOutlineRegular,
   IconEditOutlineRegular,
   IconNowrapFillRegular, IconPauseOutlineRegular, IconPlayOutlineRegular,
-  IconRefreshOutlineRegular, IconWrapFillRegular, Menu, Tooltip, classifyFileType,
+  IconRefreshOutlineRegular, IconWrapFillRegular, Menu, SourceEditor, Tooltip, classifyFileType, languageForPath,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { pathPartsOf } from '@deepseek-ai/dsh-util-workspace-path'
 // The `files` page type's parameters travel with an open of that kind.
@@ -98,13 +98,23 @@ export function TextPreview({
   const editor = useTextEdit({ edit: state?.edit, tab, actions, readEdit, saveEdit, t })
   const editorId = useId()
   const sourceRef = useRef<HTMLTextAreaElement | null>(null)
+  const editorScrollerRef = useRef<HTMLDivElement | null>(null)
   const editButtonRef = useRef<HTMLButtonElement | null>(null)
   const wasEditing = useRef(false)
   const editing = state?.edit !== undefined
   const editVersion = state?.edit?.version
   const editBusy = state?.edit?.busy
   useEffect(() => {
-    if (editVersion && editBusy === undefined) sourceRef.current?.focus()
+    if (editVersion && editBusy === undefined) {
+      const source = sourceRef.current
+      source?.focus()
+      // Focus alone lands the caret at the end and scrolls a long source to its
+      // tail; the caret and the scrollport start where the file does.
+      source?.setSelectionRange(0, 0)
+      const scroller = editorScrollerRef.current
+      /* v8 ignore next -- the ref binds during commit, before this effect runs. */
+      if (scroller !== null) scroller.scrollTop = 0
+    }
     if (!editing && wasEditing.current) editButtonRef.current?.focus()
     wasEditing.current = editing
   }, [editing, editVersion, editBusy])
@@ -249,6 +259,7 @@ export function TextPreview({
     setMenuOpen(false)
   }, [actions, tab.id])
   const closeViewerMenu = useCallback((): void => { setMenuOpen(false) }, [])
+  const toggleWrap = useCallback((): void => { actions.toggledWrap(tab.id) }, [actions, tab.id])
   useEffect(() => tab.actions.bindCommands({ refresh: reload }), [tab.actions, reload])
   // A link may name a directory, which the Host refuses to read as a file: the
   // tab hands its place to the file browser, which reveals that folder. When
@@ -301,6 +312,12 @@ export function TextPreview({
       : failure?.code === 'workspace-file/not-text' ? 'edit.notText'
         : failure?.code === 'workspace-file/too-large' ? 'edit.tooLarge'
           : failure?.code === 'workspace-file/owner-required' ? 'edit.ownerRequired' : 'edit.failed'
+    const status = t(edit.busy === 'reading' ? 'edit.loading'
+      : edit.busy === 'saving' ? 'edit.saving' : editor.dirty ? 'edit.unsaved' : 'edit.saved')
+    // Markdown edits its own source instead of a rendered body, so it always
+    // wraps; a renderer that owns the wrapping preference keeps the reader's choice.
+    const wraps = selected?.wrap === true
+    const editorWrap = wraps ? state?.wrap ?? true : true
     return (
       <PreviewFrame {...frame} handoff={handoff} data-textpreview-state="editing" tools={(
         <>
@@ -330,23 +347,36 @@ export function TextPreview({
           </Tooltip>
         </>
       )}>
-        <form id={editorId} className={css.editor} aria-busy={busy} aria-label={t('edit.label')}
-          onSubmit={(event) => { event.preventDefault(); void editor.save() }}>
-          <div className={css.changed}>
-            <label htmlFor={`${editorId}-source`}>{t('edit.label')}</label>
-            <span role="status">{t(edit.busy === 'reading' ? 'edit.loading'
-              : edit.busy === 'saving' ? 'edit.saving' : editor.dirty ? 'edit.unsaved' : 'edit.saved')}</span>
-          </div>
-          {failure !== undefined && <p className={css.changed} role="alert" data-textpreview-edit-error={failure.code}>
-            <span id={`${editorId}-error`}>{t(failureKey, { message: failure.message })}</span>
-            <button type="button" className={css.action} disabled={busy} onClick={() => {
-              if (editor.discard()) void editor.start(edit.path)
-            }}>{t('reloadNow')}</button>
-          </p>}
-          <textarea id={`${editorId}-source`} name="source" ref={sourceRef} className={css.sourceEditor} value={edit.text}
-            aria-describedby={failure === undefined ? undefined : `${editorId}-error`}
-            readOnly={busy || edit.version === ''} spellCheck={false} autoCapitalize="off" autoComplete="off" autoCorrect="off"
-            onChange={(event) => { editor.change(event.currentTarget.value) }} />
+        <form
+          id={editorId}
+          className={css.editor}
+          aria-busy={busy}
+          onSubmit={(event) => { event.preventDefault(); void editor.save() }}
+        >
+          {failure !== undefined && (
+            <p className={css.changed} role="alert" data-textpreview-edit-error={failure.code}>
+              <span id={`${editorId}-error`}>{t(failureKey, { message: failure.message })}</span>
+              <button type="button" className={css.action} disabled={busy} onClick={() => {
+                if (editor.discard()) void editor.start(edit.path)
+              }}>{t('reloadNow')}</button>
+            </p>
+          )}
+          <SourceEditor
+            value={edit.text}
+            language={languageForPath(file.path)}
+            wrap={editorWrap}
+            readOnly={busy || edit.version === ''}
+            label={t('edit.label')}
+            describedBy={failure === undefined ? undefined : `${editorId}-error`}
+            labels={{
+              codeLabel: t('viewer.text'), wrapLabel: t('wrap.enable'), unwrapLabel: t('wrap.disable'),
+            }}
+            status={status}
+            onWrap={wraps ? toggleWrap : undefined}
+            onChange={editor.change}
+            inputRef={sourceRef}
+            scrollerRef={editorScrollerRef}
+          />
         </form>
       </PreviewFrame>
     )
