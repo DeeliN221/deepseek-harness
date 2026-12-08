@@ -16,7 +16,7 @@
  * not contain. `--force` is the explicit opt-in that overwrites instead.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { connect } from 'node:net'
@@ -133,6 +133,12 @@ const PLUGIN_ALIASES = {
   'dsh-im': { '@xmanrui/dsh-im': '.' },
 }
 
+const PLUGIN_BUILDS = {
+  'dsh-acp': { entry: 'dist/mainchat-host.js', npm: true },
+  'dsh-obsidian-ignis': { entry: 'dist/client.js' },
+  'dsh-task-center': { entry: 'lib/index.mjs', hostPeers: ['cordis', 'dsh-error', 'dsh-scope'] },
+}
+
 function detectRepos() {
   const repos = [{ base: true, path: checkout, branch: 'master', install: true, build: 'build:official --serial' }]
   const pluginRoot = join(dirname(checkout), 'plugins')
@@ -142,7 +148,7 @@ function detectRepos() {
     if (!existsSync(join(path, '.git'))) continue
     const branch = spawnSync('git', ['-C', path, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).stdout?.trim() || 'main'
     const aliases = Object.entries(PLUGIN_ALIASES[name] ?? {}).map(([aliasName, dir]) => ({ name: aliasName, dir }))
-    repos.push({ path, branch, install: true, ...(aliases.length > 0 ? { aliases } : {}) })
+    repos.push({ path, branch, install: name !== 'dsh-session-memory', sourceBuild: PLUGIN_BUILDS[name], ...(aliases.length > 0 ? { aliases } : {}) })
   }
   return repos
 }
@@ -171,12 +177,22 @@ for (const repo of repos) {
   if (!existsSync(join(repo.path, '.git'))) { log(`  skip (not a checkout): ${repo.path}`); continue }
   const branch = repo.base && REF !== undefined ? REF : repo.branch
   if (!DRY) {
-    const fetched = spawnSync('git', ['-C', repo.path, 'fetch', '--depth', '1', 'origin', branch], { encoding: 'utf8', env: childEnv })
+    const fetched = spawnSync('git', ['-C', repo.path, 'fetch', '--no-tags', 'origin', branch], { encoding: 'utf8', env: childEnv })
     if (fetched.status !== 0) { log(`  fetch failed: ${repo.path.split('/').at(-1)}`); continue }
   }
-  const target = DRY ? git(repo, 'rev-parse', 'HEAD') : git(repo, 'rev-parse', 'FETCH_HEAD')
   const head = git(repo, 'rev-parse', 'HEAD')
-  if (target === undefined || head === target) continue
+  let target = DRY ? head : git(repo, 'rev-parse', 'FETCH_HEAD')
+  if (target === undefined) continue
+  if (!DRY && head !== target && git(repo, 'rev-parse', '--is-shallow-repository') === 'true') {
+    run('git', ['-C', repo.path, 'fetch', '--unshallow', 'origin', branch])
+    target = git(repo, 'rev-parse', 'FETCH_HEAD')
+    if (target === undefined) throw new Error(`could not resolve fetched commit in ${repo.path}`)
+  }
+  const pending = join(repo.path, '.git', 'dsh-source-build-pending')
+  if (head === target) {
+    if (repo.sourceBuild && (existsSync(pending) || !existsSync(join(repo.path, repo.sourceBuild.entry)))) advanced.push(repo)
+    continue
+  }
   const name = repo.path.split('/').at(-1)
   const dirty = (git(repo, 'status', '--porcelain') ?? '') !== ''
   const localCommits = Number(git(repo, 'rev-list', '--count', `${target}..HEAD`) ?? '0')
@@ -199,6 +215,36 @@ if (advanced.length === 0 && !RELINK_ONLY) { log('nothing moved — no rebuild, 
 
 log(`[2/5] build ${advanced.length} repo(s)`)
 for (const repo of advanced) {
+  if (repo.sourceBuild) {
+    const { entry, npm, hostPeers = [] } = repo.sourceBuild
+    const pending = join(repo.path, '.git', 'dsh-source-build-pending')
+    const peerLinks = hostPeers.flatMap(name => {
+      const path = join(repo.path, 'node_modules/@deepseek-ai', name)
+      if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return []
+      return [[path, readlinkSync(path)]]
+    })
+    if (!DRY) writeFileSync(pending, '')
+    if (npm) {
+      run('npm', ['install', '--no-package-lock', '--legacy-peer-deps', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: repo.path })
+    } else {
+      try {
+        run('pnpm', ['install', '--frozen-lockfile', '--ignore-scripts'], { cwd: repo.path })
+      } finally {
+        if (!DRY) for (const [path, target] of peerLinks) {
+          if (!existsSync(path)) {
+            mkdirSync(dirname(path), { recursive: true })
+            symlinkSync(target, path, 'dir')
+          }
+        }
+      }
+    }
+    run('npm', ['run', 'build'], { cwd: repo.path })
+    if (!DRY) {
+      if (!existsSync(join(repo.path, entry))) throw new Error(`missing ${entry} after building ${repo.path}`)
+      rmSync(pending)
+    }
+    continue
+  }
   if (repo.install === true) {
     const frozen = spawnSync('pnpm', ['install', '--frozen-lockfile'], { cwd: repo.path, stdio: 'inherit', env: childEnv })
     if (frozen.status !== 0) run('pnpm', ['install', '--no-frozen-lockfile'], { cwd: repo.path, stdio: 'inherit' })
