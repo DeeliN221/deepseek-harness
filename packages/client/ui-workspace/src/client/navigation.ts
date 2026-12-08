@@ -226,6 +226,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   )
   private mainReference: SessionReference | undefined
   private readonly recentViews: RecentSessionViews
+  private readonly discardingBlanks = new Set<SessionId>()
   private restorationNavigation: AbortSignal | undefined
   private restorationPreflight: AbortController | undefined
 
@@ -253,7 +254,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     ctx.effect(() => {
       const stop = this.watchNavigation()
       const stopRecentViews = this.recentViews.start()
+      const stopWindowCleanup = this.watchWindowClose()
       return () => {
+        stopWindowCleanup()
         stop()
         this.lifetime.abort()
         const reference = this.mainReference
@@ -669,6 +672,41 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     if (preflight !== undefined && !preflight.signal.aborted) preflight.abort()
   }
 
+  /**
+   * Archive an abandoned blank draft Session (never sent) so it does not linger
+   * invisibly in the Workspace or get resurrected on a later New Session.
+   */
+  private discardBlank(sessionId: SessionId | undefined): void {
+    if (sessionId === undefined || this.discardingBlanks.has(sessionId)) return
+    const summary = this.sessions.list.getSnapshot().byId[sessionId]
+    if (summary === undefined || !summary.blank) return
+    if (this.workspaces.list.getSnapshot().archivedSessionIds.includes(sessionId)) return
+    this.discardingBlanks.add(sessionId)
+    void this.workspaces.archiveSession(sessionId).catch(() => undefined).finally(() => {
+      this.discardingBlanks.delete(sessionId)
+    })
+  }
+
+  /** Discard an unsent blank draft when the browser tab/window closes while viewing it. */
+  private watchWindowClose(): () => void {
+    const target = globalThis as {
+      addEventListener?: (type: string, listener: () => void) => void
+      removeEventListener?: (type: string, listener: () => void) => void
+    }
+    if (typeof target.addEventListener !== 'function' || typeof target.removeEventListener !== 'function') {
+      return () => undefined
+    }
+    const onLeave = (): void => {
+      const current = this.mainReference?.sessionId
+      if (current === undefined) return
+      if (this.sessions.list.getSnapshot().byId[current]?.blank !== true) return
+      this.selection.set({})
+      this.discardBlank(current)
+    }
+    target.addEventListener('pagehide', onLeave)
+    return () => { target.removeEventListener?.('pagehide', onLeave) }
+  }
+
   private clearMain(): void {
     this.cancelRestorationPreflight()
     const previous = this.mainReference
@@ -676,6 +714,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     this.selection.set({})
     this.recentViews.show(undefined)
     previous?.release()
+    this.discardBlank(previous?.sessionId)
     this.ctx.layout.selectPanel(null)
   }
 
@@ -710,6 +749,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     // Both main references are held here, so the previous Session moves to the recent views without a gap.
     this.recentViews.show(reference.sessionId)
     previous?.release()
+    if (previous !== undefined && previous.sessionId !== reference.sessionId) {
+      this.discardBlank(previous.sessionId)
+    }
     if (panel === 'reveal') this.ctx.layout.selectPanel(null)
   }
 
