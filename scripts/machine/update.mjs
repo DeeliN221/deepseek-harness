@@ -136,10 +136,27 @@ console.log(`[2/5] build ${moved.length} changed repository(ies)`)
 for (const repo of moved) {
   const name = repo.path.split('/').at(-1)
   console.log(`  ${name}`)
-  if (repo.install === true) run('pnpm', ['install', '--frozen-lockfile'], { cwd: repo.path, stdio: 'inherit' })
-  const script = repo.build ?? (repo.install === true ? 'build' : undefined)
-  if (script !== undefined) {
-    run('pnpm', ['run', ...script.split(' ')], { cwd: repo.path, stdio: 'inherit', env: { ...process.env, DSH_BUILD_CLIENT_PROFILE: 'official' } })
+  // A plugin repository may ship its built output (`lib/`, `dist/`) or be plain JS, so a
+  // build only runs when the config names one. Installation tolerates a repository that
+  // carries no pnpm lockfile (some fork plugins use bun): a frozen install is attempted
+  // first, then a plain one.
+  if (repo.install === true) {
+    const frozen = spawnSync('pnpm', ['install', '--frozen-lockfile'], { cwd: repo.path, stdio: 'inherit' })
+    if (frozen.status !== 0) {
+      console.log('  (no usable lockfile: installing without --frozen-lockfile)')
+      const unfrozen = spawnSync('pnpm', ['install', '--no-frozen-lockfile'], { cwd: repo.path, stdio: 'inherit' })
+      if (unfrozen.status !== 0 && repo.base) throw new Error(`install failed in ${repo.path}`)
+    }
+  }
+  if (typeof repo.build === 'string') {
+    const result = spawnSync('pnpm', ['run', ...repo.build.split(' ')], {
+      cwd: repo.path, stdio: 'inherit', env: { ...process.env, DSH_BUILD_CLIENT_PROFILE: 'official' },
+    })
+    if (result.status !== 0) {
+      // The base must build; a plugin that fails to build keeps its previous output.
+      if (repo.base) throw new Error(`build failed in ${repo.path}`)
+      console.error(`  WARN build failed in ${repo.path}; linking its existing output`)
+    }
   }
 }
 
