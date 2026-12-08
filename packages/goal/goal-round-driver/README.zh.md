@@ -58,7 +58,7 @@ kind: "package-reference"
 
 Round 只在整个 agent 进入 idle 时启动；加载了子 agent 服务时，还要等该 agent 仍在推进的后代全部结束后才启动；完成、暂停和阻塞会阻止续行；宿主发起的暂停还会中止正在运行的轮次，而模型在自己轮次内发起的暂停会正常结束。编辑只会通过修订栅栏使进行中的 Round 失效，驱动器会继续新修订。轮次因模型输出上限（max tokens）结束不属于人工停止：续行保持启用，下一轮照常开始；只有连续三次截断才会以稳定代码 `max-tokens` 阻塞该 goal。驱动器也会在以下情况自行停止：持久性写入失败、agent 被取消、插件卸载，或 Round 上限耗尽——上限耗尽时它会以稳定代码 `round-limit` 记录一个 blocker。取消绝不会自动重启 Round：Round 已在进行的 goal 会在下一次 idle 时被暂停；与 goal 尝试无关的取消只会停用续行。Agent 被处置（例如进程正常关停，或重载拥有该 Agent 的插件）时，Round 以 `disposed` 原因中止，此时只停用续行，goal 保持 active，与插件卸载时一致；用户、父 Agent 与 hook 发起的取消仍会暂停它。agent 进入 idle 时仍在排队的 Round 提示会从收件箱移除，后续人类输入不会排在它后面等待；被取消的轮次属于其他工作时，续行会被停用而不是暂停。
 
-轮末自检会在以下情况停止：模型声明 `done` 或 `blocked`、人类消息开启新请求、会话属于被委派的子 agent、agent 上存在 goal，或该请求的 `turnGuardMaxRounds` 已耗尽；用户取消会抑制下一次自检。自检的轮次不会消耗 goal 的额度。
+轮末自检会在以下情况停止：模型声明 `done` 或 `blocked`、人类消息开启新请求、会话属于被委派的子 agent、agent 上存在 goal，或该请求的 `turnGuardMaxRounds` 已耗尽；用户取消会抑制下一次自检。被宿主处置结束的轮次也不排入自检问题——关闭进程，或重载拥有该 Agent 的插件，都属于这种情况：下一个宿主会通过自己的重启恢复继续这个请求，此处排入的问题会作为同一次中断的第二个续行消息送达。自检的轮次不会消耗 goal 的额度。
 
 确定性失败会在每次尝试时原样重复：工作目录不存在、非法或不可达（`WORKING_DIRECTORY_INVALID`、`WORKING_DIRECTORY_NOT_FOUND`、`WORKING_DIRECTORY_UNAVAILABLE`）、凭据不可用（`AUTH`、`ACCOUNT_SIGN_IN_REQUIRED`、`ACCOUNT_TOKEN_INVALID`、`INVALID_CREDENTIAL`、`MISSING_CREDENTIAL`、`NO_CREDENTIAL_STORE`），以及被提供方判定为请求本身非法的 `INVALID_REQUEST`、`UNSUPPORTED_OPTION`、`UNSUPPORTED_SCHEMA`。对这些错误，驱动器只放行 1 轮自动自检（提示词标为 `第 1/1 轮`）而不是整个额度，既保留模型唯一一次可行动的机会，也不再让会话反复上报同一个错误。新的用户消息会恢复完整额度。
 

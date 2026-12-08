@@ -578,8 +578,12 @@ export function apply(ctx: Context, config: Config = {}): void {
           if (abortReason.kind === 'user') state.guard.status = 'blocked'
           // Agent disposal aborts the round without a pause decision, so continuation
           // is only disarmed and the durable phase stays active, as on driver unload.
+          // The next Host continues the interrupted request through its restart
+          // recovery, so a self-check queued here would reach it as a second
+          // continuation of the same interruption.
           if (abortReason.kind === 'disposed') {
             disarm(state)
+            state.guard.dirty = false
             return
           }
           if (state.attempt?.phase === 'claimed' || state.attempt?.phase === 'admitted') {

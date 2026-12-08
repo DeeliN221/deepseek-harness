@@ -94,13 +94,19 @@ afterEach(async () => {
   await Promise.allSettled(contexts.splice(0).map(context => context.fiber.dispose()))
 })
 
+/** Turn-end self-check settings the harness may opt into. */
+interface GuardSettings {
+  readonly turnGuardEnabled?: boolean
+  readonly turnGuardMaxRounds?: number
+}
+
 /** Mount a real loop with only its model scripted. */
-async function harness(script: ScriptEntry[]): Promise<Harness> {
+async function harness(script: ScriptEntry[], guard: GuardSettings = { turnGuardEnabled: false }): Promise<Harness> {
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(GoalService)
-  const driver = await ctx.plugin(goalSession, { turnGuardEnabled: false })
+  const driver = await ctx.plugin(goalSession, guard)
   await ctx.plugin(AgentLoop, { agents: [] })
   const adapter = new ScriptedAdapter(script)
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -1325,5 +1331,41 @@ describe('same-session goal driving', () => {
     await handle.dispose()
 
     expect(test.ctx.agents.get(handle.agent.id)).toBeUndefined()
+  })
+})
+
+describe('turn-end self-check', () => {
+  it('asks the self-check question after an ordinary turn ends with work open', async () => {
+    const test = await harness([textResponse('working'), textResponse('self-check')], {
+      turnGuardEnabled: true, turnGuardMaxRounds: 1,
+    })
+    const queued: string[] = []
+    onInboxMessage(test.ctx, test.agent, (message) => { queued.push(message.source.kind) })
+    test.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'stay on it' }], source: { kind: 'user' } }))
+
+    await waitForRequests(test.adapter, 2)
+    expect(queued).toContain('turn-guard')
+    expect(requestText(test.adapter.requests[1]!)).toContain('<turn_guard>')
+  })
+
+  it('queues no self-check for a turn the Host disposed', async () => {
+    const test = await harness(['hang', textResponse('self-check')], {
+      turnGuardEnabled: true, turnGuardMaxRounds: 1,
+    })
+    const queued: string[] = []
+    onInboxMessage(test.ctx, test.agent, (message) => { queued.push(message.source.kind) })
+    test.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'long running work' }], source: { kind: 'user' } }))
+    await waitForRequests(test.adapter, 1)
+
+    test.agent.cancel({ kind: 'disposed' })
+    await test.agent.whenIdle()
+
+    const settlements = test.agent.session.snapshotEvents()
+      .flatMap(event => event.type === 'turn/end' ? [event.data.reason] : [])
+    expect(settlements).toEqual([{ kind: 'aborted', reason: { kind: 'disposed' } }])
+    // The next Host's restart recovery continues this request; a self-check
+    // queued here would be restored beside it as a second continuation.
+    expect(queued).not.toContain('turn-guard')
+    expect(test.agent.inbox.nextTurn).toHaveLength(0)
   })
 })
