@@ -3158,9 +3158,9 @@ describe('model switch conversations', () => {
       useSessions: hook(sessionState([
         summary('source', 10, { projectionValues: model('native', 'sol', 'GPT Sol') }),
         summary('acp', 20, { title: 'source', projectionValues: model('acp:agy', 'neon', 'Gemini Neon', 'source') }),
-        summary('native', 30, { title: 'source', projectionValues: model('native', 'sol', 'GPT Sol', 'acp') }),
+        summary('native', 30, { title: 'source', blank: true, projectionValues: model('native', 'sol', 'GPT Sol', 'acp') }),
         summary('fork', 40, { parentId: sid('source') }),
-      ], { main: sid('native') })),
+      ], { main: sid('acp') })),
       useWorkspaces: hook(workspaceState([workspace('alpha', ['native', 'acp', 'source', 'fork'])])),
     })
     const source = screen.getByText('source').closest('[role=treeitem]')!
