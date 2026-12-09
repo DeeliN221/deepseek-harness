@@ -141,6 +141,7 @@ export function TextPreview({
     set([])
   }, [set, selected?.id])
   const bodyRef = useRef<HTMLDivElement | null>(null)
+  const getBody = useCallback(() => bodyRef.current, [])
   const scrollportRef = useRef<HTMLElement | null>(null)
   const storedScrollTopRef = useRef(0)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -535,7 +536,11 @@ export function TextPreview({
               </button>
             </Tooltip>
           )}
-          {content !== undefined && renderSlot('sidebar.right.tab.document.action', { content }, { entryKey: selected.id, hookContext: useTabInfo })}
+          {content !== undefined && renderSlot('sidebar.right.tab.document.action', {
+            content, filename: name, getBody,
+            loadNextPage: canRead && current?.failure === undefined && !current?.loading ? loadNext : undefined,
+            pageReadFailed: current?.failure !== undefined || !canRead,
+          }, { entryKey: selected.id, hookContext: useTabInfo })}
           <span hidden>
             <Tooltip label={t(state.autoRefresh ? 'autoRefresh.disable' : 'autoRefresh.enable')} side="bottom" delayMs={500}>
               <button type="button" className={css.tool} aria-label={t('autoRefresh')}

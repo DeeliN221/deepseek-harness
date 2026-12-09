@@ -1,4 +1,4 @@
-/** Published PDF and spreadsheet chunks retain their bundled license notices. */
+/** Published lazy chunks retain bundled license notices and the dependencies needed to initialize. */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -58,16 +58,28 @@ describe('published document preview licenses', () => {
 
       const client = run('tar', ['-xOf', resolve(packageRoot, packed.filename), 'package/lib/client.js'], packageRoot, task.timeout)
       const pdf = run('tar', ['-xOf', resolve(packageRoot, packed.filename), 'package/lib/client.pdf.js'], packageRoot, task.timeout)
-      expect([...client.matchAll(/require\.async\((["'`])(\.\/client[^"'`/]*\.js)\1\)/gu)].map(match => match[2]))
-        .toEqual(['./client.frontmatter-fields.js', './client.pdf.js', './client.excel.js'])
-      expect(client).not.toMatch(/\brequire\((["'`])\.\/client[^"'`/]*\.js\1\)/u)
+      expect([...client.matchAll(/require\.async\((["'`])(\.\/client[^"'`/]*\.js)\1[),]/gu)].map(match => match[2]).sort())
+        .toEqual(['./client.excel.js', './client.frontmatter-fields.js', './client.mermaid.js', './client.pdf.js', './client.print.js'])
+      for (const name of ['./client.print.js', './client.mermaid.js']) {
+        expect(packed.files.map(file => file.path)).toContain(`lib/${name.slice(2)}`)
+      }
+      const mermaid = run('tar', ['-xOf', resolve(packageRoot, packed.filename), 'package/lib/client.mermaid.js'], packageRoot, task.timeout)
+      const mermaidLicense = readFileSync(join(dirname(require.resolve('mermaid/package.json')), 'LICENSE'), 'utf8').trimEnd()
+      expect(mermaid).toContain(mermaidLicense.split('\n').map(line => `// ${line}`).join('\n'))
+      expect([...client.matchAll(/\brequire\((["'`])(\.\/client[^"'`/]*\.js)\1\)/gu)].map(match => match[2]))
+        .toEqual(['./client.purify.es.js'])
       expect([...pdf.matchAll(/require\((["'`])(\.\/client[^"'`/]*\.js)\1\)/gu)].map(match => match[2]))
         .toEqual([])
       expect(client).not.toContain('//! Bundled PDF.js license notices')
       expect(client).not.toContain('/pdfjs-dist/')
       expect(pdf).toContain('//! Bundled PDF.js license notices')
       const excel = run('tar', ['-xOf', resolve(packageRoot, packed.filename), 'package/lib/client.excel.js'], packageRoot, task.timeout)
-      expect(excel).not.toMatch(/\brequire\((["'`])\.\/client[^"'`/]*\.js\1\)/u)
+      const excelRuntime = run('tar', ['-xOf', resolve(packageRoot, packed.filename), 'package/lib/client.rolldown-runtime.js'], packageRoot, task.timeout)
+      let excelRuntimeExports: unknown
+      runInNewContext(excelRuntime, { window: { __ModuleLoader__: { load: (registration: { factory: () => unknown }) => {
+        excelRuntimeExports = registration.factory()
+      } } } })
+      expect(excelRuntimeExports).toBeDefined()
       expect(client).not.toContain('FortuneSheet')
       expect(excel).toContain('//! Bundled spreadsheet license notices')
       expect(excel).toContain('Copyright (c) 2022 Suzhou Ruilisi Technology Co., Ltd')
@@ -96,6 +108,7 @@ describe('published document preview licenses', () => {
         factory: (resolve: (specifier: string) => unknown) => { ExcelBody: unknown }
       }) => {
         const loaded = registration.factory((specifier) => {
+          if (specifier === './client.rolldown-runtime.js') return excelRuntimeExports
           if (specifier === '@deepseek-ai/dsh-client-ui-primitives/client') return {}
           if (specifier === 'react' || specifier === 'react/jsx-runtime' || specifier === 'react-dom') return require(specifier)
           throw new Error(`Unexpected browser dependency: ${specifier}`)

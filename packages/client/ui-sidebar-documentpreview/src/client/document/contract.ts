@@ -87,7 +87,17 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'sidebar.right.tab.document.action': {
       kind: 'keyed'
       scope: 'session'
-      owner: { readonly content: DocumentContent }
+      owner: {
+        readonly content: DocumentContent
+        /** Display filename without its directory. */
+        readonly filename: string
+        /** Return the current preview body after commit. */
+        readonly getBody: () => HTMLElement | null
+        /** Request another page when the owner can read it. */
+        readonly loadNextPage: (() => void) | undefined
+        /** Reading the remaining content requires a retry in the body. */
+        readonly pageReadFailed: boolean
+      }
       hookContext: UseSidebarRightTabInfo
       inject: { hooks: { tabInfo: SlotHookFactory<'sidebar.right.tab.document', UseSidebarRightTabInfo> } }
     }
