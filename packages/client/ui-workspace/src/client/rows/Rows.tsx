@@ -521,13 +521,16 @@ export function SearchResultItem({
  * @returns the session row.
  */
 export function SessionNodeItem({
-  node, currentId, now, onOpen, onRenameRequest, renderSlot, renderFactorySlot, useContextMenuOpener,
+  node, rowKey, modelLabel, titleOverride, currentId, now, onOpen, onRenameRequest, renderSlot, renderFactorySlot, useContextMenuOpener,
   useContextMenu, onReveal, drag, depth = 0, expandable, onToggleChildren, home, useSessionAccess, t,
 }: {
   useContextMenu: WorkspaceBrowserProps['useContextMenu']
   renderFactorySlot: WorkspaceBrowserProps['renderFactorySlot']
   useContextMenuOpener: WorkspaceBrowserProps['useContextMenuOpener']
   node: SessionNode
+  rowKey?: string
+  modelLabel?: string
+  titleOverride?: string
   currentId: string | undefined
   now: number
   onOpen: (id: SessionNode['id']) => void
@@ -540,7 +543,7 @@ export function SessionNodeItem({
   /** Lineage depth: 0 for a top-level row, one more per spawned level. */
   depth?: number
   /** Disclosure of the spawned conversations listed under this row; absent on a leaf. */
-  expandable?: { readonly expanded: boolean; readonly count: number } | undefined
+  expandable?: { readonly expanded: boolean; readonly count: number; readonly relay?: boolean } | undefined
   /** Toggle {@link expandable} for one row; stable across renders. */
   onToggleChildren?: ((node: SessionNode) => void) | undefined
   /** Host account home; POSIX home-rooted hover paths display as `~`. */
@@ -554,7 +557,7 @@ export function SessionNodeItem({
 >) {
   const { getTriggerProps } = useContextMenu()
   const row = node
-  const title = displayTitle(node, t)
+  const title = titleOverride ?? displayTitle(node, t)
   const selected = node.id === currentId
   const statuses = sessionStatuses(node, t)
   const primaryStatus = statuses[0]
@@ -599,7 +602,7 @@ export function SessionNodeItem({
   const ownRow = (
     <div
       ref={rowRef}
-      data-row-key={`session:${node.id}`}
+      data-row-key={rowKey ?? `session:${node.id}`}
       style={{ '--dsh-session-indent': `${depth * 12}px` } as CSSProperties}
       className={clsx(
         css.sessionRow, selected && css.selected, menuOpen && css.menuOpen,
@@ -657,7 +660,9 @@ export function SessionNodeItem({
           type="button"
           className={css.taskToggle}
           aria-expanded={expandable.expanded}
-          aria-label={t(expandable.expanded ? 'session.children.collapse' : 'session.children.expand')}
+          aria-label={t(expandable.relay
+            ? expandable.expanded ? 'session.relay.collapse' : 'session.relay.expand'
+            : expandable.expanded ? 'session.children.collapse' : 'session.children.expand')}
           onClick={(e) => { e.stopPropagation(); onToggleChildren?.(node) }}
         >
           <IconTriangleRightFillRegular className={clsx(css.arrow, expandable.expanded && css.arrowOpen)} />
@@ -681,6 +686,7 @@ export function SessionNodeItem({
       >
         {title}
       </MarqueeText>
+      {modelLabel !== undefined && <span className={css.relayModel} title={modelLabel}>{modelLabel}</span>}
       {/* Blank rows have no first prompt, so neither trailing details nor
           actions for existing content are available. */}
       {!row.blank && (
@@ -688,7 +694,7 @@ export function SessionNodeItem({
           {expandable !== undefined && !expandable.expanded && (
             <span
               className={css.taskChildCount}
-              title={t('session.children.count', { n: expandable.count })}
+              title={t(expandable.relay ? 'session.relay.count' : 'session.children.count', { n: expandable.count })}
               aria-hidden="true"
             >
               {expandable.count}

@@ -248,6 +248,16 @@
   flex: 1;
 }
 
+.relayModel {
+  flex: 0 1 auto;
+  max-inline-size: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary);
+}
+
 .meta {
   overflow: hidden;
   text-overflow: ellipsis;

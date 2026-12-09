@@ -84,6 +84,12 @@ export interface SessionNode {
    * nests here; every other Session keeps its own top-level row.
    */
   children?: readonly SessionNode[]
+  /** Model for a session segment, shown only within a switch chain. */
+  relayModel?: string
+  relay?: {
+    readonly currentId: SessionId
+    readonly segments: readonly SessionNode[]
+  }
 }
 
 /** Session order selected by the Workspace browser. */
@@ -443,6 +449,68 @@ function sessionNode(
   }
 }
 
+/** Group explicit model-switch links within one visible Workspace section. */
+function groupModelSwitches(
+  nodes: readonly SessionNode[], list: SessionListState, owners?: ReadonlyMap<SessionId, string>,
+): SessionNode[] {
+  const byId = new Map(nodes.map(node => [node.id, node]))
+  const metadata = (id: SessionId) => list.byId[id]?.projectionValues?.sessionListMetadata
+  const from = (id: SessionId): SessionId | undefined => {
+    const parent = metadata(id)?.relayFromSessionId
+    return parent !== undefined && byId.has(parent) && owners?.get(id) === owners?.get(parent) ? parent : undefined
+  }
+  const branches = new Map<SessionId, SessionNode[]>()
+  const roots: SessionNode[] = []
+  for (const node of nodes) {
+    const parent = from(node.id)
+    if (parent === undefined || parent === node.id) roots.push(node)
+    else {
+      const siblings = branches.get(parent)
+      if (siblings === undefined) branches.set(parent, [node])
+      else siblings.push(node)
+    }
+  }
+  if (branches.size === 0) return [...nodes]
+  const seen = new Set<SessionId>()
+  const order = (node: SessionNode) => metadata(node.id)?.relayAt ?? node.updatedAt
+  const grouped = roots.map((root) => {
+    const queue = [root]
+    const segments: SessionNode[] = []
+    let latest: SessionNode | undefined
+    let openable: SessionNode | undefined
+    for (const node of queue) {
+      if (seen.has(node.id)) continue
+      seen.add(node.id)
+      const selection = list.byId[node.id]?.projectionValues?.modelSelection
+      const model = selection?.next ?? selection?.lastUsed ?? undefined
+      const label = model === undefined ? undefined : `${model.displayName || model.model.split('/').at(-1)} · ${model.provider.startsWith('acp:') ? 'ACP' : 'API'}`
+      segments.push(label === undefined ? node : { ...node, relayModel: label })
+      const children = branches.get(node.id) ?? []
+      for (const child of children) queue.push(child)
+      if (children.length === 0 && (latest === undefined || order(node) >= order(latest))) latest = node
+      if (!node.archived && (openable === undefined || order(node) >= order(openable))) openable = node
+    }
+    if (segments.length < 2) return root
+    const currentId = (latest?.archived === false ? latest : openable ?? latest ?? root).id
+    const history = segments.slice(1).sort((a, b) => order(a) - order(b))
+    const pending = segments.find(segment => segment.pendingInteraction !== undefined)?.pendingInteraction
+    return {
+      ...root,
+      blank: false,
+      title: root.title || segments.find(segment => segment.title !== '')?.title || '',
+      updatedAt: segments.reduce((time, segment) => Math.max(time, segment.updatedAt), root.updatedAt),
+      running: segments.some(segment => segment.running),
+      completed: segments.some(segment => segment.completed),
+      failed: segments.some(segment => segment.failed),
+      archived: segments.every(segment => segment.archived),
+      ...(pending === undefined ? {} : { pendingInteraction: pending }),
+      relay: { currentId, segments: [segments[0] ?? root, ...history] },
+    }
+  })
+  // Malformed/cyclic links have no root. Preserve their access as individual rows.
+  return [...grouped, ...nodes.filter(node => !seen.has(node.id))]
+}
+
 /**
  * Attach spawned task Sessions under the row of the conversation that spawned
  * them, one level per lineage link.
@@ -462,13 +530,17 @@ function nestTaskChildren(
   nodes: readonly SessionNode[],
   summaries: SessionListState['byId'],
 ): SessionNode[] {
-  const known = new Set(nodes.map(node => node.id))
+  const owner = new Map<SessionId, SessionId>()
+  for (const node of nodes) {
+    owner.set(node.id, node.id)
+    for (const segment of node.relay?.segments ?? []) owner.set(segment.id, node.id)
+  }
   const childrenByParent = new Map<SessionId, SessionNode[]>()
   const roots: SessionNode[] = []
   for (const node of nodes) {
     const summary = summaries[node.id]
-    const parentId = summary?.origin === 'task' ? summary.parentId : undefined
-    if (parentId === undefined || parentId === node.id || !known.has(parentId)) {
+    const parentId = summary?.origin === 'task' && summary.parentId !== undefined ? owner.get(summary.parentId) : undefined
+    if (parentId === undefined || parentId === node.id) {
       roots.push(node)
       continue
     }
@@ -555,8 +627,8 @@ export function deriveGroups(
       containsCurrent: g.key === currentGroup,
       sessions: expanded
         ? nestTaskChildren(
-          sectionMembers(members, pinned, archived)
-            .map(session => sessionNode(session, list, statuses, pinned, archived)),
+          groupModelSwitches(sectionMembers(members, pinned, archived)
+            .map(session => sessionNode(session, list, statuses, pinned, archived)), list),
           list.byId,
         )
         : [],
@@ -628,8 +700,8 @@ export function deriveFlat(
     if (tucked && id !== current) return []
     return sessionVisible(session, current, archived, rowState.archivedFilter) ? [session] : []
   })
-  return sectionMembers(members, pinned, archived)
-    .map(session => sessionNode(session, list, statuses, pinned, archived))
+  return groupModelSwitches(sectionMembers(members, pinned, archived)
+    .map(session => sessionNode(session, list, statuses, pinned, archived)), list, owners)
 }
 
 /** Display label of each Session's Workspace: its first Workspace's title, else its cwd label. */

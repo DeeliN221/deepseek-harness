@@ -3073,7 +3073,7 @@ describe('Workspace tree grouping', () => {
     })
     fireEvent.dragStart(source, { dataTransfer: dragData() })
     fireDrag(target, 'drop', 180)
-    fireEvent.dragEnd(source)
+    dragEnd(source)
     expect(b.store.getSnapshot().sessionOrderByAccount[UNGROUPED_KEY]).toEqual(['home-two', 'home-one'])
   })
 
@@ -3140,6 +3140,45 @@ describe('spawned task conversations', () => {
     const b = mountSpawned(sid('run-1'))
     expect(await screen.findByText('run-1')).toBeTruthy()
     expect(screen.getByRole('button', { name: '收起子会话' }).getAttribute('aria-expanded')).toBe('true')
+    b.view.unmount()
+  })
+})
+
+
+describe('model switch conversations', () => {
+  it.each(['workspace', 'flat'] as const)('opens segments at one disclosure depth in %s view', (groupBy) => {
+    createWorkspaceViewStore().create().actions.setGroupBy(groupBy)
+    const model = (provider: string, model: string, displayName: string, previous?: string) => ({
+      modelSelection: { next: { provider, model, displayName }, lastUsed: null },
+      ...(previous === undefined ? {} : {
+        sessionListMetadata: { blank: false, relayFromSessionId: sid(previous) },
+      }),
+    })
+    const b = mount({
+      useSessions: hook(sessionState([
+        summary('source', 10, { projectionValues: model('native', 'sol', 'GPT Sol') }),
+        summary('acp', 20, { title: 'source', projectionValues: model('acp:agy', 'neon', 'Gemini Neon', 'source') }),
+        summary('native', 30, { title: 'source', projectionValues: model('native', 'sol', 'GPT Sol', 'acp') }),
+        summary('fork', 40, { parentId: sid('source') }),
+      ], { main: sid('native') })),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['native', 'acp', 'source', 'fork'])])),
+    })
+    const source = screen.getByText('source').closest('[role=treeitem]')!
+    expect(screen.queryByText('Gemini Neon · ACP')).toBeNull()
+    expect(source.textContent).toContain('GPT Sol · API')
+    expect(screen.getByText('fork')).toBeTruthy()
+    fireEvent.click(source)
+    expect(b.props.open).toHaveBeenLastCalledWith(sid('native'))
+    const toggle = screen.getByRole('button', { name: '展开模型段' })
+    fireEvent.click(toggle)
+    const segments = Array.from(b.view.container.querySelectorAll('[data-row-key^="relay:"]'))
+    expect(segments.map(row => row.getAttribute('data-row-key'))).toEqual(['relay:source', 'relay:acp', 'relay:native'])
+    expect(segments.every(row => row.getAttribute('style')?.includes('12px'))).toBe(true)
+    expect(segments[2]?.textContent).toContain('当前')
+    fireEvent.click(screen.getByText('Gemini Neon · ACP'))
+    expect(b.props.open).toHaveBeenLastCalledWith(sid('acp'))
+    fireEvent.click(screen.getByRole('button', { name: '收起模型段' }))
+    expect(screen.queryByText('Gemini Neon · ACP')).toBeNull()
     b.view.unmount()
   })
 })

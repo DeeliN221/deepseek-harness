@@ -494,6 +494,7 @@ function SessionTree({
     const roots = new Map<SessionId, SessionId>()
     const walk = (node: SessionNode, root: SessionId): void => {
       roots.set(node.id, root)
+      for (const segment of node.relay?.segments ?? []) roots.set(segment.id, root)
       for (const child of node.children ?? []) walk(child, root)
     }
     for (const group of groups) for (const node of group.sessions) walk(node, node.id)
@@ -595,6 +596,7 @@ function SessionTree({
     const pushSessionKeys = (node: SessionNode): void => {
       rowKeys.push(`session:${node.id}`)
       if (!taskExpanded.has(node.id)) return
+      for (const segment of node.relay?.segments ?? []) rowKeys.push(`relay:${segment.id}`)
       for (const child of node.children ?? []) pushSessionKeys(child)
     }
     for (const node of sessions) pushSessionKeys(node)
@@ -664,9 +666,10 @@ function SessionTree({
         : undefined
       const children = node.children ?? []
       const expanded = taskExpanded.has(node.id)
+      const count = children.length + (node.relay?.segments.length ?? 0)
       return (
         <Fragment key={node.id}>
-          <SessionNodeItem
+          <ConversationRows
             node={node}
             currentId={current}
             now={now}
@@ -676,11 +679,12 @@ function SessionTree({
             renderFactorySlot={renderFactorySlot}
             useContextMenu={useContextMenu}
             useContextMenuOpener={useContextMenuOpener}
-            onReveal={node.id === revealSessionId && group.key === revealGroup ? revealSession : undefined}
+            revealId={group.key === revealGroup ? revealSessionId : undefined}
+            onReveal={revealSession}
             drag={dragProps}
             depth={depth}
-            expandable={children.length === 0 ? undefined : { expanded, count: children.length }}
-            onToggleChildren={children.length === 0 ? undefined : toggleChildrenOf}
+            expandable={count === 0 ? undefined : { expanded, count }}
+            onToggleChildren={count === 0 ? undefined : toggleChildrenOf}
             home={home}
             useSessionAccess={useSessionAccess}
             t={t}
@@ -797,6 +801,49 @@ function SessionTree({
   )
 }
 
+/** One navigable conversation row and its optional model-switch segments. */
+function ConversationRows({ revealId, onReveal, ...props }: Parameters<typeof SessionNodeItem>[0] & {
+  readonly revealId: SessionId | undefined
+}) {
+  const { node, currentId, expandable, depth = 0, onOpen, t } = props
+  const relay = node.relay
+  const openCurrent = useCallback(() => { onOpen(relay?.currentId ?? node.id) }, [node.id, onOpen, relay?.currentId])
+  const revealCurrent = useCallback(() => {
+    if (revealId !== undefined) onReveal?.({ ...node, id: revealId })
+  }, [node, onReveal, revealId])
+  if (relay === undefined) return <SessionNodeItem {...props} onReveal={node.id === revealId ? onReveal : undefined} />
+  const expanded = expandable?.expanded === true
+  const model = relay.segments.find(segment => segment.id === relay.currentId)?.relayModel
+  const belongs = (id: string | undefined): boolean => relay.segments.some(segment => segment.id === id)
+  return (
+    <>
+      <SessionNodeItem
+        {...props}
+        currentId={!expanded && belongs(currentId) ? node.id : undefined}
+        {...(!expanded && model !== undefined ? { modelLabel: model } : {})}
+        onOpen={openCurrent}
+        onReveal={!expanded && belongs(revealId) && onReveal !== undefined ? revealCurrent : undefined}
+        expandable={expandable === undefined ? undefined : { ...expandable, relay: true }}
+      />
+      {expanded && relay.segments.map(segment => (
+        <SessionNodeItem
+          {...props}
+          key={segment.id}
+          node={segment}
+          rowKey={`relay:${segment.id}`}
+          depth={depth + 1}
+          {...(segment.relayModel === undefined ? {} : { titleOverride: segment.relayModel })}
+          {...(segment.id === relay.currentId ? { modelLabel: t('session.relay.current') } : {})}
+          onReveal={segment.id === revealId ? onReveal : undefined}
+          drag={undefined}
+          expandable={undefined}
+          onToggleChildren={undefined}
+        />
+      ))}
+    </>
+  )
+}
+
 /** The flat "In one list" body: every session is one draggable top-level row. */
 function FlatList({
   list, sessionIds, workspaces, hiddenWorkspaceIds, showHiddenWorkspaces,
@@ -839,6 +886,14 @@ function FlatList({
     [list, sessionIds, rowState, statuses, workspaces, hiddenWorkspaceIds, showHiddenWorkspaces],
   )
   const [drag, setDrag] = useState<DragState | null>(null)
+  const [relayExpanded, setRelayExpanded] = useState<ReadonlySet<SessionId>>(() => new Set())
+  const toggleRelay = useCallback((node: SessionNode): void => {
+    setRelayExpanded((current) => {
+      const next = new Set(current)
+      if (!next.delete(node.id)) next.add(node.id)
+      return next
+    })
+  }, [])
   const dropCommitted = useRef(false)
   useNativeDragAcceptance(drag !== null)
   const currentId = panelActive
@@ -858,7 +913,10 @@ function FlatList({
         className={clsx(css.list, css.flatList)}
         role="tree"
         label={t('section.sessions')}
-        rowKeys={rows.length === 0 ? ['empty'] : rows.map(row => `session:${row.id}`)}
+        rowKeys={rows.length === 0 ? ['empty'] : rows.flatMap(row => [
+          `session:${row.id}`,
+          ...(relayExpanded.has(row.id) ? row.relay?.segments.map(segment => `relay:${segment.id}`) ?? [] : []),
+        ])}
         ready={list.phase === 'ready' && workspaceReady && drag === null}
         resetKey={animationResetKey}
       >
@@ -870,7 +928,7 @@ function FlatList({
           const normalizeHalf = (half: 'before' | 'after'): 'before' | 'after' =>
             node.blank ? 'after' : half
           return (
-            <SessionNodeItem
+            <ConversationRows
               key={node.id}
               node={node}
               currentId={currentId}
@@ -880,7 +938,12 @@ function FlatList({
               renderSlot={renderSlot}
               renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu}
               useContextMenuOpener={useContextMenuOpener}
-              onReveal={node.id === revealSessionId ? revealSession : undefined}
+              revealId={revealSessionId}
+              onReveal={revealSession}
+              expandable={node.relay === undefined ? undefined : {
+                expanded: relayExpanded.has(node.id), count: node.relay.segments.length,
+              }}
+              onToggleChildren={node.relay === undefined ? undefined : toggleRelay}
               useSessionAccess={useSessionAccess}
               drag={{
                 start: () => {
