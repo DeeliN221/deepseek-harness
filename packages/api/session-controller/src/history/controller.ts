@@ -131,10 +131,21 @@ export class HistoryController {
           const cached = this.ctx.get('sessionProjectionCache')?.cachedSnapshot(stored.header)
           return { kind: 'migration-required', values: { ...cached?.values } as SessionProjectionValues }
         }
-        return await this.usingObservation({ sessionId: request.sessionId, projection: true }, signal, observation => ({
-          kind: 'sequenced' as const,
-          ...projections(observation),
-        }))
+        return await this.usingObservation({ sessionId, projection: true }, signal, async (observation) => {
+          const result = projections(observation)
+          if (stored?.formatStatus === 'current' && stored.revision === observation.revision
+            && observation.source === 'prepared' && observation.persistedEventCount !== undefined
+            && result.values.sessionListMetadata?.relayFromSessionId !== undefined) {
+            try {
+              await this.ctx.get('sessionProjectionCache')?.refreshColdProjection(
+                observation.data, observation.persistedEventCount, 'sessionListMetadata',
+              )
+            } catch (error) {
+              this.ctx.logger.warn(`session projection cache: relay refresh for "${sessionId}" failed: ${String(error)}`)
+            }
+          }
+          return { kind: 'sequenced' as const, ...result }
+        })
       }
     } catch (error: unknown) {
       const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined

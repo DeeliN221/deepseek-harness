@@ -634,9 +634,20 @@ export class SessionProjectionRegistry extends Service {
    * @returns one row per registered key, plus one per released key with a cell for this Session.
    */
   checkpoint(session: Session): ProjectionCheckpoint {
+    return this.checkpointData(session.readonlyView())
+  }
+
+  /**
+   * Capture detached checkpoints for selected units over prepared or live Session data.
+   * @param view - Session data to checkpoint.
+   * @param keys - optional projection keys to capture.
+   * @returns the selected checkpoint rows.
+   */
+  checkpointData(view: ReadonlySessionData, keys?: ProjectionKeySelection): ProjectionCheckpoint {
     const rows: ProjectionCheckpoint = {}
-    const view = session.readonlyView()
+    const selected = selectedKeys(keys)
     for (const registration of this.registrations.values()) {
+      if (selected !== undefined && !selected.has(registration.def.key)) continue
       const cell = registration.refs === 0
         ? registration.cells.get(view)
         : this.cellFor(registration, view)

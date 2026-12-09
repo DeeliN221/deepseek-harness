@@ -21,6 +21,7 @@ import { buildForkSeed, SESSION_FORMAT_VERSION, type SessionId, SessionLogOffset
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import type { Session, SessionEvent, SessionHeader, UserMessage } from '@deepseek-ai/dsh-session'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import type { SessionPersistenceRevision } from '@deepseek-ai/dsh-session-persistence'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import type { SessionProjectionSummaryExcluded } from '@deepseek-ai/dsh-session-projection/types'
@@ -50,6 +51,12 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionMap {
     'test/last-user': { text: string } | null
     'test/summary-excluded': SessionProjectionSummaryExcluded<number>
+  }
+}
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    handoff: { kind: 'handoff'; form: 'digest' }
   }
 }
 
@@ -647,6 +654,53 @@ describe('session.list projections column', () => {
       expect(row?.projections?.values.sessionListMetadata).toMatchObject({ blank: false })
       expect('test/private-prompt' in (row?.projections?.values ?? {})).toBe(false)
       expect(JSON.stringify(row)).not.toContain(secret)
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it.each(['durable', 'repaired'] as const)('refreshes cold relay list metadata only at a durable cut (%s)', async (kind) => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-relay-projcache-'))
+    const ctx = new Context()
+    try {
+      await ctx.plugin(Storage)
+      await ctx.plugin(StorageJson, { root })
+      await ctx.plugin(StorageDomain, { backend: 'json' })
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(PersistedSessionDataService)
+      await ctx.plugin(SessionProjectionRegistry)
+      await ctx.plugin(AgentRegistry)
+      await ctx.plugin(SessionProjectionCache, { writeEveryEvents: 100, writeIntervalMs: 60_000 })
+      const gateway = await remote(ctx)
+      const id = brandString<SessionId>(`cold-relay-${kind}`)
+      const source = brandString<SessionId>('session-source-acp')
+      const header: SessionHeader = { version: SESSION_FORMAT_VERSION, id, createdAt: 5, isSeeded: false, cwd: '/workspace' }
+      const events: SessionEvent[] = [{
+        type: 'agent/inbox/spliced', seq: SessionSeq(0), time: 6,
+        data: { target: 'next-step', start: 0, inserted: [createUserMessage({
+          source: { kind: 'handoff', form: 'digest' },
+          content: [{ type: 'text', text: `【会话续跑交接摘要】当前会话已切回原生模型。以下是来源 ACP 会话的交接信息。\n- 来源会话：${source}；可见消息 1 条 / 4 字符` }],
+        })] },
+      }]
+      if (kind === 'repaired') events.push({ type: 'turn/start', seq: SessionSeq(1), time: 7, data: { turn: 1 } })
+      ctx.provide('sessionPersistence', testSessionPersistence(ctx, {
+        list: async () => [header],
+        stat: async () => ({ header, formatStatus: 'current', revision: brandString<SessionPersistenceRevision>(`test:${id}`) }),
+        inspect: async () => ({ meta: header, events }),
+      }) as never)
+
+      expect(ctx.sessionProjectionCache.cachedSnapshot(header)).toBeUndefined()
+      const response = await gateway.projections({ sessionId: id })
+      expect(response).toMatchObject({
+        ok: true, value: { kind: 'sequenced', values: { sessionListMetadata: { relayFromSessionId: source, relayAt: 6 } } },
+      })
+      expect(ctx.sessions.get(id)).toBeUndefined()
+      const cached = ctx.sessionProjectionCache.cachedSnapshot(header)
+      if (kind === 'repaired') expect(cached).toBeUndefined()
+      else expect(cached).toEqual({
+        asOfSeq: 0, values: { sessionListMetadata: { blank: true, lastPromptAt: null, relayFromSessionId: source, relayAt: 6 } },
+      })
     } finally {
       await ctx.fiber.dispose()
       await rm(root, { recursive: true, force: true })

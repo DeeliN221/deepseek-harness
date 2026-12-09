@@ -274,6 +274,31 @@ export class SessionProjectionCache extends Service {
   }
 
   /**
+   * Refresh one missing or older projection row from an exact stored Session cut.
+   * The caller establishes the current storage format and the exact durable event count.
+   * @param data - prepared Session data from the observed storage revision.
+   * @param persistedEventCount - exact durable prefix length, excluding in-memory repairs.
+   * @param key - projection whose checkpoint can be refreshed independently.
+   * @returns when the cache write completes, if the row needed refresh.
+   */
+  async refreshColdProjection(
+    data: ReadonlySessionData,
+    persistedEventCount: SessionLogOffset,
+    key: Extract<keyof SessionProjectionMap, string>,
+  ): Promise<void> {
+    const { header, inheritedEventCount } = data
+    if (data.seq !== persistedEventCount || this.ctx.sessions.get(header.id) !== undefined) return
+    const identity = identityOf(header, inheritedEventCount)
+    const rows = this.recordFor(header.id, identity)?.rows ?? {}
+    const previous = rows[key]
+    const row = this.ctx.sessionProjections.checkpointData(data, [key])[key]
+    if (row === undefined || row.seq !== persistedEventCount - 1) return
+    if (previous !== undefined && (previous.ver > row.ver || previous.seq > row.seq
+      || (previous.ver === row.ver && previous.seq === row.seq))) return
+    await this.put(header.id, identity, { ...rows, [key]: row })
+  }
+
+  /**
    * Cold-read one session's projections from its complete log. Each unit is
    * seeded from the identity-checked cached rows — the registry skips `apply`
    * for the already-folded prefix (events at or below the row's `seq`) — and
