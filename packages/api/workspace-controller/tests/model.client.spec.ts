@@ -519,13 +519,14 @@ describe('ClientWorkspaceModel', () => {
     expect(model.getSnapshot().pinnedSessionIds).toEqual(['first', 'second'])
   })
 
-  it('mirrors the Host pin drop locally when an archive echo lands', async () => {
+  it('drops pins for every session in the archive reply', async () => {
     const remote = new FakeWorkspaceRemote()
     const model = modelFor(remote)
-    baseline(model, [], [], [sid('pinned'), sid('kept')])
+    baseline(model, [], [], [sid('pinned'), sid('child'), sid('kept')])
+    remote.onArchiveSession = () => Promise.resolve(remoteOk({ archivedSessionIds: [sid('pinned'), sid('child')] }))
 
     await expect(model.archiveSession(sid('pinned'))).resolves.toMatchObject({ ok: true })
-    expect(model.getSnapshot().archivedSessionIds).toEqual(['pinned'])
+    expect(model.getSnapshot().archivedSessionIds).toEqual(['pinned', 'child'])
     expect(model.getSnapshot().pinnedSessionIds).toEqual(['kept'])
   })
 

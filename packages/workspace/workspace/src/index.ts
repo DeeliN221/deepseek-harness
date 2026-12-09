@@ -449,18 +449,14 @@ export class WorkspaceRegistry extends Service {
   }
 
   /**
-   * Archive one session durably. The session must exist (live or in session
-   * persistence); its workspace accounting — or lack of one — is irrelevant.
-   * Without `stopActivity` the session must also be inactive: the
-   * `workspace/session-activity` waterfall is asked once, and any reported
-   * activity rejects with {@link WorkspaceActiveSessionError} before anything
-   * is written. With `stopActivity` the archive is written without an
-   * activity check, and the `workspace/session-stop` providers are then asked
-   * to stop the session's work: the durable archive set is what a provider's
-   * `agent/pre-step` gate reads, so every wake the stops induce is already
-   * blocked. Archiving drops the session's pin in the same durable write
-   * (pinning and archival are mutually exclusive). An already archived id
-   * resolves without writing, asking, or stopping.
+   * Archive a live or persisted Session. A source conversation is archived
+   * together with its task descendants. Selecting a task child archives only
+   * that Session. Workspace accounting is independent of the archive.
+   * Without `stopActivity`, any activity among the candidates rejects with
+   * {@link WorkspaceActiveSessionError} before anything is written. With
+   * `stopActivity`, the archive is written before the stop events so the
+   * `agent/pre-step` gate blocks any wake they induce. The same write drops
+   * the candidates' pins. An already archived target resolves immediately.
    * @param sessionId - The session to archive.
    * @param options - Whether running work is stopped instead of refusing.
    * @returns resolution after durability, any stop requests, and follow-up admission.
@@ -469,24 +465,29 @@ export class WorkspaceRegistry extends Service {
     return this.enqueueOperation(async () => {
       // The chain slot serializes against every other registry write, so this
       // check-then-write pair cannot interleave with another archive.
-      if (this.requireState().archivedSessionIds.includes(sessionId)) return
-      if (!(await this.sessionKnown(sessionId))) {
-        throw new WorkspaceUnknownSessionError(sessionId, 'archive')
-      }
+      const state = this.requireState()
+      const archived = new Set(state.archivedSessionIds)
+      if (archived.has(sessionId)) return
+      const candidates = (await this.sessionArchiveFamily(sessionId)).filter(id => !archived.has(id))
       if (options.stopActivity !== true) {
-        const activity = await this.ctx.waterfall(
-          'workspace/session-activity', { sessionId }, () => Promise.resolve([]),
-        )
+        const activity: SessionActivity[] = []
+        for (const id of candidates) {
+          activity.push(...await this.ctx.waterfall(
+            'workspace/session-activity', { sessionId: id }, () => Promise.resolve([]),
+          ))
+        }
         if (activity.length > 0) throw new WorkspaceActiveSessionError(sessionId, activity)
       }
-      const state = this.requireState()
+      const added = new Set(candidates)
       await this.setState({
         ...state,
-        archivedSessionIds: [...state.archivedSessionIds, sessionId],
-        pinnedSessionIds: state.pinnedSessionIds.filter(id => id !== sessionId),
+        archivedSessionIds: [...state.archivedSessionIds, ...candidates],
+        pinnedSessionIds: state.pinnedSessionIds.filter(id => !added.has(id)),
       })
-      if (options.stopActivity === true) await this.stopSessionActivity(sessionId)
-      await this.admitArchiveFollowUp(sessionId)
+      if (options.stopActivity === true) {
+        await Promise.all(candidates.map(id => this.stopSessionActivity(id)))
+      }
+      await Promise.all(candidates.map(id => this.admitArchiveFollowUp(id)))
     })
   }
 
@@ -621,6 +622,32 @@ export class WorkspaceRegistry extends Service {
     if (this.headers.has(id)) return true
     await this.indexHeaders(await this.listStoredHeaders())
     return this.headers.has(id)
+  }
+
+  /** Resolve the archive target and its task lineage from stored and live headers. */
+  private async sessionArchiveFamily(sessionId: SessionId): Promise<readonly SessionId[]> {
+    const sessions = this.ctx.get('sessions')
+    const known = sessions?.get(sessionId)?.header ?? this.headers.get(sessionId)
+    if (known?.origin === 'task' && known.parentSession !== undefined) return [sessionId]
+
+    const headers = new Map((await this.listStoredHeaders()).map(header => [header.id, header]))
+    for (const session of sessions?.list() ?? []) headers.set(session.id, session.header)
+    const target = headers.get(sessionId) ?? known
+    if (target === undefined) throw new WorkspaceUnknownSessionError(sessionId, 'archive')
+    if (target.origin === 'task' && target.parentSession !== undefined) return [sessionId]
+
+    const children = new Map<SessionId, SessionId[]>()
+    for (const header of headers.values()) {
+      if (header.origin !== 'task' || header.parentSession === undefined) continue
+      const siblings = children.get(header.parentSession)
+      if (siblings === undefined) children.set(header.parentSession, [header.id])
+      else siblings.push(header.id)
+    }
+    const family = new Set([sessionId])
+    for (const id of family) {
+      for (const child of children.get(id) ?? []) family.add(child)
+    }
+    return [...family]
   }
 
   /** Dispatch `workspace/session-archived` for a newly archived Session; a listener failure is logged without undoing archival. */
