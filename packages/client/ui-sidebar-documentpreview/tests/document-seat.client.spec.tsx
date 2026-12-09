@@ -16,6 +16,7 @@ import type { DocumentPreviewProps } from '../src/client/document/contract.ts'
 import type { DocumentLoadMode } from '../src/client/document/registry.ts'
 import type { WorkspaceFilesReadRemote } from '../src/client/rpc.ts'
 import { PLAIN_BODY_ID } from '../src/client/text/index.ts'
+import * as markdownPrint from '../src/client/markdown/print.ts'
 
 const SESSION = 'documents' as SessionId
 const SHORTCUT_CATALOG: readonly never[] = []
@@ -140,6 +141,25 @@ describe('document extension seat', () => {
     fireEvent.scroll(body, { target: { scrollTop: 100 } })
     await waitFor(() => { expect(h.view.container.querySelectorAll('[data-textpreview-line]')).toHaveLength(3) })
     expect(h.read.mock.calls.map(([_sessionId, _path, range]) => range.offset)).toEqual([1, 3])
+  })
+
+  it('reads all Markdown pages before handing the rendered document to the print dialog', async () => {
+    const h = await boot()
+    const print = vi.spyOn(markdownPrint, 'printMarkdown').mockResolvedValue('printed')
+    try {
+      h.open('notes.md')
+      const exportPdf = await screen.findByRole('button', { name: 'Export PDF' })
+      expect(h.read).toHaveBeenCalledOnce()
+      fireEvent.click(exportPdf)
+      await waitFor(() => { expect(print).toHaveBeenCalledOnce() })
+      expect(h.read.mock.calls.map(([_sessionId, _path, range]) => range.offset)).toEqual([1, 3])
+      const [document, title] = print.mock.calls[0]!
+      expect(document.textContent).toContain('third')
+      expect(title).toBe('notes')
+      await screen.findByRole('button', { name: 'Export PDF' })
+    } finally {
+      print.mockRestore()
+    }
   })
 
   it('defaults to an extension, switches implementations without changing tabs, and restores a builtin on removal', async () => {

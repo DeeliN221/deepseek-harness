@@ -47,6 +47,8 @@ A tab uses the Session address built by `fileAddressFor`, carrying an absolute p
 
 After all text pages load, Markdown images use the authenticated `/api/file` route for absolute file paths and paths relative to the source document's directory. Relative images wait for the Host's absolute document path. URL escapes are decoded once; query and fragment suffixes are excluded from the filename. HTTP(S) images retain their authored URLs, and failed image loads show alt text. Local images require an HTTP(S) application base URL; image files are not added to automatic-refresh dependencies.
 
+In a Markdown file preview, choose **Export PDF**, then **Save as PDF** in the print dialog. Export reads the remaining pages and waits for Mermaid and PlantUML diagrams. The browser prints both as vector graphics. PlantUML requires the PlantUML plugin in the current profile. If a diagram fails, check its preview before retrying.
+
 <a id="how-it-reads"></a>
 ## How it reads
 

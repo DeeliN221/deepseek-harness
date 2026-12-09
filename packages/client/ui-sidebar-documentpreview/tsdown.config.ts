@@ -5,8 +5,15 @@ import { Rolldown, type UserConfig } from 'tsdown'
 import { clientBundle } from '../tsdown.client.ts'
 
 const bundle = clientBundle(import.meta.dirname, ['lib/types/index.js'], {
-  clientBanner: fileName => fileName.endsWith('client.pdf.js') ? pdfLicenseBanner()
-    : fileName.endsWith('client.excel.js') ? excelLicenseBanner() : undefined,
+  clientBanner(fileName) {
+    if (fileName.endsWith('client.pdf.js')) return pdfLicenseBanner()
+    if (fileName.endsWith('client.excel.js')) return excelLicenseBanner()
+    if (fileName.endsWith('client.mermaid.js')) {
+      const root = dirname(require.resolve('mermaid/package.json'))
+      const license = readFileSync(join(root, 'LICENSE'), 'utf8').trimEnd()
+      return ['//! Bundled Mermaid license notice', ...license.split('\n').map(line => `// ${line}`)].join('\n')
+    }
+  },
 })
 const require = createRequire(import.meta.url)
 const workerSpecifier = 'pdfjs-dist/build/pdf.worker.min.mjs?raw'

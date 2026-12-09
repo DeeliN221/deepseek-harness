@@ -24,6 +24,35 @@
   display: none;
 }
 
+.document .diagram {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 12px auto;
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.exportControl {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.exportError {
+  position: absolute;
+  z-index: 1;
+  inset: 100% 0 auto auto;
+  width: max-content;
+  max-width: min(220px, 65vw);
+  padding: 6px 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-1);
+  font: var(--dsw-font-markdown-small);
+  white-space: normal;
+}
+
 .frontmatterSource {
   margin: 0;
   font-family: var(--ds-font-family-code);

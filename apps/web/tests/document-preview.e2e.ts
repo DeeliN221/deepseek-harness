@@ -6,14 +6,14 @@ import { delimiter, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Locator, Page } from 'playwright'
 import { chromium } from 'playwright'
-import { afterAll, beforeAll, describe, expect, it, onTestFailed, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFailed, onTestFinished, vi } from 'vitest'
 import { createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import { realOfficeBytes } from './office-fixture.ts'
 import { excelFixture, excelFreezeFixture, excelHtmlFixture, excelHtmlText, meetingMinutesFixture } from '../../../packages/client/ui-sidebar-documentpreview/tests/excel-fixture.ts'
 import { excelDrawingFixture } from '../../../packages/client/ui-sidebar-documentpreview/tests/excel-drawing-fixture.ts'
 import { xlsFixture } from '../../../packages/client/ui-sidebar-documentpreview/tests/xls-fixture.ts'
 import { pdfFixture, selectionPdfFixture } from '../../../packages/client/ui-sidebar-documentpreview/tests/pdf-fixture.ts'
-import { assertFixtureInventory, compareOrRefreshGolden, launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold } from './scaffold.ts'
+import { assertFixtureInventory, compareOrRefreshGolden, launchWebScaffold, seedSession, watchConsole, webSnapshotMode, type WebScaffold } from './scaffold.ts'
 import { openSettings, connectFreshWorkspace, connectFreshWorkspaceZh, newEnglishPage, saveFailureShot, scrollIntoView } from './support.ts'
 
 const FIXTURE = fileURLToPath(new URL('../../../snapshots/web/lifecycle-chrome/session.v3.jsonl', import.meta.url))
@@ -1599,6 +1599,67 @@ else process.exit(1);
     expect(tripwire.pageErrors).toEqual([])
   })
 })
+
+it('exports the complete Markdown preview with a vector Mermaid image', async () => {
+  const priorRoster = process.env.DSH_CLIENT_DEFERRED
+  vi.stubEnv('DSH_CLIENT_DEFERRED', [priorRoster, '-@deepseek-ai/dsh-client-ui-sidebar-documentpreview'].filter(Boolean).join(' '))
+  let scaffold: WebScaffold
+  try {
+    scaffold = await launchWebScaffold({ extraOverlayPath: PAGING_PATCH })
+  } finally {
+    vi.unstubAllEnvs()
+  }
+  onTestFinished(() => scaffold.close())
+  const seed = new URL('../../../snapshots/web/markdown-file-links/session.v3.jsonl', import.meta.url)
+  const log = (await readFile(seed, 'utf8')).replaceAll('[src/example.txt:24–30](src/example.txt#L24-L30)', '[Open export]({{cwd}}/export.md)')
+  await seedSession(scaffold, log, 'markdown-export')
+  await writeFile(join(scaffold.workspaceCwd, 'export.md'), [
+    '# Export example', '',
+    ...Array.from({ length: PAGE_LINES }, (_, index) => `Paragraph ${index + 1}`),
+    '', '# Markdown tail', '', '```mermaid', 'flowchart LR', 'A[Review] --> B[Approve]', '```',
+  ].join('\n'))
+  const browser = await chromium.launch()
+  onTestFinished(() => browser.close())
+  const page = await newEnglishPage(browser)
+  onTestFailed(() => saveFailureShot(page, 'markdown-export'))
+  await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+  await page.locator('[role="treeitem"]').first().click()
+  await page.locator('[role="treeitem"]').nth(1).click()
+  await page.getByRole('button', { name: 'Open export', exact: true }).click()
+  const preview = page.locator('[data-textpreview-url]')
+  await preview.getByRole('heading', { name: 'Export example' }).waitFor()
+  expect(await preview.getByRole('heading', { name: 'Markdown tail' }).count()).toBe(0)
+  const exportPdf = preview.getByRole('button', { name: 'Export PDF' })
+  await page.evaluate(() => {
+    // Capture the print document without opening the operating system dialog.
+    const observer = new MutationObserver(() => {
+      const frame = document.querySelector<HTMLIFrameElement>('[data-markdown-print]')
+      if (frame === null) return
+      const printView = frame.contentWindow
+      if (printView === null) return
+      observer.disconnect()
+      printView.print = () => {
+        const source = frame.contentDocument?.body
+        const svg = source?.querySelector<HTMLImageElement>('[data-document-mermaid="ready"]')
+        const result = document.createElement('output')
+        result.dataset.exportedSvg = String(svg?.src.startsWith('data:image/svg+xml,') && svg.naturalWidth > 0)
+        result.textContent = source?.querySelector('h1:last-of-type')?.textContent ?? ''
+        document.body.append(result)
+        printView.dispatchEvent(new Event('afterprint'))
+      }
+    })
+    observer.observe(document.body, { childList: true })
+  })
+  await exportPdf.click()
+  const exported = page.locator('output[data-exported-svg="true"]')
+  await exported.waitFor({ state: 'attached', timeout: 20_000 })
+  const printedTail = await exported.textContent()
+  expect(printedTail).toBe('Markdown tail')
+  await exported.evaluate(element => element.remove())
+  await exportPdf.waitFor()
+  expect(await page.locator('[data-markdown-print]').count()).toBe(0)
+  await successShot(page, 'markdown-export')
+}, 120_000)
 
 describe.skipIf(MODE === 'record')('web e2e: Host Office preview', () => {
   let scaffold: WebScaffold
