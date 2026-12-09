@@ -256,8 +256,8 @@ export function pinCurrentBlank(
 export type ArchivedFilter = 'default' | 'show' | 'only'
 
 /**
- * Ordinary sessions are visible; among blank sessions, only the current one
- * is visible. Subagent children use their parent header catalog, and side
+ * Ordinary sessions are visible; blank placeholders require selection, while
+ * an explicit model-switch segment remains visible until archived. Subagent children use their parent header catalog, and side
  * conversations open from their source Session's right Sidebar; archived
  * sessions follow the archived filter, while their accounting slots remain
  * either way so unarchiving restores position.
@@ -269,7 +269,8 @@ function sessionVisible(
   archivedFilter: ArchivedFilter,
 ): boolean {
   if (session.origin === 'subagent' || session.origin === 'side') return false
-  if (session.blank && session.id !== current) return false
+  const isRelay = session.projectionValues?.sessionListMetadata?.relayFromSessionId !== undefined
+  if (session.blank && session.id !== current && !isRelay) return false
   switch (archivedFilter) {
     case 'default':
       return !archived.has(session.id)
@@ -306,7 +307,7 @@ function sectionMembers(
   const leading: SessionSummary[] = []
   const rest: SessionSummary[] = []
   for (const member of members) {
-    if (member.blank) placeholders.push(member)
+    if (member.blank && member.projectionValues?.sessionListMetadata?.relayFromSessionId === undefined) placeholders.push(member)
     else if (!archived.has(member.id) && pinned.has(member.id)) leading.push(member)
     else rest.push(member)
   }
