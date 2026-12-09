@@ -3151,7 +3151,7 @@ describe('model switch conversations', () => {
     const model = (provider: string, model: string, displayName: string, previous?: string) => ({
       modelSelection: { next: { provider, model, displayName }, lastUsed: null },
       ...(previous === undefined ? {} : {
-        sessionListMetadata: { blank: false, relayFromSessionId: sid(previous) },
+        sessionListMetadata: { blank: false, lastPromptAt: null, relayFromSessionId: sid(previous) },
       }),
     })
     const b = mount({
