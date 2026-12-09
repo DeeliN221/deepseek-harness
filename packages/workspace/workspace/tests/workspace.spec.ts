@@ -1144,6 +1144,55 @@ describe('registry-global session archive', () => {
     expect(result.registry.archivedSessionIds).toEqual(['gone', 'kept'])
   })
 
+  it('archives only a selected task child, then archives the remaining task tree with its source', async () => {
+    const source = header('source')
+    const child = { ...header('child'), origin: 'task' as const, parentSession: source.id }
+    const grandchild = { ...header('grandchild'), origin: 'task' as const, parentSession: child.id }
+    const sibling = { ...header('sibling'), origin: 'task' as const, parentSession: source.id }
+    const late = { ...header('late'), origin: 'task' as const, parentSession: sibling.id }
+    const side = { ...header('side'), origin: 'side' as const, parentSession: source.id }
+    const result = await harness({ sessions: [source, child, grandchild, side], liveSessions: [sibling] })
+    await result.registry.archiveSession(child.id)
+    expect(result.registry.archivedSessionIds).toEqual([child.id])
+
+    result.setSessions([source, child, grandchild, side, late])
+    await result.registry.pinSession(sibling.id)
+    const followed: SessionId[] = []
+    result.ctx.on('workspace/session-archived', ({ sessionId }) => { followed.push(sessionId) })
+    result.changes.length = 0
+    await result.registry.archiveSession(source.id)
+    const expected = [child.id, source.id, sibling.id, grandchild.id, late.id]
+    expect(storedState(result.pool).archivedSessionIds).toEqual(expected)
+    expect(result.registry.archivedSessionIds).toEqual(expected)
+    expect(result.registry.pinnedSessionIds).toEqual([])
+    expect(result.changes.filter(change => change.table === '')).toHaveLength(1)
+    expect(followed).toEqual([source.id, sibling.id, grandchild.id, late.id])
+  })
+
+  it('requires stop confirmation for active task children before archiving the source', async () => {
+    const source = header('source')
+    const child = { ...header('child'), origin: 'task' as const, parentSession: source.id }
+    const result = await harness({ sessions: [source, child] })
+    result.ctx.on('workspace/session-activity', async ({ sessionId }, next) => {
+      const rest = await next()
+      return sessionId === child.id ? [{ kind: 'probe' }, ...rest] : rest
+    })
+    await expect(result.registry.archiveSession(source.id)).rejects.toMatchObject({
+      name: 'WorkspaceActiveSessionError',
+      sessionId: source.id,
+      activity: [{ kind: 'probe' }],
+    })
+    expect(storedState(result.pool).archivedSessionIds).toEqual([])
+
+    const stopped: SessionId[] = []
+    result.ctx.on('workspace/session-stop', ({ sessionId }) => {
+      expect(result.registry.archivedSessionIds).toEqual([source.id, child.id])
+      stopped.push(sessionId)
+    })
+    await result.registry.archiveSession(source.id, { stopActivity: true })
+    expect(stopped).toEqual([source.id, child.id])
+  })
+
   it('accepts unaccounted and live sessions but rejects unknown ids without writing', async () => {
     const dir = await makeDir('archive-strays')
     const live = await makeDir('archive-live')

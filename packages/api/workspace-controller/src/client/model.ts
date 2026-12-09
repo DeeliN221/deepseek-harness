@@ -201,9 +201,9 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
     })
     if (result.ok && requestSeq === this.archiveRequestSeq) {
       this.installArchived(result.value.archivedSessionIds)
-      // The Host drops an archived session's pin in the same durable write;
-      // mirror that locally so no frame shows the row both archived and pinned.
-      this.installPinned(this.pinnedSessionIds.filter(id => id !== sessionId))
+      // The Host also drops pins for task descendants archived with their source.
+      const archived = new Set(result.value.archivedSessionIds)
+      this.installPinned(this.pinnedSessionIds.filter(id => !archived.has(id)))
     }
     return result
   }
