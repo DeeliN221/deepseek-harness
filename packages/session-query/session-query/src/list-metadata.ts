@@ -7,9 +7,8 @@ import { z } from 'zod'
 import type { SessionListMetadata } from './types.ts'
 
 const sessionIdSchema = z.string().min(1).transform(SessionId)
-const sessionListMetadataSchema = z.object({
-  blank: z.boolean(),
-  lastPromptAt: z.number().nullable(),
+const originalMetadataSchema = z.object({ blank: z.boolean(), lastPromptAt: z.number().nullable() })
+const sessionListMetadataSchema = originalMetadataSchema.extend({
   relayFromSessionId: sessionIdSchema.exactOptional(),
   relayAt: z.number().exactOptional(),
 }) satisfies z.ZodType<SessionListMetadata>
@@ -110,6 +109,10 @@ export const sessionListMetadataDefinition = {
     startedOwnTurn: false,
   }),
   apply: applySessionListMetadata,
-  wire: { viewSchema: sessionListMetadataSchema, view: state => state.metadata },
+  wire: {
+    viewSchema: sessionListMetadataSchema,
+    view: state => state.metadata,
+    previousViews: { 1: originalMetadataSchema },
+  },
   stateVersion: 2,
 } satisfies ProjectionDefinition<'sessionListMetadata', State>

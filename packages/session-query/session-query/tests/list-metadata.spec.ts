@@ -91,9 +91,11 @@ describe('Session-list metadata', () => {
     expect(updates).toEqual([metadata])
     expect(ctx.sessionQuery.getListMetadata(session)).toEqual(metadata)
 
+    const v1 = { sessionListMetadata: { ver: 1, seq: queued.seq, val: { blank: true, lastPromptAt: null } } }
+    expect(ctx.sessionProjections.viewCheckpoint(v1, ['sessionListMetadata']).sessionListMetadata)
+      .toEqual({ blank: true, lastPromptAt: null })
     const { snapshot, checkpoint } = ctx.sessionProjections.restore(
-      { sessionListMetadata: { ver: 1, seq: queued.seq, val: { blank: true, lastPromptAt: null } } },
-      session.snapshotEvents(), SessionLogOffset(0), session.header, session.inheritedEventCount,
+      v1, session.snapshotEvents(), SessionLogOffset(0), session.header, session.inheritedEventCount,
     )
     expect(snapshot.values.sessionListMetadata).toEqual(metadata)
     expect(ctx.sessionProjections.viewCheckpoint(checkpoint, ['sessionListMetadata']).sessionListMetadata).toEqual(metadata)

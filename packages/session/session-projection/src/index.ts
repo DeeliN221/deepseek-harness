@@ -115,6 +115,8 @@ export interface ProjectionDefinition<K extends string, S> {
      * @returns the whole current value for this unit's key.
      */
     view(state: NoInfer<S>): SessionProjectionViewValue<SessionProjectionMap[K]>
+    /** Optional schemas that decode an older stored state directly into a listing hint. Rows decoded this way never seed a fold. */
+    previousViews?: Readonly<Partial<Record<number, ZodType<SessionProjectionViewValue<SessionProjectionMap[K]>>>>>
     /**
      * Whether a Session summary carries this unit; omitted means `true`.
      * Declare `false` on a key whose map entry carries the
@@ -220,6 +222,7 @@ interface ErasedDefinition {
   wire: {
     viewSchema: { parse(value: unknown): unknown }
     view(state: unknown): unknown
+    previousViews?: Readonly<Partial<Record<number, ZodType>>>
     /** Whether a Session summary carries this unit (false when the unit declared `summary: false`). */
     summary: boolean
   } | undefined
@@ -393,6 +396,7 @@ export class SessionProjectionRegistry extends Service {
     const wire = definition.wire as {
       viewSchema: ZodType
       view(state: S): unknown
+      previousViews?: Readonly<Partial<Record<number, ZodType>>>
       summary?: boolean
     } | undefined
     const erased: ErasedDefinition = {
@@ -406,7 +410,12 @@ export class SessionProjectionRegistry extends Service {
       // into the erased unit, where the key set reads it.
       wire: wire === undefined
         ? undefined
-        : { viewSchema: wire.viewSchema, view: state => wire.view(state as S), summary: wire.summary !== false },
+        : {
+          viewSchema: wire.viewSchema,
+          view: state => wire.view(state as S),
+          ...wire.previousViews === undefined ? {} : { previousViews: wire.previousViews },
+          summary: wire.summary !== false,
+        },
       stateVersion: definition.stateVersion,
     }
     if (!Number.isSafeInteger(definition.stateVersion) || definition.stateVersion < 0) {
@@ -672,11 +681,9 @@ export class SessionProjectionRegistry extends Service {
 
   /**
    * View a checkpoint's rows without any log read: for every registered
-   * client-visible unit whose row's `ver` matches, serve the schema-validated
-   * `view` of the schema-validated stored state; mismatched, malformed, or absent rows leave their key
-   * absent (a cold or listing consumer treats it as not-yet-available and a
-   * fuller read path refolds it). The zero-I/O rung of the read ladder —
-   * values are as stale as their rows, never wrong.
+   * client-visible unit whose row's version matches, serve the schema-validated
+   * view of the stored state. A unit can also decode an older row directly into
+   * a listing hint. Other missing, malformed, or incompatible rows are omitted.
    * @param checkpoint - persisted rows for one session (possibly stale or empty).
    * @param keys - optional wire keys to view.
    * @returns whole values per key with a usable row; empty when none.
@@ -693,7 +700,14 @@ export class SessionProjectionRegistry extends Service {
       if (def.wire === undefined) continue
       if (selected !== undefined && !selected.has(def.key)) continue
       const row = checkpoint[def.key]
-      if (row === undefined || row.ver !== def.stateVersion) continue
+      if (row === undefined) continue
+      if (row.ver !== def.stateVersion) {
+        if (row.ver < def.stateVersion) {
+          const previous = def.wire.previousViews?.[row.ver]?.safeParse(row.val)
+          if (previous?.success) values[def.key] = def.wire.viewSchema.parse(previous.data)
+        }
+        continue
+      }
       let state: unknown
       try {
         state = def.stateSchema.parse(row.val)
