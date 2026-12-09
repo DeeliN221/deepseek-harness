@@ -103,7 +103,7 @@ export abstract class SessionQueryEngine extends Service {
   static inject = ['sessions', 'sessionProjections']
 
   private readonly _readWindowMax: number
-  private _listMetadata!: ProjectionHandle<SessionListMetadata>
+  private _listMetadata!: ProjectionHandle<Parameters<typeof sessionListMetadataDefinition.apply>[0]>
   private readonly _corpus: SessionCorpus
   private readonly _observations: SessionObservationReader
 
@@ -144,10 +144,10 @@ export abstract class SessionQueryEngine extends Service {
   /**
    * Read the metadata that summarizes one live or prepared Session in a Session list.
    * @param session - live or prepared Session to summarize.
-   * @returns whether the Session has no turn, and its latest human-authored prompt time.
+   * @returns blankness, latest human-authored prompt time, and any recorded model relay.
    */
   getListMetadata(session: Session): SessionListMetadata {
-    return this._listMetadata.stateOf(session)
+    return this._listMetadata.stateOf(session).metadata
   }
 
   /**

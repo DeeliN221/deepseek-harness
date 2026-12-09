@@ -110,7 +110,7 @@ kind: "package-reference"
 <a id="session-list-metadata"></a>
 ### Session 列表元数据
 
-服务启动时注册记录 Session 空白状态与最近人工提示词时间的 `sessionListMetadata` 投影，释放服务时移除该注册；因此服务依赖 `sessionProjections`。`getListMetadata(session)` 同步读取实时或已准备 Session 的该投影。Session API 与可选的[列表工具](../tool-session-list/README.zh.md)通过 `ctx.sessionQuery` 读取。
+服务启动时注册 `sessionListMetadata` 投影，释放服务时移除该注册。投影记录 Session 空白状态、最近一条人工提示词的时间，以及模型切换的直接来源会话 (`relayFromSessionId`) 和记录时间 (`relayAt`)。投影识别本 Session 自有的 ACP 切换记录与历史交接证据。`getListMetadata(session)` 同步读取实时或已准备 Session 的这些值。Session API 与可选的[列表工具](../tool-session-list/README.zh.md)通过 `ctx.sessionQuery` 读取该投影。
 
 ### 观察缓存
 

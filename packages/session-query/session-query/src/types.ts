@@ -33,6 +33,10 @@ export interface SessionListMetadata {
   readonly blank: boolean
   /** Latest human-authored prompt time in the folded prefix. */
   readonly lastPromptAt: number | null
+  /** Immediate predecessor of a recorded model relay. */
+  readonly relayFromSessionId?: SessionId
+  /** Timestamp of the event that identifies the model relay. */
+  readonly relayAt?: number
 }
 
 /** Whether an event is current model context, replaced context, or raw-log-only. */
