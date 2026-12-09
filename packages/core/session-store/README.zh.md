@@ -136,7 +136,7 @@ session.deriveMessages()         // the derived model history
 
 ### 写入实验性插件记录
 
-`appendPluginRecord(session, type, data)` 为 `packages/experimental/` 下的包追加一条插件记录；`verify-plugin-record-callers` 检查拒绝本仓库中任何其他生产调用方。本仓库之外的插件同样不得调用它，尽管仓库检查无法检查它们。
+`appendPluginRecord(session, type, data)` 追加一条插件记录。`verify-plugin-record-callers` 将本仓库的生产调用方限制在 `packages/experimental/`。使用可忽略记账记录的仓库外集成（例如 ACP 模型切换元数据）调用 Host 实际 Session 的 `appendPluginRecord(type, data)` 方法，由 Session 自身及其所属存储完成写入。
 
 在所属实验性包的 `src/` 中，通过 `@deepseek-ai/dsh-session/types` 的 `PluginRecordMap` 为每条记录声明描述与显式 payload 类型注解。名称使用 `plugin:<owner>/<record>`，其中 `owner` 是包名去掉前缀后的部分：带旧前缀时去掉 `@deepseek-ai/dsh-experimental-`，否则去掉 `@deepseek-ai/dsh-`；例如 `plugin:pi-extensions/entry`。TypeScript 按声明检查每个名称与 payload；写入方运行时的 JSON 快照拒绝无法无损保留的值。扩展自定义名称或其他动态名称放在已声明记录的 payload 中。
 

@@ -110,7 +110,7 @@ The decision history lives in the [unified service decision](../../../.agents/no
 <a id="session-list-metadata"></a>
 ### Session-list metadata
 
-The service registers the `sessionListMetadata` projection for Session blankness and the latest human-authored prompt time when it starts, and its disposal releases that registration; it therefore requires `sessionProjections`. `getListMetadata(session)` reads the projection synchronously for a live or prepared Session. The Session API and optional [listing tools](../tool-session-list/README.md) read it through `ctx.sessionQuery`.
+The service registers `sessionListMetadata` at startup and releases it on disposal. The projection carries blankness, the latest human-authored prompt time, and any model relay's immediate predecessor (`relayFromSessionId`) and evidence timestamp (`relayAt`). It recognizes owned ACP relay records and historical handoff evidence. `getListMetadata(session)` reads these values synchronously for a live or prepared Session. The Session API and optional [listing tools](../tool-session-list/README.md) read the projection through `ctx.sessionQuery`.
 
 ### Observation cache
 

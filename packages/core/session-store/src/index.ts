@@ -121,9 +121,6 @@ function assertPluginRecordEvent(value: unknown): asserts value is SessionEvent 
   }
 }
 
-/** Module-private access to {@link Session}'s record commit, assigned once by its static block. */
-let commitPluginRecord: (session: Session, type: PluginRecordType, data: unknown) => SessionSeq
-
 /**
  * Append one experimental plugin record: an event marked `ignorable` whose
  * type is declared in {@link PluginRecordMap}, outside {@link SessionEventMap}.
@@ -155,7 +152,7 @@ export function appendPluginRecord<K extends Extract<keyof PluginRecordMap, Plug
   type: K,
   data: NoInfer<PluginRecordMap[K]>,
 ): SessionSeq {
-  return commitPluginRecord(session as Session, type, data)
+  return (session as Session).appendPluginRecord(type, data)
 }
 
 /**
@@ -419,17 +416,17 @@ export class Session implements SessionInterface {
     return events
   }
 
-  static {
-    commitPluginRecord = (session, type, data) => session.#appendRecord(type, data)
-  }
-
   /**
-   * Commit one plugin record; {@link appendPluginRecord} is the only caller.
-   * @param type - record type, checked against the plugin record grammar.
+   * Commit an ignorable plugin record with the store that owns this Session.
+   * The method also works for plugins installed with a separate copy of the Session module.
+   * @param type - declared plugin record type, checked against the plugin record grammar.
    * @param data - JSON payload, snapshotted before it enters the log.
    * @returns the record's sequence number.
    */
-  #appendRecord(type: PluginRecordType, data: unknown): SessionSeq {
+  appendPluginRecord<K extends Extract<keyof PluginRecordMap, PluginRecordType>>(
+    type: K,
+    data: NoInfer<PluginRecordMap[K]>,
+  ): SessionSeq {
     this.publicationEntry()
     const dataSnapshot = snapshotJsonValue(data)
     if (dataSnapshot === undefined) {

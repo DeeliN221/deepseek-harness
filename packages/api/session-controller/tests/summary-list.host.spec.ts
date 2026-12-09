@@ -11,9 +11,9 @@ import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { type SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import SessionStore from '@deepseek-ai/dsh-session-store'
+import SessionStore, { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import type { SessionFollowFrame } from '@deepseek-ai/dsh-api-session-controller/types'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -28,6 +28,12 @@ import {
 } from '@deepseek-ai/dsh-tool-todo'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import { createSessionTestRemote } from './test-remote.ts'
+
+declare module '@deepseek-ai/dsh-session/types' {
+  interface PluginRecordMap {
+    'plugin:acp/relay': { sourceSessionId: SessionId }
+  }
+}
 
 const SUMMARY_EXCLUDED_KEYS = ['turnOutline', 'sessionStats', 'todos', 'imageLimits', 'contextPressure', 'contextBreakdown'] as const
 
@@ -117,6 +123,22 @@ describe('session.list summary payload', () => {
     for (const key of SUMMARY_EXCLUDED_KEYS) expect(served).not.toContain(key)
     // An ordinary wire unit is still there with its value.
     expect(row?.projections?.values.sessionListMetadata).toMatchObject({ blank: false })
+  })
+
+  it('lists relay provenance and existing model labels without opening the target', async () => {
+    const { ctx } = await harness()
+    const { id: sourceSessionId } = await seedSession(ctx)
+    const target = await createLiveSession(ctx, { id: SessionId('summary-relay'), meta: { cwd: '/workspace' } })
+    const model = { provider: 'p', model: 'm' }
+    const seq = appendPluginRecord(target, 'plugin:acp/relay', { sourceSessionId })
+    target.append('model/selection', model)
+    const response = await (await remote(ctx)).list({})
+    if (!response.ok) throw new Error('list failed')
+    const row = response.value.items.find(item => item.sessionId === target.id)
+    expect(row?.projections?.values).toMatchObject({
+      sessionListMetadata: { relayFromSessionId: sourceSessionId, relayAt: target.eventAt(seq)?.time, blank: true },
+      modelSelection: { next: model },
+    })
   })
 
   it('keeps the excluded units on an opened Session\'s follow snapshot', async () => {

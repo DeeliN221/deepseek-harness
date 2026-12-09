@@ -3,13 +3,26 @@
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore from '@deepseek-ai/dsh-session-store'
-import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore, { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
+import { buildForkSeed, SessionId, SessionLogOffset, SessionSeq, type Session } from '@deepseek-ai/dsh-session'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { TestSessionQueryEngine } from './test-service.ts'
+
+declare module '@deepseek-ai/dsh-session/types' {
+  interface PluginRecordMap {
+    'plugin:acp/relay': { sourceSessionId: SessionId }
+    'plugin:acp/session-bound': { sourceSessionId?: SessionId }
+  }
+}
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    handoff: { kind: 'handoff'; form: 'digest' }
+  }
+}
 
 async function setup() {
   const ctx = new Context()
@@ -53,7 +66,79 @@ describe('Session-list metadata', () => {
     const latest = prompt(session)
     expect(read(session)).toEqual({ blank: false, lastPromptAt: latest.time })
     expect(ctx.sessionProjections.snapshot(session).values.sessionListMetadata).toEqual(read(session))
-    expect(ctx.sessionProjections.checkpoint(session).sessionListMetadata?.ver).toBe(1)
+    expect(ctx.sessionProjections.checkpoint(session).sessionListMetadata?.ver).toBe(2)
+  })
+
+  it('publishes a pending legacy digest and replays it from a previous-version checkpoint', async () => {
+    const ctx = await setup()
+    await ctx.plugin(TestSessionQueryEngine)
+    const session = await createLiveSession(ctx, { id: SessionId('api-tail') })
+    const updates: unknown[] = []
+    ctx.sessionProjections.onChanged((_session, key, value) => {
+      if (key === 'sessionListMetadata') updates.push(value)
+    })
+    const source = SessionId('session-source-acp')
+    const queued = session.append('agent/inbox/spliced', {
+      target: 'next-step', start: 0, inserted: [createUserMessage({
+        source: { kind: 'handoff', form: 'digest' },
+        content: [{ type: 'text', text: [
+          '【会话续跑交接摘要】当前会话已切回原生模型。以下是来源 ACP 会话的交接信息。',
+          `- 来源会话：${source}；可见消息 1 条 / 4 字符`,
+        ].join('\n') }],
+      })],
+    })
+    const metadata = { blank: true, lastPromptAt: null, relayFromSessionId: source, relayAt: queued.time }
+    expect(updates).toEqual([metadata])
+    expect(ctx.sessionQuery.getListMetadata(session)).toEqual(metadata)
+
+    const { snapshot, checkpoint } = ctx.sessionProjections.restore(
+      { sessionListMetadata: { ver: 1, seq: queued.seq, val: { blank: true, lastPromptAt: null } } },
+      session.snapshotEvents(), SessionLogOffset(0), session.header, session.inheritedEventCount,
+    )
+    expect(snapshot.values.sessionListMetadata).toEqual(metadata)
+    expect(ctx.sessionProjections.viewCheckpoint(checkpoint, ['sessionListMetadata']).sessionListMetadata).toEqual(metadata)
+  })
+
+  it('uses explicit owned ACP records and excludes inherited records from forks and subagents', async () => {
+    const ctx = await setup()
+    await ctx.plugin(TestSessionQueryEngine)
+    const root = SessionId('api-root')
+    const acp = await createLiveSession(ctx, { id: SessionId('acp-middle') })
+    const recordSeq = appendPluginRecord(acp, 'plugin:acp/session-bound', { sourceSessionId: root })
+    expect(ctx.sessionQuery.getListMetadata(acp)).toMatchObject({ relayFromSessionId: root, relayAt: acp.eventAt(recordSeq)?.time })
+
+    const seed = buildForkSeed(acp.snapshotEvents(), recordSeq)
+    const inheritedEventCount = SessionLogOffset(recordSeq + 1)
+    for (const origin of [undefined, 'subagent'] as const) {
+      const child = await createLiveSession(ctx, {
+        id: SessionId(`child-${origin ?? 'fork'}`),
+        meta: { isSeeded: true, parentSession: acp.id, ...origin === undefined ? {} : { origin } },
+        seed, inheritedEventCount,
+      })
+      expect(ctx.sessionQuery.getListMetadata(child)).not.toHaveProperty('relayFromSessionId')
+    }
+  })
+
+  it('recognizes the historical seeded ACP setup when a peer copy dropped the binding record', async () => {
+    const ctx = await setup()
+    await ctx.plugin(TestSessionQueryEngine)
+    const root = await createLiveSession(ctx, { id: SessionId('historical-api-root') })
+    prompt(root)
+    const acp = await createLiveSession(ctx, {
+      id: SessionId('historical-acp'), meta: { isSeeded: true, parentSession: root.id },
+      seed: buildForkSeed(root.snapshotEvents(), SessionSeq(0)), inheritedEventCount: SessionLogOffset(1),
+    })
+    const confirmed = { execution: 'acp', provider: 'acp:agy', model: 'engine-model', displayName: 'Engine Model' } as const
+    acp.append('execution/model-confirmed', confirmed)
+    expect(ctx.sessionQuery.getListMetadata(acp)).not.toHaveProperty('relayFromSessionId')
+    acp.append('execution/bound', { execution: 'acp' })
+    const event = acp.append('execution/model-confirmed', confirmed)
+    expect(ctx.sessionQuery.getListMetadata(acp)).toMatchObject({ relayFromSessionId: root.id, relayAt: event.time })
+
+    const explicit = appendPluginRecord(acp, 'plugin:acp/relay', { sourceSessionId: SessionId('verified-root') })
+    expect(ctx.sessionQuery.getListMetadata(acp)).toMatchObject({
+      relayFromSessionId: SessionId('verified-root'), relayAt: acp.eventAt(explicit)?.time,
+    })
   })
 
   it('releases the projection registration when the query service is disposed', async () => {
