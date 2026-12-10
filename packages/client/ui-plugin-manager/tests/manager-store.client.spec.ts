@@ -2586,6 +2586,17 @@ describe('cold Client', () => {
     expect(localStorage.getItem('dsh.plugin-manager.inventory')).toBe('null')
   })
 
+  it('stores the cards without the per-row localized text the Host answers with', async () => {
+    const localized = { title: { en: 'Sidebar', zh: '侧边栏' }, description: { en: 'A sidebar.', zh: '一个侧栏。' } }
+    const bundle: BundleInfo = { ...BUNDLE, meta: localized, rows: [{ ...BUNDLE.rows[0]!, meta: localized }, BUNDLE.rows[1]!] }
+    const { controller } = bench({ listBundles: vi.fn(() => Promise.resolve(ok([bundle]))) })
+    await controller.load()
+    const stored = JSON.parse(localStorage.getItem('dsh.plugin-manager.inventory') as string)
+    expect(stored.packages[0].meta).toEqual(localized)
+    expect(stored.packages[0].rows[0].meta).toBeUndefined()
+    expect(stored.packages[0].rows[0]).toMatchObject({ rowId: 'sidebar', moduleName: 'dsh-better-sidebar', enabled: true })
+  })
+
   it('asks the three Remotes in one wave, not one after another', async () => {
     const { inventory, plugins, controller } = bench()
     const read = controller.load()

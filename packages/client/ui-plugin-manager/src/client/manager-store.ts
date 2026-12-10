@@ -650,6 +650,23 @@ interface CachedInventory {
   readonly packages: readonly PackageView[]
 }
 
+/**
+ * What one cold paint stores of a read: the cards and their rows, without the
+ * per-row localized text. Rows stay collapsed until someone opens a card, and
+ * the Host's own answer carries that text back long before then.
+ * @param packages - the read's package views.
+ * @returns the same views with row text omitted.
+ */
+function forStorage(packages: readonly PackageView[]): readonly PackageView[] {
+  return packages.map(pkg => ({
+    ...pkg,
+    rows: pkg.rows.map((row): PackageRow => {
+      const { meta: _localizedRowText, ...rest } = row
+      return rest
+    }),
+  }))
+}
+
 const IDLE_INSTALL: InstallState = {
   open: false, spec: '', registries: null, registry: OFFICIAL_REGISTRY, registryOpen: false, registryError: false, attempts: null,
   phase: 'idle', inputError: null, subject: null, runs: [], detailsOpen: false, logPath: null,
@@ -1246,7 +1263,7 @@ export class PluginManagerController {
 
   /** Keep this read for the next cold Client, replacing whatever shape an older release stored. */
   private rememberCache(packages: readonly PackageView[]): void {
-    this.inventoryCache.set({ version: INVENTORY_CACHE_VERSION, savedAt: Date.now(), packages })
+    this.inventoryCache.set({ version: INVENTORY_CACHE_VERSION, savedAt: Date.now(), packages: forStorage(packages) })
   }
 
   /** Drop the stored read: the Host manages no profile, so those cards no longer describe anything. */
