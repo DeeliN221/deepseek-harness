@@ -630,6 +630,26 @@ export function sortPackages(packages: readonly PackageView[]): PackageView[] {
   return [...packages].sort((a, b) => shortName(a.name).localeCompare(shortName(b.name)))
 }
 
+/** Storage identity of the last successful read, shared by every Client of this origin. */
+const INVENTORY_CACHE_KEY = 'dsh.plugin-manager.inventory'
+
+/** Shape version of {@link CachedInventory}; a stored read of another version is dropped, never shown. */
+const INVENTORY_CACHE_VERSION = 1
+
+/** How long a stored read may still paint cards: an older one waits for the Host instead of guessing. */
+const INVENTORY_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+
+/**
+ * The last successful read, kept per browser so a cold Client paints its cards
+ * at once and revalidates behind them: the Host stays the only source of what
+ * is installed, enabled, or composed.
+ */
+interface CachedInventory {
+  readonly version: number
+  readonly savedAt: number
+  readonly packages: readonly PackageView[]
+}
+
 const IDLE_INSTALL: InstallState = {
   open: false, spec: '', registries: null, registry: OFFICIAL_REGISTRY, registryOpen: false, registryError: false, attempts: null,
   phase: 'idle', inputError: null, subject: null, runs: [], detailsOpen: false, logPath: null,
@@ -700,6 +720,9 @@ export class PluginManagerController {
   private disposed = false
   /** A successful managed-profile read remains usable even when it returned no bundles. */
   private hasCachedInventory = false
+  /** The last successful read, rehydrated at construction and rewritten by every read that succeeds. */
+  private readonly inventoryCache: SnapshotStore<CachedInventory | null> = createSnapshotStore<CachedInventory | null>(
+    null, { persist: { name: INVENTORY_CACHE_KEY } })
   private pendingConfirm: (() => Promise<void>) | undefined
   /** Cancels the check the dialog has in flight. */
   private inspectAbort: AbortController | undefined
@@ -1163,40 +1186,73 @@ export class PluginManagerController {
       do {
         this.rerun = false
         const generation = ++this.generation
-        if (this.getSnapshot().status === 'idle') this.patch({ status: 'loading' })
-        // The manager Remote is mounted whether or not the Host manages a
-        // profile; the inventory says whether it does.
-        const inventory = await this.ctx.remote.pluginInventory.list()
-        if (generation !== this.generation) return
-        if (!inventory.ok) {
-          this.patch({ status: 'error' })
-          continue
-        }
-        if (inventory.value.managementAvailable !== true) {
-          this.hasCachedInventory = false
-          this.patch({ status: 'unavailable', packages: [] })
-          continue
-        }
-        const [bundles, plugins] = await Promise.all([
+        // The first open of a Client paints the stored read and revalidates
+        // behind it; only a Client without one waits under a skeleton.
+        const painted = this.getSnapshot().status === 'idle' && this.repaintFromCache()
+        if (!painted && this.getSnapshot().status === 'idle') this.patch({ status: 'loading' })
+        // The inventory only says whether the Host manages a profile, so it
+        // travels beside the two reads it used to delay: one wave, not two.
+        const [inventory, bundles, plugins] = await Promise.all([
+          this.ctx.remote.pluginInventory.list(),
           this.ctx.remote.pluginManager.listBundles(),
           this.ctx.remote.pluginManager.listPlugins(),
         ])
         if (generation !== this.generation) return
-        if (!bundles.ok || !plugins.ok) {
-          this.patch({ status: 'error' })
+        if (!inventory.ok || !bundles.ok || !plugins.ok) {
+          // Cards painted from the stored read outlive a failed revalidation:
+          // they stay, and the toast says they are what this Client last knew.
+          this.patch(painted
+            ? { status: 'ready', notice: { kind: 'refresh-failed', seq: ++this.noticeSeq } }
+            : { status: 'error' })
           continue
         }
+        if (inventory.value.managementAvailable !== true) {
+          this.forgetCache()
+          this.patch({ status: 'unavailable', packages: [] })
+          continue
+        }
+        const packages = sortPackages(bundles.value.map(bundle => packageView(bundle, plugins.value)))
         this.hasCachedInventory = true
         this.patch({
           status: 'ready',
           refreshStatus: this.getSnapshot().refreshStatus === 'refreshing' ? 'refreshing' : 'idle',
-          packages: sortPackages(bundles.value.map(bundle => packageView(bundle, plugins.value))),
+          packages,
         })
+        this.rememberCache(packages)
         this.dropStaleVersions()
       } while (this.shouldRerun())
     } finally {
       this.inFlight = undefined
     }
+  }
+
+  /**
+   * Paint the stored read before this Client's own read answers.
+   * @returns whether cards were painted, so the caller keeps them instead of a skeleton.
+   */
+  private repaintFromCache(): boolean {
+    const cached = this.inventoryCache.getSnapshot()
+    if (cached === null) return false
+    if (cached.version !== INVENTORY_CACHE_VERSION
+      || Date.now() - cached.savedAt > INVENTORY_CACHE_MAX_AGE_MS
+      || cached.packages.length === 0) {
+      this.inventoryCache.set(null)
+      return false
+    }
+    this.hasCachedInventory = true
+    this.patch({ status: 'ready', packages: cached.packages })
+    return true
+  }
+
+  /** Keep this read for the next cold Client, replacing whatever shape an older release stored. */
+  private rememberCache(packages: readonly PackageView[]): void {
+    this.inventoryCache.set({ version: INVENTORY_CACHE_VERSION, savedAt: Date.now(), packages })
+  }
+
+  /** Drop the stored read: the Host manages no profile, so those cards no longer describe anything. */
+  private forgetCache(): void {
+    this.hasCachedInventory = false
+    this.inventoryCache.set(null)
   }
 
   private shouldRerun(): boolean {
