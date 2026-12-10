@@ -3,7 +3,7 @@
  * outcomes become toasts, and how the install run folds its output.
  */
 
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { BundleInfo, ChangeResult, ManagementError, PluginEntryId, PluginInfo, PluginInstallRequestId } from '@deepseek-ai/dsh-api-remotes/client'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -78,6 +78,20 @@ const NO_CONFIG: HostObservable<ConfigLedger> = {
 }
 
 const NO_TABS: HostObservable<readonly PluginTab[]> = { getSnapshot: () => [], subscribe: () => () => {} }
+
+/** An empty in-memory Web Storage, so each case starts with no stored read. */
+function emptyStorage(): void {
+  const backing = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => backing.get(key) ?? null,
+    setItem: (key: string, value: string) => { backing.set(key, value) },
+    removeItem: (key: string) => { backing.delete(key) },
+  })
+}
+
+// Every case builds its own Client, which rehydrates whatever read the case
+// before it stored; a fresh empty storage keeps each case's first open cold.
+beforeEach(emptyStorage)
 
 function bench(overrides: Partial<Record<string, ReturnType<typeof vi.fn>>> = {}, enabled = true) {
   const inventory = { list: overrides.inventory ?? vi.fn(() => Promise.resolve(ok({ entries: [], managementAvailable: true }))) }
@@ -290,7 +304,8 @@ describe('PluginManagerController', () => {
     expect(state()).toMatchObject({ status: 'ready', refreshStatus: 'refreshing', notice: null })
     expect(state().packages).toBe(packages)
     await vi.advanceTimersByTimeAsync(0)
-    expect(plugins.listBundles).toHaveBeenCalledTimes(2)
+    // The refused read and this gated one each sent their wave, which asks all three Remotes.
+    expect(plugins.listBundles).toHaveBeenCalledTimes(3)
     gate.resolve(ok([BUNDLE]))
     await vi.advanceTimersByTimeAsync(400)
     expect(state().refreshStatus).toBe('idle')
@@ -376,7 +391,8 @@ describe('PluginManagerController', () => {
     plugins.listBundles.mockReturnValueOnce(gate.promise)
     const loading = controller.load()
     await vi.advanceTimersByTimeAsync(0)
-    expect(plugins.listBundles).toHaveBeenCalledOnce()
+    // The refused refresh already sent its own wave; this read is the second.
+    expect(plugins.listBundles).toHaveBeenCalledTimes(2)
     expect(state().refreshStatus).toBe('failed')
     gate.resolve(ok([BUNDLE]))
     await loading
@@ -2507,4 +2523,77 @@ it.each(['bundle', 'row'] as const)('publishes %s activity before dispatch and s
   const count = observations.length
   await f.controller.load()
   expect(observations).toHaveLength(count)
+})
+
+describe('cold Client', () => {
+  /** A gated first read, so what the page shows before the Host answers is observable. */
+  function gated() {
+    const gate = deferred<ReturnType<typeof ok<{ entries: never[]; managementAvailable: boolean }>>>()
+    const benchable = bench({ inventory: vi.fn(() => gate.promise) })
+    return { ...benchable, gate }
+  }
+
+  it('paints the read stored by an earlier Client and replaces it once the Host answers', async () => {
+    const first = bench()
+    await first.controller.load()
+    expect(first.state().packages).toEqual([packageView(BUNDLE, PLUGINS)])
+    // A reload: this Client rehydrates that read, and its own read is slow.
+    const second = gated()
+    expect(second.state().status).toBe('idle')
+    second.face.ensure()
+    await Promise.resolve()
+    expect(second.state()).toMatchObject({ status: 'ready', notice: null })
+    expect(second.state().packages).toEqual([packageView(BUNDLE, PLUGINS)])
+    second.gate.resolve(ok({ entries: [], managementAvailable: true }))
+    await second.controller.load()
+    expect(second.state().status).toBe('ready')
+    expect(second.state().packages).toEqual([packageView(BUNDLE, PLUGINS)])
+  })
+
+  it('keeps the painted cards and says so when the revalidation fails', async () => {
+    await bench().controller.load()
+    const { state, controller } = bench({ inventory: vi.fn(() => Promise.resolve(refused('gateway/internal', 'offline'))) })
+    await controller.load()
+    expect(state().status).toBe('ready')
+    expect(state().packages).toEqual([packageView(BUNDLE, PLUGINS)])
+    expect(state().notice).toMatchObject({ kind: 'refresh-failed' })
+  })
+
+  it('ignores a read stored under another shape, past its age, or with no cards', async () => {
+    const store = (value: unknown): void => {
+      localStorage.setItem('dsh.plugin-manager.inventory', JSON.stringify(value))
+    }
+    const painted = (value: unknown): Promise<'ready' | 'loading'> => {
+      store(value)
+      const cold = gated()
+      cold.face.ensure()
+      return Promise.resolve().then(() => cold.state().status === 'loading' ? 'loading' as const : 'ready' as const)
+        .finally(() => { cold.gate.resolve(ok({ entries: [], managementAvailable: true })) })
+    }
+    const cards = [packageView(BUNDLE, PLUGINS)]
+    expect(await painted({ version: 0, savedAt: Date.now(), packages: cards })).toBe('loading')
+    expect(await painted({ version: 1, savedAt: Date.now() - 8 * 24 * 60 * 60 * 1000, packages: cards })).toBe('loading')
+    expect(await painted({ version: 1, savedAt: Date.now(), packages: [] })).toBe('loading')
+    expect(await painted({ version: 1, savedAt: Date.now(), packages: cards })).toBe('ready')
+  })
+
+  it('drops the stored read when the Host manages no profile', async () => {
+    const { inventory, controller } = bench()
+    await controller.load()
+    expect(localStorage.getItem('dsh.plugin-manager.inventory')).not.toBeNull()
+    inventory.list.mockResolvedValueOnce(ok({ entries: [], managementAvailable: false }))
+    await controller.load()
+    expect(localStorage.getItem('dsh.plugin-manager.inventory')).toBe('null')
+  })
+
+  it('asks the three Remotes in one wave, not one after another', async () => {
+    const { inventory, plugins, controller } = bench()
+    const read = controller.load()
+    await Promise.resolve()
+    // All three left in the same tick: no read waits for the inventory's answer.
+    expect(inventory.list).toHaveBeenCalledTimes(1)
+    expect(plugins.listBundles).toHaveBeenCalledTimes(1)
+    expect(plugins.listPlugins).toHaveBeenCalledTimes(1)
+    await read
+  })
 })
