@@ -701,18 +701,14 @@ delete(id: WorkspaceId): Promise<boolean>
 insertBefore(id: WorkspaceId, beforeId?: WorkspaceId): Promise<readonly WorkspaceId[]>
 
 /**
- * Archive one session durably. The session must exist (live or in session
- * persistence); its workspace accounting — or lack of one — is irrelevant.
- * Without `stopActivity` the session must also be inactive: the
- * `workspace/session-activity` waterfall is asked once, and any reported
- * activity rejects with {@link WorkspaceActiveSessionError} before anything
- * is written. With `stopActivity` the archive is written without an
- * activity check, and the `workspace/session-stop` providers are then asked
- * to stop the session's work: the durable archive set is what a provider's
- * `agent/pre-step` gate reads, so every wake the stops induce is already
- * blocked. Archiving drops the session's pin in the same durable write
- * (pinning and archival are mutually exclusive). An already archived id
- * resolves without writing, asking, or stopping.
+ * Archive a live or persisted Session. A source conversation is archived
+ * together with its task descendants. Selecting a task child archives only
+ * that Session. Workspace accounting is independent of the archive.
+ * Without `stopActivity`, any activity among the candidates rejects with
+ * {@link WorkspaceActiveSessionError} before anything is written. With
+ * `stopActivity`, the archive is written before the stop events so the
+ * `agent/pre-step` gate blocks any wake they induce. The same write drops
+ * the candidates' pins. An already archived target resolves immediately.
  * @param sessionId - The session to archive.
  * @param options - Whether running work is stopped instead of refusing.
  * @returns resolution after durability, any stop requests, and follow-up admission.

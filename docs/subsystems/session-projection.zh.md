@@ -310,6 +310,16 @@ hydratePrepared( session: Session | ReadonlySessionData, events: readonly Sessio
 async write(session: Session): Promise<void>
 
 /**
+ * Refresh one missing or older projection row from an exact stored Session cut.
+ * The caller establishes the current storage format and the exact durable event count.
+ * @param data - prepared Session data from the observed storage revision.
+ * @param persistedEventCount - exact durable prefix length, excluding in-memory repairs.
+ * @param key - projection whose checkpoint can be refreshed independently.
+ * @returns when the cache write completes, if the row needed refresh.
+ */
+async refreshColdProjection( data: ReadonlySessionData, persistedEventCount: SessionLogOffset, key: Extract<keyof SessionProjectionMap, string>, ): Promise<void>
+
+/**
  * Cold-read one session's projections from its complete log. Each unit is
  * seeded from the identity-checked cached rows — the registry skips `apply`
  * for the already-folded prefix (events at or below the row's `seq`) — and
@@ -429,6 +439,14 @@ summaryKeys(): ReadonlySet<Extract<keyof SessionProjectionMap, string>>
 checkpoint(session: Session): ProjectionCheckpoint
 
 /**
+ * Capture detached checkpoints for selected units over prepared or live Session data.
+ * @param view - Session data to checkpoint.
+ * @param keys - optional projection keys to capture.
+ * @returns the selected checkpoint rows.
+ */
+checkpointData(view: ReadonlySessionData, keys?: ProjectionKeySelection): ProjectionCheckpoint
+
+/**
  * The stored seq a {@link restore} tail read over `checkpoint` must start
  * at: one event BELOW the lowest usable watermark (a row is usable when
  * its `ver` matches the live unit's `stateVersion`; an absent or mismatched row
@@ -448,11 +466,9 @@ restoreFloor(checkpoint: ProjectionCheckpoint): SessionLogOffset | undefined
 
 /**
  * View a checkpoint's rows without any log read: for every registered
- * client-visible unit whose row's `ver` matches, serve the schema-validated
- * `view` of the schema-validated stored state; mismatched, malformed, or absent rows leave their key
- * absent (a cold or listing consumer treats it as not-yet-available and a
- * fuller read path refolds it). The zero-I/O rung of the read ladder —
- * values are as stale as their rows, never wrong.
+ * client-visible unit whose row's version matches, serve the schema-validated
+ * view of the stored state. A unit can also decode an older row directly into
+ * a listing hint. Other missing, malformed, or incompatible rows are omitted.
  * @param checkpoint - persisted rows for one session (possibly stale or empty).
  * @param keys - optional wire keys to view.
  * @returns whole values per key with a usable row; empty when none.
