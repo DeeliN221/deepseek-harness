@@ -55,13 +55,22 @@ export interface TurnGuardState {
   dirty: boolean
   /** Whether a guard prompt is queued and not yet claimed. */
   pending: boolean
+  /** Whether the current turn was opened by a claimed guard prompt. */
+  selfCheckTurn: boolean
   /** Rounds actually available for this request, lowered by a deterministic failure. */
   retryLimit: number
 }
 
 /** Create the state for one exact agent lifecycle. */
 export function createTurnGuardState(): TurnGuardState {
-  return { rounds: 0, status: 'continue', dirty: false, pending: false, retryLimit: Number.POSITIVE_INFINITY }
+  return {
+    rounds: 0,
+    status: 'continue',
+    dirty: false,
+    pending: false,
+    selfCheckTurn: false,
+    retryLimit: Number.POSITIVE_INFINITY,
+  }
 }
 
 /** Reset every guard fact for a new human request. */
@@ -70,6 +79,7 @@ export function resetTurnGuard(state: TurnGuardState): void {
   state.status = 'continue'
   state.dirty = false
   state.pending = false
+  state.selfCheckTurn = false
   state.retryLimit = Number.POSITIVE_INFINITY
 }
 
@@ -103,6 +113,8 @@ export function renderTurnGuardPrompt(round: number, maxRounds: number, question
       + `任务自检（第 ${round}/${maxRounds} 轮）：${question}\n\n`
       + '先判断：如果任务已全部完成，调用 turn_status 声明 done；如果确实需要用户做方向性决策或批准高危操作，'
       + '调用 turn_status 声明 blocked 并给出具体原因；否则继续自动推进，不要停下来等待用户催问。\n'
+      + '这一轮是自检轮：声明 done 会立即结束本回合，声明之后不会再有输出机会。因此需要用户看到的说明必须'
+      + '和 turn_status 写在同一条消息里，声明之后不要再输出文字。\n'
       + '</turn_guard>',
   }]
 }

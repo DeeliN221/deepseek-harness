@@ -9,7 +9,7 @@ import type { GoalId } from '@deepseek-ai/dsh-goal/types'
 import GoalService from '@deepseek-ai/dsh-goal'
 import type { GoalView } from '@deepseek-ai/dsh-goal'
 import { createUserMessage, LlmAdapter, LlmError  } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
@@ -69,6 +69,27 @@ function maxTokensResponse(text: string): StreamChunk[] {
     { type: 'block-start', index: 0, blockType: 'text' },
     { type: 'block-end', index: 0, block: { type: 'text', text } },
     { type: 'finish', reason: { kind: 'max-tokens' } },
+  ]
+}
+
+/** One successful response whose only content is a `turn_status` declaration. */
+function turnStatusResponse(
+  status: 'continue' | 'done' | 'blocked',
+  reason?: string,
+): StreamChunk[] {
+  return [
+    { type: 'block-start', index: 0, blockType: 'tool-call' },
+    {
+      type: 'block-end',
+      index: 0,
+      block: {
+        type: 'tool-call',
+        id: brandString<ToolCallId>(`turn-status-${status}`),
+        name: 'turn_status',
+        arguments: JSON.stringify(reason === undefined ? { status } : { status, reason }),
+      },
+    },
+    { type: 'finish', reason: { kind: 'tool-calls' } },
   ]
 }
 
@@ -161,6 +182,11 @@ async function waitForRequests(adapter: ScriptedAdapter, count: number): Promise
 /** Durable goal operations recorded in one Agent's Session log. */
 function goalOperations(agent: Agent): string[] {
   return agent.session.snapshotEvents().flatMap(event => event.type === 'goal/change' ? [event.data.operation] : [])
+}
+
+/** Settlement reason of every turn one Agent's Session log has closed. */
+function turnSettlements(agent: Agent): unknown[] {
+  return agent.session.snapshotEvents().flatMap(event => event.type === 'turn/end' ? [event.data.reason] : [])
 }
 
 describe('goal-round outcome policy', () => {
@@ -1367,5 +1393,105 @@ describe('turn-end self-check', () => {
     // queued here would be restored beside it as a second continuation.
     expect(queued).not.toContain('turn-guard')
     expect(test.agent.inbox.nextTurn).toHaveLength(0)
+  })
+
+  it('starts outside the self-check turn shape and leaves it on the next request', () => {
+    const state = goalSession.createTurnGuardState()
+    expect(state.selfCheckTurn).toBe(false)
+    state.selfCheckTurn = true
+    goalSession.resetTurnGuard(state)
+    expect(state.selfCheckTurn).toBe(false)
+  })
+
+  it('ends a self-check turn at its done declaration instead of spending another step', async () => {
+    const test = await harness([
+      textResponse('working'),
+      turnStatusResponse('done'),
+      textResponse('a duplicate answer that must never be requested'),
+    ], { turnGuardEnabled: true, turnGuardMaxRounds: 1 })
+    test.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'stay on it' }], source: { kind: 'user' } }))
+
+    await waitForRequests(test.adapter, 2)
+    await test.agent.whenIdle()
+
+    // The declaration is the self-check turn's last step: a turn that did not
+    // conclude would have issued a third request for one more model message.
+    expect(requestText(test.adapter.requests[1]!)).toContain('<turn_guard>')
+    expect(test.adapter.requests).toHaveLength(2)
+    expect(turnSettlements(test.agent)).toEqual([{ kind: 'completed' }, { kind: 'completed' }])
+    expect(test.agent.inbox.nextTurn).toHaveLength(0)
+  })
+
+  it('does not end a human turn that declares done', async () => {
+    const test = await harness([
+      turnStatusResponse('done'),
+      textResponse('the answer the user sees'),
+    ], { turnGuardEnabled: true, turnGuardMaxRounds: 1 })
+    const queued: string[] = []
+    onInboxMessage(test.ctx, test.agent, (message) => { queued.push(message.source.kind) })
+    test.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'finish it' }], source: { kind: 'user' } }))
+
+    await waitForRequests(test.adapter, 2)
+    await test.agent.whenIdle()
+
+    // A human turn keeps the ordinary contract: the declaration records the
+    // outcome, and the step it opened still produces the visible answer.
+    expect(test.adapter.requests).toHaveLength(2)
+    expect(turnSettlements(test.agent)).toHaveLength(1)
+    expect(queued).not.toContain('turn-guard')
+  })
+
+  it('does not end a self-check turn that declares continue', async () => {
+    const test = await harness([
+      textResponse('working'),
+      turnStatusResponse('continue'),
+      textResponse('kept working'),
+    ], { turnGuardEnabled: true, turnGuardMaxRounds: 1 })
+    test.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'stay on it' }], source: { kind: 'user' } }))
+
+    await waitForRequests(test.adapter, 3)
+    await test.agent.whenIdle()
+
+    expect(test.adapter.requests).toHaveLength(3)
+    expect(turnSettlements(test.agent)).toEqual([{ kind: 'completed' }, { kind: 'completed' }])
+  })
+
+  it('does not end a self-check turn that blocks with a reason', async () => {
+    const test = await harness([
+      textResponse('working'),
+      turnStatusResponse('blocked', 'needs approval for a destructive action'),
+      textResponse('explaining which approval is required'),
+    ], { turnGuardEnabled: true, turnGuardMaxRounds: 1 })
+    test.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'stay on it' }], source: { kind: 'user' } }))
+
+    await waitForRequests(test.adapter, 3)
+    await test.agent.whenIdle()
+
+    // A block must reach the user with its concrete reason, so its step stays.
+    expect(test.adapter.requests).toHaveLength(3)
+    expect(turnSettlements(test.agent)).toEqual([{ kind: 'completed' }, { kind: 'completed' }])
+  })
+
+  it('drops the self-check shape at turn end, so a later goal round keeps its own step', async () => {
+    const test = await harness([
+      textResponse('working'),
+      textResponse('self-check passed'),
+      turnStatusResponse('done'),
+      textResponse('the goal round answer'),
+    ], { turnGuardEnabled: true, turnGuardMaxRounds: 1 })
+    test.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'stay on it' }], source: { kind: 'user' } }))
+    await waitForRequests(test.adapter, 2)
+    await test.agent.whenIdle()
+
+    // The next turn is a goal round, not a self-check turn, even though the
+    // previous one was: its done declaration records the outcome and still
+    // spends its step, so a stale shape cannot cut off a goal round.
+    test.ctx.goals.create(test.agent, { objective: 'ship the follow-up', maxGoalRounds: 1 })
+    await waitForRequests(test.adapter, 4)
+    await test.agent.whenIdle()
+
+    expect(test.adapter.requests).toHaveLength(4)
+    expect(await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'blocked'))
+      .toMatchObject({ roundsStarted: 1, activation: 'disarmed' })
   })
 })
