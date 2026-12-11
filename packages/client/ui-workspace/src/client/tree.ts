@@ -55,6 +55,52 @@ export function currentRowSessionId(list: SessionListState): SessionId | undefin
   return session?.id
 }
 
+/**
+ * Resolve every Session one conversation row groups as a model-switch chain:
+ * the Session, each predecessor it relays from, and each later segment of the
+ * same chain.
+ * @param list - sessions list snapshot whose metadata records the relay links.
+ * @param sessionId - Session whose chain is required.
+ * @returns the chain root first, then later segments oldest first; a Session
+ *   outside a chain is returned alone.
+ */
+export function relayChainIds(list: SessionListState, sessionId: SessionId): SessionId[] {
+  // A link to a Session this snapshot does not hold cannot be archived or
+  // opened from the row, so it ends the chain instead of extending it.
+  const relayOf = (id: SessionId): SessionId | undefined => {
+    const parent = list.byId[id]?.projectionValues?.sessionListMetadata?.relayFromSessionId
+    return parent === undefined || list.byId[parent] === undefined ? undefined : parent
+  }
+  const children = new Map<SessionId, SessionId[]>()
+  for (const summary of Object.values(list.byId)) {
+    const parent = relayOf(summary.id)
+    if (parent === undefined || parent === summary.id) continue
+    const siblings = children.get(parent)
+    if (siblings === undefined) children.set(parent, [summary.id])
+    else siblings.push(summary.id)
+  }
+  // Walk to the chain root: a segment row stands for the conversation it belongs to.
+  let root = sessionId
+  const lineage = new Set<SessionId>([root])
+  for (let parent = relayOf(root); parent !== undefined && !lineage.has(parent); parent = relayOf(root)) {
+    root = parent
+    lineage.add(root)
+  }
+  // Breadth first: appending while iterating visits each later segment of the chain once.
+  const chain: SessionId[] = [root]
+  const seen = new Set<SessionId>(chain)
+  for (const id of chain) {
+    const later = [...(children.get(id) ?? [])]
+    later.sort((left, right) => (list.byId[left]?.updatedAt ?? 0) - (list.byId[right]?.updatedAt ?? 0))
+    for (const child of later) {
+      if (seen.has(child)) continue
+      seen.add(child)
+      chain.push(child)
+    }
+  }
+  return chain
+}
+
 /** One top-level session row in a group or the flat list. */
 export interface SessionNode {
   id: SessionId
