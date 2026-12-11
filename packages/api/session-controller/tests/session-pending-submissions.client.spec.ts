@@ -87,9 +87,9 @@ describe('prompt handoff', () => {
     const onAccept = vi.fn()
     const onRetire = vi.fn()
     const handle = session.beginSubmission({ mode: 'queue', text: '你好', attachments: [], onAccept, onRetire })
-    mock.remote.session.prompt.mockResolvedValueOnce({ ok: true, value: { accepted: true, sessionId: 'handoff-target' } })
+    mock.remote.session.prompt.mockResolvedValueOnce({ ok: true, value: { accepted: true, sessionId: 'handoff-target' as SessionId } })
     const result = await session.prompt([{ type: 'text', text: '你好' }], 'queue', undefined, handle.requestId)
-    expect(result).toEqual({ ok: true, value: { accepted: true, sessionId: 'handoff-target' } })
+    expect(result).toEqual({ ok: true, value: { accepted: true, sessionId: 'handoff-target' as SessionId } })
     // The message belongs to the engine Session: no echo joins this log.
     expect(session.getSnapshot().pendingSubmissions).toEqual([])
     expect(onAccept).toHaveBeenCalledTimes(1)
