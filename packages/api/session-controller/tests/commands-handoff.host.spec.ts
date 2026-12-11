@@ -147,7 +147,7 @@ describe('engine handoff on prompt admission', () => {
     const h = await handoffHarness(async () => ({ agent: h.target, sessionId: TARGET }))
     await expect(h.controller.prompt(
       { sessionId: SOURCE, requestId: 'request-2' as SessionRequestId, mode: 'queue', content: [] },
-      { kind: 'retry' },
+      { kind: 'retry', rpcId: 'retry-1' as SessionRequestId },
     )).rejects.toMatchObject({ code: 'session/agent-busy' })
     expect(h.handoffPrompt).not.toHaveBeenCalled()
   })
