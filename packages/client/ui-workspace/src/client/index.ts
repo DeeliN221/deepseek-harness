@@ -231,17 +231,34 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
    * @returns resolution after the chain is durable; the first refusal or failure rejects.
    */
   const archiveChain = async (sessionId: SessionId, stopActivity: boolean): Promise<void> => {
+    let archived = 0
     for (const id of relayChainIds(sessions.list.getSnapshot(), sessionId)) {
-      if (stopActivity) await uiWorkspace.archiveSession(id, { stopActivity: true })
-      else await uiWorkspace.archiveSession(id)
+      try {
+        if (stopActivity) await uiWorkspace.archiveSession(id, { stopActivity: true })
+        else await uiWorkspace.archiveSession(id)
+        archived += 1
+      } catch (reason: unknown) {
+        // A partially archived chain keeps its notice and undo: the rows that
+        // did archive must stay reversible even though the caller sees the failure.
+        if (archived > 0) await archiveNotice(sessionId, 'archived')
+        throw reason
+      }
+    }
+  }
+  /**
+   * Unarchive one conversation row's whole model-switch chain.
+   * @param sessionId - any Session of that chain.
+   * @returns resolution after every member is restored.
+   */
+  const unarchiveChain = async (sessionId: SessionId): Promise<void> => {
+    for (const id of relayChainIds(sessions.list.getSnapshot(), sessionId)) {
+      await uiWorkspace.unarchiveSession(id)
     }
   }
   const unarchiveSession = (sessionId: SessionId): void => {
-    for (const id of relayChainIds(sessions.list.getSnapshot(), sessionId)) {
-      uiWorkspace.unarchiveSession(id).catch((reason: unknown) => {
-        console.warn('session unarchive rejected:', reason)
-      })
-    }
+    unarchiveChain(sessionId).catch((reason: unknown) => {
+      console.warn('session unarchive rejected:', reason)
+    })
   }
   const renameSession: SessionRenameDialogInjected['renameSession'] = async (sessionId, title) => {
     const result = await sessions.using(
@@ -435,7 +452,7 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     insertWorkspaceBefore: async (workspaceId, beforeWorkspaceId) => {
       await workspaces.insertBefore(workspaceId, beforeWorkspaceId)
     },
-    unarchiveSession: async (sessionId) => { await uiWorkspace.unarchiveSession(sessionId) },
+    unarchiveSession: unarchiveChain,
     createWorkspace: input => workspaces.create(input),
     requestSearch: shortcutControls.search,
     requestAddWorkspace: shortcutControls.add,
