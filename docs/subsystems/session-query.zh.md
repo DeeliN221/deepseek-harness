@@ -384,7 +384,7 @@ Exact reads, filters, and traces are backend-independent concrete behavior. A ba
 /**
  * Read the metadata that summarizes one live or prepared Session in a Session list.
  * @param session - live or prepared Session to summarize.
- * @returns whether the Session has no turn, and its latest human-authored prompt time.
+ * @returns blankness, latest human-authored prompt time, and any recorded model relay.
  */
 getListMetadata(session: Session): SessionListMetadata
 
