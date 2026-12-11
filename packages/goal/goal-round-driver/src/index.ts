@@ -283,7 +283,14 @@ export function apply(ctx: Context, config: Config = {}): void {
         if (status === 'blocked' && (args.reason === undefined || args.reason.trim().length === 0)) {
           throw new HarnessError('reason is required when status is blocked', 'TURN_GUARD_REASON_REQUIRED')
         }
-        stateFor(agent).guard.status = status
+        const state = stateFor(agent)
+        state.guard.status = status
+        // A self-check turn exists only to obtain this declaration. Ending it at
+        // the declaration stops the model from spending one more step — and so
+        // from emitting a second, duplicated reply on top of what it already
+        // wrote beside the `turn_status` call. `continue` and `blocked` still
+        // need that step: the model must justify a block.
+        if (status === 'done' && state.guard.selfCheckTurn) exec.concludeTurn()
         return Promise.resolve({ status })
       },
     }))
@@ -506,6 +513,9 @@ export function apply(ctx: Context, config: Config = {}): void {
       else if (message.source.kind === 'turn-guard') {
         state.guard.pending = false
         state.guard.dirty = true
+        // The claimed prompt opens a self-check turn: only that shape of turn may
+        // end itself on `turn_status(done)`.
+        state.guard.selfCheckTurn = true
       }
     })
     ctx.on('agent/inbox/discarded', ({ agent, message }) => {
@@ -531,6 +541,9 @@ export function apply(ctx: Context, config: Config = {}): void {
           if (!delegated(agent)) state.guard.dirty = true
           return
         case 'turn/end':
+          // Every exit path below closes the turn, so the self-check shape is
+          // dropped here rather than beside one settlement reason.
+          state.guard.selfCheckTurn = false
           if (event.data.reason.kind === 'max-tokens') {
             // A truncated output is an automatic interruption, not a human stop:
             // keep the goal armed so the next idle drives another round. Only a
