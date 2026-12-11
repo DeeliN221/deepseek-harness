@@ -323,6 +323,11 @@ export interface SessionPromptRequest {
 /** Receipt after one prompt enters the target Agent inbox. */
 export interface SessionPromptValue {
   readonly accepted: true
+  /**
+   * Session that received the prompt when an engine handoff ran it, present
+   * only when that differs from the addressed Session.
+   */
+  readonly sessionId?: SessionId
 }
 
 /** Durable image read request. */

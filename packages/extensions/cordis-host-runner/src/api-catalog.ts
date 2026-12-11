@@ -4159,6 +4159,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Host service backing the generated `ctx.remote.session` namespace.',
     methods: [
       {
+        signature: 'readonly externalPromptHandoff: boolean = true',
+        description: 'Whether this Host materializes a recorded cross-engine choice when the next prompt arrives. An external runtime reads it before deferring a switch: a Host without this capability only supports eager engine Sessions.',
+        parameters: [],
+      },
+      {
         signature: 'recoverInterruptedTurns(signal: AbortSignal): Promise<BootRecoveryReport>',
         description: 'Run the boot continuation pass on demand, awaiting its report.\n\nThe plugin already starts this pass once per process; callers use this entry point to observe that same settled pass, or to run one when the configured grace is what they are testing.',
         parameters: [{ name: 'signal', description: 'cancellation for the scan and its Session reads.' }],
@@ -4422,6 +4427,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'resolution after durability and event emission.',
       },
       {
+        signature: 'async refreshColdProjection( data: ReadonlySessionData, persistedEventCount: SessionLogOffset, key: Extract<keyof SessionProjectionMap, string>, ): Promise<void>',
+        description: 'Refresh one missing or older projection row from an exact stored Session cut. The caller establishes the current storage format and the exact durable event count.',
+        parameters: [{ name: 'data', description: 'prepared Session data from the observed storage revision.' }, { name: 'persistedEventCount', description: 'exact durable prefix length, excluding in-memory repairs.' }, { name: 'key', description: 'projection whose checkpoint can be refreshed independently.' }],
+        returns: 'when the cache write completes, if the row needed refresh.',
+      },
+      {
         signature: 'coldSnapshot( meta: SessionHeader, inheritedEventCount: SessionLogOffset, events: readonly SessionEvent[], ): ProjectionSnapshot',
         description: 'Cold-read one session\'s projections from its complete log. Each unit is seeded from the identity-checked cached rows — the registry skips `apply` for the already-folded prefix (events at or below the row\'s `seq`) — and the refreshed checkpoint is written back (fail-soft, fire-and-forget), so the first cold read creates the cache row and later ones seed from it. The caller supplies the complete log in seq order: this service never consults the persistence layer.',
         parameters: [{ name: 'meta', description: 'the stored session header (identity witness).' }, { name: 'inheritedEventCount', description: 'exact inherited prefix length for projection initialization and identity.' }, { name: 'events', description: 'the session\'s complete log, in seq order.' }],
@@ -4483,6 +4494,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'one row per registered key, plus one per released key with a cell for this Session.',
       },
       {
+        signature: 'checkpointData(view: ReadonlySessionData, keys?: ProjectionKeySelection): ProjectionCheckpoint',
+        description: 'Capture detached checkpoints for selected units over prepared or live Session data.',
+        parameters: [{ name: 'view', description: 'Session data to checkpoint.' }, { name: 'keys', description: 'optional projection keys to capture.' }],
+        returns: 'the selected checkpoint rows.',
+      },
+      {
         signature: 'restoreFloor(checkpoint: ProjectionCheckpoint): SessionLogOffset | undefined',
         description: 'The stored seq a restore tail read over `checkpoint` must start at: one event BELOW the lowest usable watermark (a row is usable when its `ver` matches the live unit\'s `stateVersion`; an absent or mismatched row pulls the floor to `0` — that key must refold the full log). The one-below anchor is load-bearing: the tail then proves how far the stored log still extends, so restore can detect a log that shrank below a row\'s watermark (crash-repair truncation) instead of serving the stale row as current — an empty tail read from the anchor yields an end below every watermark and the restore rejects for a full re-read.',
         parameters: [{ name: 'checkpoint', description: 'persisted rows for one session (possibly stale or empty).' }],
@@ -4490,7 +4507,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'viewCheckpoint( checkpoint: ProjectionCheckpoint, keys?: ProjectionKeySelection, ): Partial<SessionProjectionMap>',
-        description: 'View a checkpoint\'s rows without any log read: for every registered client-visible unit whose row\'s `ver` matches, serve the schema-validated `view` of the schema-validated stored state; mismatched, malformed, or absent rows leave their key absent (a cold or listing consumer treats it as not-yet-available and a fuller read path refolds it). The zero-I/O rung of the read ladder — values are as stale as their rows, never wrong.',
+        description: 'View a checkpoint\'s rows without any log read: for every registered client-visible unit whose row\'s version matches, serve the schema-validated view of the stored state. A unit can also decode an older row directly into a listing hint. Other missing, malformed, or incompatible rows are omitted.',
         parameters: [{ name: 'checkpoint', description: 'persisted rows for one session (possibly stale or empty).' }, { name: 'keys', description: 'optional wire keys to view.' }],
         returns: 'whole values per key with a usable row; empty when none.',
       },
@@ -4517,7 +4534,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'getListMetadata(session: Session): SessionListMetadata',
         description: 'Read the metadata that summarizes one live or prepared Session in a Session list.',
         parameters: [{ name: 'session', description: 'live or prepared Session to summarize.' }],
-        returns: 'whether the Session has no turn, and its latest human-authored prompt time.',
+        returns: 'blankness, latest human-authored prompt time, and any recorded model relay.',
       },
       {
         signature: 'observeSession( sessionId: SessionId, options: SessionObservationOptions = {}, ): Promise<SessionObservation>',
@@ -6418,7 +6435,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'archiveSession(sessionId: SessionId, options: ArchiveSessionOptions = {}): Promise<void>',
-        description: 'Archive one session durably. The session must exist (live or in session persistence); its workspace accounting — or lack of one — is irrelevant. Without `stopActivity` the session must also be inactive: the `workspace/session-activity` waterfall is asked once, and any reported activity rejects with WorkspaceActiveSessionError before anything is written. With `stopActivity` the archive is written without an activity check, and the `workspace/session-stop` providers are then asked to stop the session\'s work: the durable archive set is what a provider\'s `agent/pre-step` gate reads, so every wake the stops induce is already blocked. Archiving drops the session\'s pin in the same durable write (pinning and archival are mutually exclusive). An already archived id resolves without writing, asking, or stopping.',
+        description: 'Archive a live or persisted Session. A source conversation is archived together with its task descendants. Selecting a task child archives only that Session. Workspace accounting is independent of the archive. Without `stopActivity`, any activity among the candidates rejects with WorkspaceActiveSessionError before anything is written. With `stopActivity`, the archive is written before the stop events so the `agent/pre-step` gate blocks any wake they induce. The same write drops the candidates\' pins. An already archived target resolves immediately.',
         parameters: [{ name: 'sessionId', description: 'The session to archive.' }, { name: 'options', description: 'Whether running work is stopped instead of refusing.' }],
         returns: 'resolution after durability, any stop requests, and follow-up admission.',
       },
@@ -11009,7 +11026,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ProjectionDefinition',
-    declaration: 'export interface ProjectionDefinition<K extends string, S> {\n    key: K;\n    stateSchema: ZodType<S>;\n    init(header: SessionHeader, inheritedEventCount: SessionLogOffset): NoInfer<S>;\n    apply(state: NoInfer<S>, event: SessionEvent): NoInfer<S>;\n    wire?: K extends keyof SessionProjectionMap ? {\n        viewSchema: ZodType<SessionProjectionViewValue<SessionProjectionMap[K]>>;\n        view(state: NoInfer<S>): SessionProjectionViewValue<SessionProjectionMap[K]>;\n        summary?: boolean;\n    } : never;\n    stateVersion: number;\n}',
+    declaration: 'export interface ProjectionDefinition<K extends string, S> {\n    key: K;\n    stateSchema: ZodType<S>;\n    init(header: SessionHeader, inheritedEventCount: SessionLogOffset): NoInfer<S>;\n    apply(state: NoInfer<S>, event: SessionEvent): NoInfer<S>;\n    wire?: K extends keyof SessionProjectionMap ? {\n        viewSchema: ZodType<SessionProjectionViewValue<SessionProjectionMap[K]>>;\n        view(state: NoInfer<S>): SessionProjectionViewValue<SessionProjectionMap[K]>;\n        previousViews?: Readonly<Partial<Record<number, ZodType<SessionProjectionViewValue<SessionProjectionMap[K]>>>>>;\n        summary?: boolean;\n    } : never;\n    stateVersion: number;\n}',
   },
   {
     name: 'ProjectionEventChangeListener',
@@ -11761,7 +11778,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionCreateRequest',
-    declaration: 'export interface SessionCreateRequest {\n    readonly workspaceId?: WorkspaceId;\n    readonly cwd?: string;\n    readonly sessionId?: SessionId;\n    readonly agentPreset?: string;\n}',
+    declaration: 'export interface SessionCreateRequest {\n    readonly workspaceId?: WorkspaceId;\n    readonly cwd?: string;\n    readonly sessionId?: SessionId;\n    readonly agentPreset?: string;\n    readonly parentSessionId?: SessionId;\n    readonly origin?: \'task\';\n}',
   },
   {
     name: 'SessionCreateValue',
@@ -11961,7 +11978,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionListMetadata',
-    declaration: 'export interface SessionListMetadata {\n    readonly blank: boolean;\n    readonly lastPromptAt: number | null;\n}',
+    declaration: 'export interface SessionListMetadata {\n    readonly blank: boolean;\n    readonly lastPromptAt: number | null;\n    readonly relayFromSessionId?: SessionId;\n    readonly relayAt?: number;\n}',
   },
   {
     name: 'SessionListRequest',
@@ -12045,7 +12062,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionOrigin',
-    declaration: 'export type SessionOrigin = \'subagent\' | \'side\';',
+    declaration: 'export type SessionOrigin = \'subagent\' | \'side\' | \'task\';',
   },
   {
     name: 'SessionPage',
@@ -12149,7 +12166,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionPromptValue',
-    declaration: 'export interface SessionPromptValue {\n    readonly accepted: true;\n}',
+    declaration: 'export interface SessionPromptValue {\n    readonly accepted: true;\n    readonly sessionId?: SessionId;\n}',
   },
   {
     name: 'SessionQueuedItem',

@@ -253,10 +253,12 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     this.recentViews = new RecentSessionViews(sessions, workspaces, ctx.uiSession.sessionStatus, recentViewLimit)
     ctx.effect(() => {
       const stop = this.watchNavigation()
+      const stopPromptHandoff = this.watchPromptHandoff()
       const stopRecentViews = this.recentViews.start()
       const stopWindowCleanup = this.watchWindowClose()
       return () => {
         stopWindowCleanup()
+        stopPromptHandoff()
         stop()
         this.lifetime.abort()
         const reference = this.mainReference
@@ -520,6 +522,41 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     /* v8 ignore next -- this plugin injects remoteAccess, so the service is active while uiWorkspace is reachable. */
     if (access === undefined) throw new Error('ui-workspace: whenAccess requires the remoteAccess service')
     return access.whenResourceAccess('workspace', workspaceId, action, callback)
+  }
+
+  /**
+   * Follow an engine handoff the Host ran for a prompt: the engine Session
+   * becomes the visible Session once its metadata is addressable.
+   *
+   * The source Session is usually archived by the same operation, and that
+   * archive can clear the main view before this event arrives, so a cleared
+   * view also follows the handoff instead of leaving nothing selected.
+   * @returns listener disposal.
+   */
+  private watchPromptHandoff(): () => void {
+    return this.ctx.on('session/prompt-handoff', ({ from, to }) => {
+      const current = this.mainReference?.sessionId
+      if (current !== undefined && current !== from) return
+      void this.openHandoffTarget(from, to)
+    })
+  }
+
+  /**
+   * Open the engine Session one prompt was handed to, priming its metadata
+   * first because the receipt can arrive before the Session is addressable.
+   * @param from - Session the prompt addressed; the view follows only while it is current.
+   * @param to - Session that received the prompt.
+   */
+  private async openHandoffTarget(from: SessionId, to: SessionId): Promise<void> {
+    try {
+      if (this.sessions.scope(to) === undefined) await this.sessions.refreshProjections(to)
+      if (this.lifetime.signal.aborted) return
+      const visible = this.mainReference?.sessionId
+      if (visible !== undefined && visible !== from) return
+      this.openSession(to)
+    } catch (reason: unknown) {
+      console.warn('prompt handoff target did not open:', reason)
+    }
   }
 
   private watchNavigation(): () => void {

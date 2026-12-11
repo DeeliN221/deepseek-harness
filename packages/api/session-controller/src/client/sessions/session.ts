@@ -102,6 +102,18 @@ interface OlderHistoryRequest {
   promise?: Promise<void>
 }
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * One accepted prompt ran in another Session because a recorded engine
+     * choice materialized there; surfaces follow the handoff target.
+     * @param payload - addressed Session and the Session that received the prompt.
+     * @mode emit
+     */
+    'session/prompt-handoff'(payload: { readonly from: SessionId; readonly to: SessionId }): void
+  }
+}
+
 /** Manager-owned observers of a Session object's local state edges. */
 export interface SessionOptions {
   /** Catalog-discovered address selecting non-activating subagent transport. */
@@ -311,13 +323,13 @@ export class Session implements SessionFace {
     signal?: AbortSignal,
     requestId?: SessionRequestId,
     asyncDispatch?: boolean,
-  ): Promise<RemoteResult<{ accepted: true }>> {
+  ): Promise<RemoteResult<{ readonly accepted: true; readonly sessionId?: SessionId }>> {
     this.promptError = null
     this.lastAgentError = null
     // Before the first await, so a turn observed ahead of the receipt clears it.
     const firstPrompt = this.blankBit && !this.firstPromptPendingTurn
     if (firstPrompt) this.firstPromptPendingTurn = true
-    let result: RemoteResult<{ accepted: true }>
+    let result: RemoteResult<{ readonly accepted: true; readonly sessionId?: SessionId }>
     if (this.address === undefined) {
       const clientTimeZone = resolvedClientTimeZone()
       result = await this.remote.session.prompt({
@@ -358,8 +370,36 @@ export class Session implements SessionFace {
       this.notifier.markDirty()
       return result
     }
+    const handoff = result.value.sessionId
+    if (handoff !== undefined && handoff !== this.sessionId) {
+      this.applyPromptHandoff(handoff, requestId, firstPrompt)
+      return result
+    }
     this.acceptPrompt(requestId)
     return result
+  }
+
+  /**
+   * Apply a receipt that ran the prompt in another Session: this log gains no
+   * echo, the submitter settles as accepted, and the surface follows the
+   * engine Session the Host materialized.
+   * @param to - Session that received the prompt.
+   * @param requestId - identity from {@link beginSubmission}; absent without an echo.
+   * @param firstPrompt - whether this was the blank Session's first prompt attempt.
+   */
+  private applyPromptHandoff(to: SessionId, requestId: SessionRequestId | undefined, firstPrompt: boolean): void {
+    if (firstPrompt) this.firstPromptPendingTurn = false
+    if (requestId !== undefined) {
+      const settlement = this.submissionSettlements.get(requestId)
+      if (settlement !== undefined) {
+        this.submissionSettlements.delete(requestId)
+        this.pendingSubmissions = this.pendingSubmissions.filter(echo => echo.requestId !== requestId)
+        this.refreshAcceptedSubmissions()
+        settlement.onAccept?.()
+      }
+    }
+    this.notifier.markDirty()
+    this.actx?.emit('session/prompt-handoff', { from: this.sessionId, to })
   }
 
   /**

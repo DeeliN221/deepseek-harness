@@ -349,6 +349,7 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
   'slots/changed': 'client-face slot invalidation signal — packages/client/ui-renderer/README.md owns the API',
   'theme/change': 'client-face theme switch signal — packages/client/ui-theme/README.md owns the API',
   'external-agents/catalog-updated': 'client-face catalog refresh through the Remote event carrier — packages/api/session-controller/README.md owns the API',
+  'session/prompt-handoff': 'client-face engine-handoff navigation signal — packages/api/session-controller/README.md owns the API',
 }
 
 /**

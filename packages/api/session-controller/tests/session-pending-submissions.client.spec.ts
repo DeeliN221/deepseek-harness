@@ -81,6 +81,22 @@ async function submitAccepted(
   return handle
 }
 
+describe('prompt handoff', () => {
+  it('settles the echo without publishing it when another Session ran the prompt', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    const onAccept = vi.fn()
+    const onRetire = vi.fn()
+    const handle = session.beginSubmission({ mode: 'queue', text: '你好', attachments: [], onAccept, onRetire })
+    mock.remote.session.prompt.mockResolvedValueOnce({ ok: true, value: { accepted: true, sessionId: 'handoff-target' } })
+    const result = await session.prompt([{ type: 'text', text: '你好' }], 'queue', undefined, handle.requestId)
+    expect(result).toEqual({ ok: true, value: { accepted: true, sessionId: 'handoff-target' } })
+    // The message belongs to the engine Session: no echo joins this log.
+    expect(session.getSnapshot().pendingSubmissions).toEqual([])
+    expect(onAccept).toHaveBeenCalledTimes(1)
+    expect(onRetire).not.toHaveBeenCalled()
+  })
+})
+
 describe('beginSubmission', () => {
   it('publishes the echo and the engaging edge only once the Host accepts the prompt', async ({ mock, start }) => {
     const session = await sessionBench(mock, start, SID)

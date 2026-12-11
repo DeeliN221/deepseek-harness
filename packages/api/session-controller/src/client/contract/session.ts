@@ -95,6 +95,7 @@ export interface ISession {
    * @param requestId - identity from {@link beginSubmission}; a failed identified prompt retires its echo.
    * @param asyncDispatch - captured conversation orchestration preference; omitted means off.
    * @returns acceptance, or the business error (also mirrored into snapshot.promptError).
+   *   A receipt naming another Session means an engine handoff ran the prompt there.
    */
   prompt(
     content: PromptContentPart[],
@@ -102,7 +103,7 @@ export interface ISession {
     signal?: AbortSignal,
     requestId?: SessionRequestId,
     asyncDispatch?: boolean,
-  ): Promise<RemoteResult<{ accepted: true }>>
+  ): Promise<RemoteResult<{ readonly accepted: true; readonly sessionId?: SessionId }>>
   /**
    * Resolve one stored image using this Session's gateway permission scope.
    * @param attachment - complete image reference from the folded session log.

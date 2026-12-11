@@ -381,13 +381,23 @@ export class SessionCommandController {
     if (request.recovery !== undefined && (request.content.length !== 0 || request.mode !== 'queue')) {
       throw new RemoteError('gateway/bad-request', 'automatic recovery requires an empty queued retry', {})
     }
-    const agent = await this.resolveAgent(request.sessionId)
+    let agent = await this.resolveAgent(request.sessionId)
     this.assertExternalOwner(agent, principal)
     const previouslyAccepted = this.hasPromptRequest(agent.session, request.requestId)
     if (previouslyAccepted && (request.recovery === undefined || agent.status !== 'idle' || agent.inbox.nextTurn.length === 0 && agent.inbox.nextStep.length === 0)) {
       return { accepted: true }
     }
-    this.ctx.get('externalAgents')?.validatePrompt(agent, request)
+    const external = this.ctx.get('externalAgents')
+    // An engine the Session does not run yet is materialized only by the first
+    // prompt that needs it, so selecting an engine opens no empty conversation.
+    const handoff = request.content.length === 0 || previouslyAccepted
+      ? undefined
+      : await external?.handoffPrompt?.(agent, request)
+    if (handoff !== undefined) {
+      this.assertExternalOwner(handoff.agent, principal)
+      agent = handoff.agent
+    }
+    external?.validatePrompt(agent, request)
     if (request.content.length === 0) {
       try {
         return await agent.runMaintenance(() => {
@@ -430,9 +440,12 @@ export class SessionCommandController {
     )
     // Encoded images and image upload receipts both make an image prompt.
     const hasImage = admission.content.some(part => part.type === 'image')
+    const accepted = (): SessionPromptValue => handoff === undefined
+      ? { accepted: true }
+      : { accepted: true, sessionId: handoff.sessionId }
     const admit = async (): Promise<SessionPromptValue> => {
       try {
-        if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
+        if (this.hasPromptRequest(agent.session, request.requestId)) return accepted()
         if (hasImage) {
           const current = agent.model.current()
           if (current !== undefined) {
@@ -447,7 +460,7 @@ export class SessionCommandController {
           }
         }
         const content = await this.ctx.attachments.admitPromptContent(admission.content)
-        if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
+        if (this.hasPromptRequest(agent.session, request.requestId)) return accepted()
         const message: UserMessage = createUserMessage({ content, source })
         if (this.ctx.agents.get(agent.id) !== agent) {
           throw new RemoteError(
@@ -461,7 +474,7 @@ export class SessionCommandController {
         else agent.followup(message)
         binding.commit()
       } catch (error) {
-        if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
+        if (this.hasPromptRequest(agent.session, request.requestId)) return accepted()
         if (remoteErrorOf(error) !== undefined) throw error
         if (error instanceof AttachmentError) {
           throw new RemoteError('session/attachment-invalid', error.message, { reason: error.code })
@@ -469,7 +482,7 @@ export class SessionCommandController {
         const reason = String(error)
         throw new RemoteError('session/agent-busy', `prompt rejected: ${reason}`, { reason })
       }
-      return { accepted: true }
+      return accepted()
     }
     return hasImage ? this.agents.serializeImageAdmission(agent, admit) : admit()
   }
