@@ -247,6 +247,13 @@ export interface SessionCreateValue {
 /** Session model-selection request. */
 export interface SessionSelectModelRequest extends ModelSelection {
   readonly sessionId: SessionId
+  /**
+   * The caller can follow a Session change: an external runtime may record a
+   * cross-engine choice without opening a Session and materialize it on the
+   * next prompt. Absent means the caller cannot follow, so engines are created
+   * at selection time as before.
+   */
+  readonly defer?: boolean
 }
 
 /** Accepted model selection after Host resolution. */

@@ -109,7 +109,7 @@ export class ModelDirectoryResolver extends Service {
       (selection) => {
         const address = sessions.subagentAddress(sessionId)
         return address === undefined
-          ? this.ctx.remote.session.selectModel({ sessionId, ...selection })
+          ? this.ctx.remote.session.selectModel({ sessionId, ...selection, defer: true })
           : this.ctx.remote.subagents.selectModelByUser({
             childSessionId: sessionId, ...selection,
           })
