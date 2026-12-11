@@ -31,6 +31,8 @@ fork 保留包含截点的 `atSeq` 请求字段，并默认选择已完成轮次
 
 提示重试按首次已提交入队记录中的请求标识去重，消息被领取或删除后仍然有效。异步附件准备结束后再次检查，因此并发重试只接受一条输入。接受确认入队，不代表执行或完成。
 
+外部运行时可以推迟跨引擎切换：此时 `session/selectModel` 只记录选择、不打开 Session；下一条被接受的 `session/prompt` 会在任何准入工作之前，通过 `ExternalAgents.handoffPrompt` 取得真正执行这条消息的 Agent。运行时在那里创建引擎 Session 并返回该 Agent，回执用它的 `sessionId` 取代被寻址的会话，`validatePrompt` 针对真正执行该回合的 Agent 运行。Host 通过 `SessionController.externalPromptHandoff` 声明该能力，因此运行时遇到较旧的 Host 时仍会在选择时直接打开引擎 Session。对这类回执，Client Session 不在被寻址会话的日志中发布本地回显，而是发出 `session/prompt-handoff`（`{ from, to }`），让界面跟随实际接收提示词的 Session。
+
 控制器通过可选服务方法 `agentPresets.presetForSession(session)` 读取 Session 已记录的预设。null 结果表示未记录预设；服务缺席表示控制器无法获知预设身份。
 
 历史页与 follow opening 快照为每个持久 Session 事件携带一条 `{ type: 'event', event: SessionWireEvent }` record。Client 把每条已接受 record 保留为一个持久 `SessionEventLikeEntry`；Assistant token 边界保留在 `assistant/message` 或 `assistant/attempt` 的紧凑流内。工具参数、结果内容、失败信息和 `tool/result.data.meta` 原样通过；控制器不解析工具定义、不运行展示转换器，也不附加 UI 数据。

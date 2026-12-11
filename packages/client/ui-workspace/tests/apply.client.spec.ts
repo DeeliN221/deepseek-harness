@@ -720,6 +720,24 @@ describe('ui-workspace apply', () => {
     }
   })
 
+  it('follows a prompt handoff to the Session the Host materialized', async () => {
+    const b = await bench()
+    b.setWorkspaces(workspaceState([workspace('alpha', ['one', 'two'])]))
+    b.setSessions(sessionState([summary('one', 1), summary('two', 2)]))
+    declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
+    await b.ctx.plugin({ inject: [...inject], apply }, syncedConfig({ recentViewLimit: 10 })).await()
+    // Let startup restoration settle before driving the view by hand.
+    await settled()
+    b.ctx.uiWorkspace.openSession(sid('one'))
+    await settled()
+    // The Host admitted the prompt in the engine Session; the view follows it.
+    b.ctx.emit('session/prompt-handoff', { from: sid('one'), to: sid('two') })
+    await vi.waitFor(() => {
+      expect(b.retain).toHaveBeenCalledWith(sid('two'), expect.anything())
+    })
+    expect(b.retain).toHaveBeenCalledWith(sid('two'), expect.objectContaining({ source: 'mainView' }))
+  })
+
   it('the notice share takes the notice down, undoes an archive, and shows the archived rows', async () => {
     const b = await bench()
     declare(b.slots, 'sidebar.workspaces', 'shell.overlay')

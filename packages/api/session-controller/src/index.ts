@@ -177,6 +177,13 @@ export class SessionController extends TypertRemoteService {
     }),
   })
 
+  /**
+   * Whether this Host materializes a recorded cross-engine choice when the next
+   * prompt arrives. An external runtime reads it before deferring a switch: a
+   * Host without this capability only supports eager engine Sessions.
+   */
+  readonly externalPromptHandoff: boolean = true
+
   private historyController!: HistoryController
   private stateController!: StateController
   private webController!: WebController
