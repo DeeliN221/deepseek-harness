@@ -53,6 +53,7 @@ import {
 import { createWorkspaceShortcutControls, installWorkspaceShortcuts } from './shortcuts.ts'
 import { UiWorkspaceService } from './navigation.ts'
 import { createWorkspaceViewStore } from './stores.ts'
+import { relayChainIds } from './tree.ts'
 import { WorkspaceBrowser } from './rows/WorkspaceBrowser.tsx'
 import { ArchiveSessionRowButton, SessionArchiveConfirmDialog } from './session-actions/ArchiveSession.tsx'
 import { derive } from './session-actions/derived.ts'
@@ -221,10 +222,26 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
   const renameRequest = derive(shortcutControls.state, state => state.renameTarget)
   const archiveRequest = createSnapshotStore<SessionArchiveConfirmRequest | null>(null)
   const requestSessionRename = shortcutControls.rename
+  /**
+   * Archive one conversation row as a whole: the Session plus every Session its
+   * model-switch chain groups, so a collapsed chain never leaves its later
+   * segments behind. The Host still decides each Session's running work.
+   * @param sessionId - the row's Session.
+   * @param stopActivity - stop running work instead of asking about it.
+   * @returns resolution after the chain is durable; the first refusal or failure rejects.
+   */
+  const archiveChain = async (sessionId: SessionId, stopActivity: boolean): Promise<void> => {
+    for (const id of relayChainIds(sessions.list.getSnapshot(), sessionId)) {
+      if (stopActivity) await uiWorkspace.archiveSession(id, { stopActivity: true })
+      else await uiWorkspace.archiveSession(id)
+    }
+  }
   const unarchiveSession = (sessionId: SessionId): void => {
-    uiWorkspace.unarchiveSession(sessionId).catch((reason: unknown) => {
-      console.warn('session unarchive rejected:', reason)
-    })
+    for (const id of relayChainIds(sessions.list.getSnapshot(), sessionId)) {
+      uiWorkspace.unarchiveSession(id).catch((reason: unknown) => {
+        console.warn('session unarchive rejected:', reason)
+      })
+    }
   }
   const renameSession: SessionRenameDialogInjected['renameSession'] = async (sessionId, title) => {
     const result = await sessions.using(
@@ -267,7 +284,7 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     // The Host's refusal for running work is the one case that asks first:
     // the confirmation names that work and offers to stop it.
     archiveSession: (sessionId) => {
-      uiWorkspace.archiveSession(sessionId).then(() => archiveNotice(sessionId, 'archived')).catch((reason: unknown) => {
+      archiveChain(sessionId, false).then(() => archiveNotice(sessionId, 'archived')).catch((reason: unknown) => {
         const activity = activeSessionRefusal(reason)
         if (activity === undefined) {
           console.warn('session archive rejected:', reason)
@@ -285,7 +302,7 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     hooks: { archiveRequest },
     settleSessionArchive: () => { archiveRequest.set(null) },
     stopAndArchiveSession: async (sessionId) => {
-      await uiWorkspace.archiveSession(sessionId, { stopActivity: true })
+      await archiveChain(sessionId, true)
       await archiveNotice(sessionId, 'stoppedAndArchived')
     },
   })

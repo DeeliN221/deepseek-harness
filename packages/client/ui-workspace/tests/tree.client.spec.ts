@@ -11,7 +11,8 @@ import type { SessionProjectionSnapshot } from '@deepseek-ai/dsh-api-session-con
 import {
   type ArchivedFilter,
   currentRowSessionId, deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, sessionSearchIndex, owningGroupKey,
-  owningParentFolder, pinCurrentBlank, reconcileManualOrder, sessionMemberIds, visibleSessionIds, workspaceLabel, UNGROUPED_KEY,
+  owningParentFolder, pinCurrentBlank, reconcileManualOrder, relayChainIds, sessionMemberIds, visibleSessionIds,
+  workspaceLabel, UNGROUPED_KEY,
 } from '../src/client/tree.ts'
 import { createWorkspaceViewStore } from '../src/client/stores.ts'
 
@@ -136,6 +137,38 @@ describe('currentRowSessionId', () => {
   it('stops at an absent parent or a lineage cycle', () => {
     expect(currentRowSessionId(withMain(list(sub('orphan', 'missing')), sid('orphan')))).toBe('orphan')
     expect(currentRowSessionId(withMain(list(sub('a', 'b'), sub('b', 'a')), sid('a')))).toBe('a')
+  })
+})
+
+describe('relayChainIds', () => {
+  const segment = (id: string, updatedAt: number, relayFrom: string): SessionSummary => ({
+    ...summary(id, updatedAt),
+    projectionValues: {
+      sessionListMetadata: { blank: false, lastPromptAt: null, relayFromSessionId: sid(relayFrom), relayAt: updatedAt },
+    },
+  })
+
+  it('returns the root and every later segment whatever member is named', () => {
+    const sessions = list(summary('root', 1), segment('acp', 2, 'root'), segment('native', 3, 'acp'))
+    expect(relayChainIds(sessions, sid('root'))).toEqual(['root', 'acp', 'native'])
+    expect(relayChainIds(sessions, sid('acp'))).toEqual(['root', 'acp', 'native'])
+    expect(relayChainIds(sessions, sid('native'))).toEqual(['root', 'acp', 'native'])
+  })
+
+  it('orders later segments oldest first when one source switched engines twice', () => {
+    const sessions = list(summary('root', 1), segment('later', 9, 'root'), segment('earlier', 4, 'root'))
+    expect(relayChainIds(sessions, sid('root'))).toEqual(['root', 'earlier', 'later'])
+  })
+
+  it('leaves an ordinary Session alone and stops at a predecessor the snapshot does not hold', () => {
+    expect(relayChainIds(list(summary('plain', 1)), sid('plain'))).toEqual(['plain'])
+    expect(relayChainIds(list(segment('orphan', 1, 'purged')), sid('orphan'))).toEqual(['orphan'])
+  })
+
+  it('visits every member of a cyclic link once', () => {
+    const chain = relayChainIds(list(segment('a', 1, 'b'), segment('b', 2, 'a')), sid('a'))
+    expect(new Set(chain)).toEqual(new Set(['a', 'b']))
+    expect(chain).toHaveLength(2)
   })
 })
 

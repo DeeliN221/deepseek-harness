@@ -36,6 +36,13 @@ const sid = (id: string) => id as SessionId
 const summary = (id: string, updatedAt: number): SessionSummary => ({
   id: sid(id), displayTitle: id, running: false, blank: false, updatedAt, retainedBy: {},
 })
+/** A later model-switch segment: its list metadata names the Session it relayed from. */
+const segment = (id: string, updatedAt: number, relayFrom: string): SessionSummary => ({
+  ...summary(id, updatedAt),
+  projectionValues: {
+    sessionListMetadata: { blank: false, lastPromptAt: null, relayFromSessionId: sid(relayFrom), relayAt: updatedAt },
+  },
+})
 const sessionState = (items: readonly SessionSummary[]): SessionListState => ({
   ids: items.map(item => item.id),
   byId: Object.fromEntries(items.map(item => [item.id, item])),
@@ -625,6 +632,64 @@ describe('ui-workspace apply', () => {
       await confirm.stopAndArchiveSession(sid('busy'))
       expect(archiveSession).toHaveBeenLastCalledWith('busy', { stopActivity: true })
       expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'stoppedAndArchived', sessionId: 'busy', seq: 1 })
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('archives a model-switch chain as one row and restores the whole chain', async () => {
+    const b = await bench()
+    b.setWorkspaces(workspaceState([workspace('alpha', ['root', 'acp', 'native'])]))
+    b.setSessions(sessionState([summary('root', 1), segment('acp', 2, 'root'), segment('native', 3, 'acp')]))
+    declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
+    await b.ctx.plugin({ inject: [...inject], apply }, syncedConfig({ recentViewLimit: 10 })).await()
+    const archiveSession = vi.spyOn(b.ctx.uiWorkspace, 'archiveSession').mockResolvedValue(undefined)
+    const unarchiveSession = vi.spyOn(b.ctx.uiWorkspace, 'unarchiveSession').mockResolvedValue(undefined)
+    const toast = faceOf(entry(b.slots, 'shell.overlay', 'workspace.row-toast')) as RowToastInjected
+    const archive = faceOf(entry(b.slots, ROW_ACTION, 'archive')) as ArchiveSessionInjected
+
+    archive.archiveSession(sid('root'))
+    await vi.waitFor(() => {
+      expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'archived', sessionId: 'root', seq: 1 })
+    })
+    // One row means one conversation: the collapsed segments archive with it.
+    expect(archiveSession.mock.calls).toEqual([['root'], ['acp'], ['native']])
+
+    // Naming any segment restores the conversation it belongs to.
+    archive.unarchiveSession(sid('native'))
+    await settled()
+    expect(unarchiveSession.mock.calls).toEqual([['root'], ['acp'], ['native']])
+  })
+
+  it('archives every segment of a refused chain once the confirmation stops the work', async () => {
+    const b = await bench()
+    b.setWorkspaces(workspaceState([workspace('alpha', ['root', 'acp', 'native'])]))
+    b.setSessions(sessionState([summary('root', 1), segment('acp', 2, 'root'), segment('native', 3, 'acp')]))
+    declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
+    await b.ctx.plugin({ inject: [...inject], apply }, syncedConfig({ recentViewLimit: 10 })).await()
+    const activity = [{ kind: 'turn' as const }]
+    const refusal = Object.assign(new Error('workspace session archive failed: workspace/session-active: active'), {
+      name: 'WorkspaceArchiveError',
+      rpcError: new RemoteError('workspace/session-active', 'active', { sessionId: sid('acp'), activity }),
+    })
+    const archiveSession = vi.spyOn(b.ctx.uiWorkspace, 'archiveSession')
+      .mockRejectedValueOnce(refusal)
+      .mockResolvedValue(undefined)
+    const archive = faceOf(entry(b.slots, ROW_ACTION, 'archive')) as ArchiveSessionInjected
+    const confirm = faceOf(entry(b.slots, 'shell.overlay', 'workspace.session-archive')) as SessionArchiveConfirmInjected
+    const toast = faceOf(entry(b.slots, 'shell.overlay', 'workspace.row-toast')) as RowToastInjected
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      archive.archiveSession(sid('root'))
+      await vi.waitFor(() => {
+        expect(confirm.hooks.archiveRequest.getSnapshot()).toEqual({ sessionId: 'root', displayTitle: 'root', activity })
+      })
+      expect(warn).not.toHaveBeenCalled()
+      await confirm.stopAndArchiveSession(sid('root'))
+      expect(archiveSession.mock.calls).toEqual([
+        ['root'], ['root', { stopActivity: true }], ['acp', { stopActivity: true }], ['native', { stopActivity: true }],
+      ])
+      expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'stoppedAndArchived', sessionId: 'root', seq: 1 })
     } finally {
       warn.mockRestore()
     }
