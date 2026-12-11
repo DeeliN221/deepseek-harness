@@ -661,6 +661,31 @@ describe('ui-workspace apply', () => {
     expect(unarchiveSession.mock.calls).toEqual([['root'], ['acp'], ['native']])
   })
 
+  it('keeps a partially archived chain reversible when a later segment fails', async () => {
+    const b = await bench()
+    b.setWorkspaces(workspaceState([workspace('alpha', ['root', 'acp', 'native'])]))
+    b.setSessions(sessionState([summary('root', 1), segment('acp', 2, 'root'), segment('native', 3, 'acp')]))
+    declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
+    await b.ctx.plugin({ inject: [...inject], apply }, syncedConfig({ recentViewLimit: 10 })).await()
+    const explosion = new Error('archive exploded')
+    const archiveSession = vi.spyOn(b.ctx.uiWorkspace, 'archiveSession')
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(explosion)
+    const archive = faceOf(entry(b.slots, ROW_ACTION, 'archive')) as ArchiveSessionInjected
+    const toast = faceOf(entry(b.slots, 'shell.overlay', 'workspace.row-toast')) as RowToastInjected
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      archive.archiveSession(sid('root'))
+      await vi.waitFor(() => {
+        expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'archived', sessionId: 'root', seq: 1 })
+      })
+      expect(warn).toHaveBeenCalledWith('session archive rejected:', explosion)
+      expect(archiveSession.mock.calls).toEqual([['root'], ['acp']])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('archives every segment of a refused chain once the confirmation stops the work', async () => {
     const b = await bench()
     b.setWorkspaces(workspaceState([workspace('alpha', ['root', 'acp', 'native'])]))
