@@ -243,21 +243,32 @@ function hasToolCall(blocks: readonly AssistantBlock[]): boolean {
   return blocks.some(block => block.kind === 'tool-call')
 }
 
+function replyLength(blocks: readonly AssistantBlock[]): number {
+  let total = 0
+  for (const block of blocks) {
+    if (block.kind === 'text') total += block.text.length
+  }
+  return total
+}
+
 /**
  * The reply a later Step only restates. A Step that declares the Turn result in `turn_status`
  * while carrying a reply delivers the model's answer; the Steps after it hold the protocol
- * closing, whose condensed retelling must not displace that answer. Any Step after the
- * declaration that calls a Tool makes the Turn's work current again, so no earlier reply moves.
+ * closing, whose condensed retelling must not displace that answer. A later reply that is not
+ * shorter than the declared one carries new content instead, and any Step after the declaration
+ * that calls a Tool makes the Turn's work current again: neither moves the boundary.
  */
 function declaredAnswer(
   turn: TurnLocation,
   lastStep: number,
+  lastLength: number,
 ): Readonly<FinalAssistantChatData> | undefined {
   for (let index = turn.steps.length - 1; index >= 0; index -= 1) {
     const data: Readonly<AssistantChatData> | undefined = turn.steps[index]?.data.get('assistant-step')
     if (!isFinalAssistant(data) || data.step >= lastStep) continue
     if (!hasToolCall(data.blocks)) continue
-    return data.blocks.some(declaresTurnEnd) && hasAssistantReplyContent(data.blocks) ? data : undefined
+    const answers = data.blocks.some(declaresTurnEnd) && hasAssistantReplyContent(data.blocks)
+    return answers && replyLength(data.blocks) >= lastLength ? data : undefined
   }
   return undefined
 }
@@ -267,7 +278,7 @@ function latestAnswer(turn: TurnLocation): Readonly<FinalAssistantChatData> | nu
   const data: Readonly<AssistantChatData> | undefined = latestStep?.data.get('assistant-step')
   if (!isFinalAssistant(data) || !hasAssistantReplyContent(data.blocks)) return null
   if (hasToolCall(data.blocks)) return data.blocks.some(declaresTurnEnd) ? data : null
-  return declaredAnswer(turn, data.step) ?? data
+  return declaredAnswer(turn, data.step, replyLength(data.blocks)) ?? data
 }
 
 function processSpec(state: TurnProcessState, turn: TurnLocation): TurnProcessSpec | null {
