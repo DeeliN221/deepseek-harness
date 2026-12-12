@@ -168,6 +168,8 @@ def ensure_hindsight_home():
     the container is recreated; without it the plugin falls back to the cloud
     endpoint, finds no bank and silently injects nothing.
     """
+    if os.environ.get('HINDSIGHT_CONFIG'):
+        return
     source = HINDSIGHT_HOME
     target = Path.home() / '.hindsight'
     try:
