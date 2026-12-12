@@ -91,12 +91,14 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
     && routedNode?.kind === 'assistant-step'
     && groupPart !== 'reasoning'
     && hasAssistantReplyContent(routedNode.data.blocks)
+  // The answer row itself stays outside the fold; every other Node in the range, including the
+  // protocol closing after an answer that declared the Turn result, folds with the process.
   const processMember = routedNode !== undefined
     && processWindowReady
     && !replyRow
     && !isAtOrOutside(routedNode, 'turn')
     && routedNode.anchorSeq >= processSpec.processStartSeq
-    && (liveProcess || processSpec.answerAnchorSeq === null || routedNode.anchorSeq < processSpec.answerAnchorSeq
+    && (liveProcess || processSpec.answerAnchorSeq === null || routedNode.anchorSeq !== processSpec.answerAnchorSeq
       || (groupPart === 'reasoning' && routedNode.kind === 'assistant-step' && routedNode.data.step === processSpec.answerStep))
   const processAnswer = routedNode !== undefined
     && processWindowReady

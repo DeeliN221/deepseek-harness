@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {
-  ConversationLocation, ConversationNodeContext, ConversationNodeDefinition, TurnLocation,
+  AssistantBlock, ConversationLocation, ConversationNodeContext, ConversationNodeDefinition, TurnLocation,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-llm-retry/types'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -225,11 +225,49 @@ function isFinalAssistant(
   return data?.finalNode !== undefined
 }
 
+/** `turn_status` declarations that conclude the model's own answer for a Turn. */
+const TERMINAL_TURN_STATUS: ReadonlySet<string> = new Set(['done', 'blocked'])
+
+function declaresTurnEnd(block: AssistantBlock): boolean {
+  if (block.kind !== 'tool-call' || block.name !== 'turn_status') return false
+  try {
+    const parsed: unknown = JSON.parse(block.argsRaw)
+    if (typeof parsed !== 'object' || parsed === null || !('status' in parsed)) return false
+    return typeof parsed.status === 'string' && TERMINAL_TURN_STATUS.has(parsed.status)
+  } catch {
+    return false
+  }
+}
+
+function hasToolCall(blocks: readonly AssistantBlock[]): boolean {
+  return blocks.some(block => block.kind === 'tool-call')
+}
+
+/**
+ * The reply a later Step only restates. A Step that declares the Turn result in `turn_status`
+ * while carrying a reply delivers the model's answer; the Steps after it hold the protocol
+ * closing, whose condensed retelling must not displace that answer. Any Step after the
+ * declaration that calls a Tool makes the Turn's work current again, so no earlier reply moves.
+ */
+function declaredAnswer(
+  turn: TurnLocation,
+  lastStep: number,
+): Readonly<FinalAssistantChatData> | undefined {
+  for (let index = turn.steps.length - 1; index >= 0; index -= 1) {
+    const data: Readonly<AssistantChatData> | undefined = turn.steps[index]?.data.get('assistant-step')
+    if (!isFinalAssistant(data) || data.step >= lastStep) continue
+    if (!hasToolCall(data.blocks)) continue
+    return data.blocks.some(declaresTurnEnd) && hasAssistantReplyContent(data.blocks) ? data : undefined
+  }
+  return undefined
+}
+
 function latestAnswer(turn: TurnLocation): Readonly<FinalAssistantChatData> | null {
   const latestStep = turn.steps.at(-1)
   const data: Readonly<AssistantChatData> | undefined = latestStep?.data.get('assistant-step')
   if (!isFinalAssistant(data) || !hasAssistantReplyContent(data.blocks)) return null
-  return data.blocks.some(block => block.kind === 'tool-call') ? null : data
+  if (hasToolCall(data.blocks)) return data.blocks.some(declaresTurnEnd) ? data : null
+  return declaredAnswer(turn, data.step) ?? data
 }
 
 function processSpec(state: TurnProcessState, turn: TurnLocation): TurnProcessSpec | null {
