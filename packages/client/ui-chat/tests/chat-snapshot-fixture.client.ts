@@ -24,6 +24,53 @@ import { isAtOrOutside, type ChatGroupTree } from '../src/client/contract/group-
 
 const EMPTY: readonly never[] = []
 
+/** Terminal `turn_status` declarations that conclude the model's own answer for a Turn. */
+const TERMINAL_TURN_STATUS: ReadonlySet<string> = new Set(['done', 'blocked'])
+
+function hasToolCall(blocks: AssistantChatData['blocks']): boolean {
+  return blocks.some(block => block.kind === 'tool-call')
+}
+
+function declaresTurnEnd(candidate: AssistantChatData): boolean {
+  return candidate.blocks.some((block) => {
+    if (block.kind !== 'tool-call' || block.name !== 'turn_status') return false
+    try {
+      const parsed: unknown = JSON.parse(block.argsRaw)
+      if (typeof parsed !== 'object' || parsed === null || !('status' in parsed)) return false
+      return typeof parsed.status === 'string' && TERMINAL_TURN_STATUS.has(parsed.status)
+    } catch {
+      return false
+    }
+  })
+}
+
+/**
+ * The reply a later Step only restates: a Step that declared the Turn result while carrying a
+ * reply ends the model's answer, so a Step after it that merely retells that answer loses the
+ * boundary. Mirrors the Turn definition's own answer selection.
+ */
+function latestAnswerOf(
+  assistants: readonly AssistantChatData[],
+  latestStep: number,
+): FinalAssistantChatData | undefined {
+  const latest = assistants.findLast((candidate): candidate is FinalAssistantChatData =>
+    candidate.step === latestStep
+    && candidate.finalNode !== undefined
+    && hasAssistantReplyContent(candidate.blocks))
+  if (latest === undefined) return undefined
+  if (hasToolCall(latest.blocks)) return declaresTurnEnd(latest) ? latest : undefined
+  const ordered = assistants
+    .filter((candidate): candidate is FinalAssistantChatData => candidate.finalNode !== undefined
+      && candidate.step < latest.step)
+    .sort((left, right) => left.finalNode.seq - right.finalNode.seq)
+  for (let index = ordered.length - 1; index >= 0; index -= 1) {
+    const candidate = ordered[index]
+    if (candidate === undefined || !hasToolCall(candidate.blocks)) continue
+    return declaresTurnEnd(candidate) && hasAssistantReplyContent(candidate.blocks) ? candidate : latest
+  }
+  return latest
+}
+
 function sameValues<T>(left: readonly T[], right: readonly T[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index])
 }
@@ -430,11 +477,7 @@ export function chatSnapshotFixture(input: {
         return typeof step === 'number' ? [step] : []
       }),
     )
-    const answer = assistants.findLast((candidate): candidate is FinalAssistantChatData =>
-      candidate.step === latestStep
-      && candidate.finalNode !== undefined
-      && hasAssistantReplyContent(candidate.blocks)
-      && !candidate.blocks.some(block => block.kind === 'tool-call'))
+    const answer = latestAnswerOf(assistants, latestStep)
     const controlAnchor = inTurn.find(candidate => candidate.kind === 'assistant-step'
       || candidate.kind === 'tool-call'
       || candidate.kind === 'model-retry')

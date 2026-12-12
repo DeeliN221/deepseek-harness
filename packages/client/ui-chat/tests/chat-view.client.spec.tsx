@@ -4280,6 +4280,38 @@ describe('ChatView', () => {
     expect(reasoning()).toBeNull()
   })
 
+  it('keeps the reply that declares the Turn result instead of the Step that restates it', () => {
+    const declared = {
+      ...assistant(2, 'the whole answer', 1, 1),
+      blocks: [
+        { kind: 'text' as const, text: 'the whole answer' },
+        { kind: 'tool-call' as const, callId: 'declare', name: 'turn_status', argsRaw: '{"status":"done"}' },
+      ],
+    }
+    const h = makeHarness({
+      nodes: [
+        user(1, 'question'),
+        declared,
+        toolResult(3, 'declare', 'turn_status'),
+        assistant(5, 'a short restatement', 1, 2),
+      ],
+      turnEnds: new Map([[1, 6]]),
+      turnTimings: new Map([[1, { startTime: 1_000, endTime: 5_000 }]]),
+    })
+    const view = render(<h.ChatView {...h.props} />)
+    const answer = (): HTMLElement => view.getByText('the whole answer').closest<HTMLElement>('[data-chat-flow-kind]')!
+    const restatement = (): HTMLElement => view.getByText('a short restatement').closest<HTMLElement>('[data-chat-flow-kind]')!
+
+    act(() => { h.setFoldedReplies('final') })
+    // The declared answer stays visible, its own Tool row and the later Step fold.
+    expect(answer().getAttribute('hidden')).toBeNull()
+    expect(restatement().getAttribute('hidden')).toBe('until-found')
+    expect(view.container.querySelectorAll('[data-turn-process-member]')).toHaveLength(2)
+
+    act(() => { h.setFoldedReplies('all') })
+    expect(restatement().getAttribute('hidden')).toBeNull()
+  })
+
   it('folds injected Context with the visible Turn process and reveals it on expansion', () => {
     const h = makeHarness({
       nodes: [

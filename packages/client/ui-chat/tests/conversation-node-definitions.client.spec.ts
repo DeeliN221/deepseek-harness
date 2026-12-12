@@ -554,6 +554,39 @@ describe('built-in conversation node Definitions', () => {
     })
   })
 
+  it('keeps the reply that declares the Turn result over a later restating Step', () => {
+    const declaring = {
+      ...assistantMessage('declaring-1', 'the whole answer'),
+      content: [
+        { type: 'text', text: 'the whole answer' },
+        { type: 'tool-call', id: 'call-declare', name: 'turn_status', arguments: '{"status":"done"}' },
+      ],
+    }
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'assistant/message', {
+        turn: 1, step: 1, message: declaring,
+      }, { surfaceOp: 'append' }),
+      at(4, 'tool/call', {
+        turn: 1, step: 1, callId: 'call-declare', name: 'turn_status', arguments: '{"status":"done"}',
+      }),
+      at(5, 'tool/result', {
+        turn: 1, step: 1, message: toolResult('call-declare', 'done'),
+      }, { surfaceOp: 'append' }),
+      at(6, 'step/end', { turn: 1, step: 1 }),
+      at(7, 'step/start', { turn: 1, step: 2 }),
+      at(8, 'assistant/message', {
+        turn: 1, step: 2, message: assistantMessage('restating-2', 'a short restatement'),
+      }, { surfaceOp: 'append' }),
+      at(9, 'step/end', { turn: 1, step: 2 }),
+      at(10, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ])
+    const process = snapshot(value).timeline.turns.get(1)?.data.get('turn-process')
+    // The reply that declared the Turn result stays the answer; the restating Step folds with the process.
+    expect(process).toMatchObject({ answerStep: 1, answerAnchorSeq: 3 })
+  })
+
   it('orders the opening User before its process control and later steering', () => {
     const steering = textMessage('steer-1', 'change direction')
     const value = assembler([
