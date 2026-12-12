@@ -4282,9 +4282,9 @@ describe('ChatView', () => {
 
   it('keeps the reply that declares the Turn result instead of the Step that restates it', () => {
     const declared = {
-      ...assistant(2, 'the whole answer', 1, 1),
+      ...assistant(2, 'the whole answer with every detail', 1, 1),
       blocks: [
-        { kind: 'text' as const, text: 'the whole answer' },
+        { kind: 'text' as const, text: 'the whole answer with every detail' },
         { kind: 'tool-call' as const, callId: 'declare', name: 'turn_status', argsRaw: '{"status":"done"}' },
       ],
     }
@@ -4299,7 +4299,7 @@ describe('ChatView', () => {
       turnTimings: new Map([[1, { startTime: 1_000, endTime: 5_000 }]]),
     })
     const view = render(<h.ChatView {...h.props} />)
-    const answer = (): HTMLElement => view.getByText('the whole answer').closest<HTMLElement>('[data-chat-flow-kind]')!
+    const answer = (): HTMLElement => view.getByText('the whole answer with every detail').closest<HTMLElement>('[data-chat-flow-kind]')!
     const restatement = (): HTMLElement => view.getByText('a short restatement').closest<HTMLElement>('[data-chat-flow-kind]')!
 
     act(() => { h.setFoldedReplies('final') })

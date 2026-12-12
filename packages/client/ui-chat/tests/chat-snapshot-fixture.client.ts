@@ -31,6 +31,14 @@ function hasToolCall(blocks: AssistantChatData['blocks']): boolean {
   return blocks.some(block => block.kind === 'tool-call')
 }
 
+function replyLength(blocks: AssistantChatData['blocks']): number {
+  let total = 0
+  for (const block of blocks) {
+    if (block.kind === 'text') total += block.text.length
+  }
+  return total
+}
+
 function declaresTurnEnd(candidate: AssistantChatData): boolean {
   return candidate.blocks.some((block) => {
     if (block.kind !== 'tool-call' || block.name !== 'turn_status') return false
@@ -66,7 +74,8 @@ function latestAnswerOf(
   for (let index = ordered.length - 1; index >= 0; index -= 1) {
     const candidate = ordered[index]
     if (candidate === undefined || !hasToolCall(candidate.blocks)) continue
-    return declaresTurnEnd(candidate) && hasAssistantReplyContent(candidate.blocks) ? candidate : latest
+    const answers = declaresTurnEnd(candidate) && hasAssistantReplyContent(candidate.blocks)
+    return answers && replyLength(candidate.blocks) >= replyLength(latest.blocks) ? candidate : latest
   }
   return latest
 }

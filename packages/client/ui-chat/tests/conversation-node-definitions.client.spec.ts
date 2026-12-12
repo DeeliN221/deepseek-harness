@@ -556,9 +556,9 @@ describe('built-in conversation node Definitions', () => {
 
   it('keeps the reply that declares the Turn result over a later restating Step', () => {
     const declaring = {
-      ...assistantMessage('declaring-1', 'the whole answer'),
+      ...assistantMessage('declaring-1', 'the whole answer with every detail the reader needs'),
       content: [
-        { type: 'text', text: 'the whole answer' },
+        { type: 'text', text: 'the whole answer with every detail the reader needs' },
         { type: 'tool-call', id: 'call-declare', name: 'turn_status', arguments: '{"status":"done"}' },
       ],
     }
@@ -585,6 +585,39 @@ describe('built-in conversation node Definitions', () => {
     const process = snapshot(value).timeline.turns.get(1)?.data.get('turn-process')
     // The reply that declared the Turn result stays the answer; the restating Step folds with the process.
     expect(process).toMatchObject({ answerStep: 1, answerAnchorSeq: 3 })
+  })
+
+  it('keeps a longer reply after a short declaration Step as the answer', () => {
+    const declaring = {
+      ...assistantMessage('declaring-3', 'done'),
+      content: [
+        { type: 'text', text: 'done' },
+        { type: 'tool-call', id: 'call-declare-3', name: 'turn_status', arguments: '{"status":"done"}' },
+      ],
+    }
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'assistant/message', {
+        turn: 1, step: 1, message: declaring,
+      }, { surfaceOp: 'append' }),
+      at(4, 'tool/call', {
+        turn: 1, step: 1, callId: 'call-declare-3', name: 'turn_status', arguments: '{"status":"done"}',
+      }),
+      at(5, 'tool/result', {
+        turn: 1, step: 1, message: toolResult('call-declare-3', 'done'),
+      }, { surfaceOp: 'append' }),
+      at(6, 'step/end', { turn: 1, step: 1 }),
+      at(7, 'step/start', { turn: 1, step: 2 }),
+      at(8, 'assistant/message', {
+        turn: 1, step: 2, message: assistantMessage('answer-4', 'the whole answer that arrived after the declaration'),
+      }, { surfaceOp: 'append' }),
+      at(9, 'step/end', { turn: 1, step: 2 }),
+      at(10, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ])
+    const process = snapshot(value).timeline.turns.get(1)?.data.get('turn-process')
+    // A longer reply is new content, not a restatement: the boundary stays on the last Step.
+    expect(process).toMatchObject({ answerStep: 2, answerAnchorSeq: 8 })
   })
 
   it('orders the opening User before its process control and later steering', () => {
