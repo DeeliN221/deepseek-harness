@@ -116,6 +116,8 @@ function treeHash(dir) {
   const walk = (current) => {
     for (const entry of readdirSync(current, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       if (entry.name === '.git' || entry.name === 'node_modules') continue
+      // Test, coverage and doc trees never reach a runtime; a lean copy still matches.
+      if (['test', 'tests', 'docs', 'coverage'].includes(entry.name)) continue
       const path = join(current, entry.name)
       if (entry.isDirectory()) walk(path)
       else if (statSync(path).isFile()) hash.update(`${path.slice(dir.length)}\0`).update(readFileSync(path))
