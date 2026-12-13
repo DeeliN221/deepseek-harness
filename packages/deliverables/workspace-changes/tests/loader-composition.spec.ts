@@ -82,7 +82,7 @@ describe('real Loader composition', { timeout: 30_000 }, () => {
     expect(rest).toEqual([])
     expect(recorded).toEqual({
       turn: 1, cwd, total: 1, added: 1, deleted: 0,
-      files: [{ path: 'tracked.txt', display: 'tracked.txt', added: 1, deleted: 0, status: 'modified' }],
+      files: [{ path: 'tracked.txt', display: 'tracked.txt', added: 1, deleted: 0 }],
       snapshot: { before: expect.stringMatching(/^[0-9a-f]+$/) as string, after: expect.stringMatching(/^[0-9a-f]+$/) as string },
     })
   })

@@ -1,9 +1,6 @@
 /** Per-turn workspace change summaries, the Session event announcing them, and the Host service serving them with their comparisons. */
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 
-/** How one turn changed a listed file. */
-export type WorkspaceChangedStatus = 'added' | 'deleted' | 'modified' | 'moved'
-
 /** One file changed during a turn, with line counts from git or from the whole-file captures around its file-tool edits. */
 export interface WorkspaceChangedFile {
   /** Path relative to the Session working directory, or an absolute Host path outside it. */
@@ -22,11 +19,9 @@ export interface WorkspaceChangedFile {
   binary?: true
   /** Present when a captured side exceeded the plugin's `maxFileBytes`; the file is listed without counts or comparison. */
   oversized?: true
-  /** How the turn changed the file; absent on summaries recorded before this field existed. */
-  status?: WorkspaceChangedStatus
 }
 
-/** Files changed during one top-level turn, kept on the Host until its Session is disposed. */
+/** Files changed during one top-level turn, carried by its `workspace/changes` event. */
 export interface WorkspaceChangesSummary {
   /** The turn whose file changes this summary describes. */
   turn: number
@@ -234,16 +229,15 @@ export interface WorkspaceChanges {
 /**
  * One `workspace/changes` event.
  *
- * The summary travels with the event, so a conversation keeps showing every turn's changed files after a Host restart
- * and on another device. Per-file comparisons and restores still depend on the Host that recorded them.
+ * The summary travels with the event — without its snapshot ids, which address a temporary directory — so a
+ * conversation keeps showing every turn's changed files after a Host restart and on another device. Per-file
+ * comparisons and restores still depend on the Host that recorded them.
  */
 export type WorkspaceChangesEvent = {
   /** The turn this event closes. */
   readonly turn: number
-  /** The turn's changed files; absent when the event only marks earlier turns reviewed. */
+  /** The turn's changed files; absent on an event recorded before the summary traveled with it. */
   readonly summary?: WorkspaceChangesSummary
-  /** Present on the review boundary an acknowledgement appends, which clears earlier turns from the pending list. */
-  readonly reviewed?: true
 }
 
 declare module '@deepseek-ai/dsh-session/types' {
@@ -251,7 +245,7 @@ declare module '@deepseek-ai/dsh-session/types' {
     /**
      * A completed top-level turn's changed files were summarized. The summary itself rides the event, so readers
      * reconstruct it from the log; `workspaceChanges` serves comparisons and restores while the Session lives.
-     * The latest event for one turn replaces earlier ones.
+     * The latest event for one turn replaces earlier ones, an empty list superseding an earlier record.
      */
     'workspace/changes': WorkspaceChangesEvent
   }

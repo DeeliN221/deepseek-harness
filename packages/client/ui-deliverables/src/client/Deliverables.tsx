@@ -103,14 +103,15 @@ export function Deliverables({
   const host = usePresentedHost(value => value)
   const announced = showCodeDiff ? matched.changes : null
   const summary = useChangesSummary(value => announced === null ? undefined : value[changesSummaryUrl(sessionId, announced.seq)])
-  useEffect(() => {
-    if (announced !== null && summary === undefined) void loadChangesSummary(sessionId, announced.seq)
-  }, [announced, summary, sessionId, loadChangesSummary])
-  // The event's own summary outlives this Host; the served one adds nothing to the card beyond the same fields.
+  // The event's own summary outlives this Host, so a recorded turn needs no round trip at all.
   const persisted = announced?.summary
-  const shown = typeof summary === 'object' && summary.files.length > 0
-    ? summary
-    : persisted !== undefined && persisted.files.length > 0 ? persisted : undefined
+  const served = typeof summary === 'object' && summary.files.length > 0 ? summary : undefined
+  useEffect(() => {
+    if (announced !== null && served === undefined && persisted === undefined) {
+      void loadChangesSummary(sessionId, announced.seq)
+    }
+  }, [announced, served, persisted, sessionId, loadChangesSummary])
+  const shown = served ?? (persisted !== undefined && persisted.files.length > 0 ? persisted : undefined)
   const changes = announced !== null && shown !== undefined ? { seq: announced.seq, ...shown } : null
   const collapsible = matched.presented.length > COLLAPSED_PRESENTED_COUNT
   const presented = collapsible && !expanded

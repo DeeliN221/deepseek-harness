@@ -10,11 +10,7 @@ The changed-files card a finished turn ends with — the [workspace changes deli
 
 ## Decision
 
-The `workspace/changes` event carries its summary. The turn number stays for projections; the summary adds the directory, the listed files with line counts and per-file status, the totals, and the snapshot ids. The Session log is the durable home, so the Web card renders from the events it already replays: no Host round-trip, no restart dependency, and the same card on another device.
-
-Each file also carries `status` (`added`, `deleted`, `modified`, `moved`), which the recorder already computed for the pending list; persisting it lets a reader rebuild the accumulated view without the Host's baseline contents.
-
-`acknowledge` appends a `reviewed` boundary event instead of only moving an in-memory pointer, so a restart cannot resurrect turns the reader already reviewed.
+The `workspace/changes` event carries its summary. The turn number stays for projections; the summary adds the directory, the listed files with line counts and totals — not the snapshot ids, which address the Session's temporary directory. The Session log is the durable home, so the Web card renders from the events it already replays: no Host round-trip, no restart dependency, and the same card on another device.
 
 Per-file comparisons, restores and undos still depend on the recording Host: they read snapshot objects and whole-file copies from the Session's temporary directory, which disposal and restarts remove. After a restart the card lists files and counts; opening a comparison reports it unavailable.
 
@@ -23,6 +19,8 @@ Per-file comparisons, restores and undos still depend on the recording Host: the
 **Read the persisted log on the Host.** The service has no Session object until a turn runs, so after a restart — before the next message — neither a summary nor a pending list could be built without teaching it to read storage directly. The browser already replays the log; deriving the card there needs no new storage path, no new service API, and stays correct on replayed sessions.
 
 **Keep summaries in Host memory and add a durable side store.** A side store duplicates state the Session log already owns, needs its own cleanup on Session disposal, and would still disagree with replay on another device.
+
+**Persist the acknowledgement too.** Appending a `reviewed` boundary event looked like it would survive a restart, but nothing reads it: the pending list is built from the recorder's in-memory records, which a new Host process does not have, so the marker would have been a claim without a reader. The acknowledgement stays in memory until the pending list itself is rebuilt from the log, which is the next piece of work.
 
 **Aggregate every turn into the closing card.** The card's review link and comparisons are per turn, and the copy names the reviewed turn; folding earlier turns into it would make the label and the review target disagree. Every turn keeps its own card, which now survives restarts.
 
@@ -36,4 +34,4 @@ The pending list above the composer still depends on the Host's records, because
 
 ## Verification
 
-`pnpm exec vitest run packages/deliverables/workspace-changes/tests packages/client/ui-deliverables/tests`: 280 tests passed. The Host spec asserts the event carries the summary the service serves and that files carry their status; the client spec asserts a closing turn keeps the summary its announcement carried, which is what the card falls back to when the Host no longer serves it.
+`pnpm exec vitest run packages/deliverables/workspace-changes/tests packages/client/ui-deliverables/tests`: 280 tests passed. The Host spec asserts the event carries the summary the service serves, without its snapshot ids; the client spec asserts a closing turn keeps the summary its announcement carried, which is what the card falls back to when the Host no longer serves it.
