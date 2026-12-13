@@ -197,9 +197,32 @@ function assertOwned(instance, target) {
   if (!owned) throw new Error(`refusing to write outside the plugin roots: ${target}`)
 }
 
+/** Refuse a destructive target by resolving it on the instance that owns it.
+ *
+ * A local realpath cannot see a remote symlink, so the check runs there; the roots are
+ * the instance's plugin directory and its profile's sibling plugins directory. */
+function assertOwnedOn(instance, target) {
+  const roots = [instance.pluginRoot, join(dirname(instance.profile), 'plugins')].filter(Boolean)
+  const script = [
+    'python3 - <<\'PY\'',
+    'import os, sys',
+    'target = os.path.realpath(sys.argv[1])',
+    'roots = [os.path.realpath(p) for p in sys.argv[2:]]',
+    'ok = any(target != root and (target.startswith(root + os.sep)) for root in roots)',
+    'sys.exit(0 if ok else 3)',
+    'PY',
+  ].join('\n')
+  try {
+    shell(instance, `${script} ${[target, ...roots].map(p => JSON.stringify(p)).join(' ')}`)
+  } catch (error) {
+    throw new Error(`refusing to write outside the plugin roots on ${instance.name}: ${target} (${String(error.message).split('\n')[0]})`)
+  }
+}
+
 /** Bring one remote checkout to the local revision; report whether it moved. */
 function updateRemote(instance, repo, target) {
   assertOwned(instance, target)
+  if (instance.kind !== 'local') assertOwnedOn(instance, target)
   if (instance.credentials) {
     const state = shell(instance, `test -d ${JSON.stringify(join(target, '.git'))} && echo git || (test -d ${JSON.stringify(target)} && echo dir || echo none)`)
     if (state === 'dir' || state === 'none') {
@@ -230,12 +253,23 @@ function updateRemote(instance, repo, target) {
   const archive = `/tmp/dsh-plugin-sync/${repo.dirName}.tgz`
   const stage = `${target}.new-${Date.now()}`
   shell(instance, `mkdir -p /tmp/dsh-plugin-sync ${JSON.stringify(dirname(target))}`)
-  run('tar', [
-    '-czf', archive,
-    '--exclude=.git', '--exclude=node_modules', '--exclude=test', '--exclude=tests',
-    '--exclude=docs', '--exclude=coverage',
-    '-C', dirname(repo.dir), basename(repo.dir),
-  ])
+  const runtimeTracked = run('git', ['-C', repo.dir, 'ls-files', 'lib']).trim() !== ''
+  if (runtimeTracked) {
+    const dirty = run('git', ['-C', repo.dir, 'status', '--porcelain', '--untracked-files=normal'])
+    if (dirty !== '') throw new Error(`${repo.dirName} has uncommitted files; commit them before syncing`)
+    run('git', ['-C', repo.dir, 'archive', '--format=tar.gz', '--prefix', `${repo.dirName}/`, '-o', archive, 'HEAD'])
+  } else {
+    // The runtime (lib/) is built and untracked here, so the working tree ships; the
+    // excludes keep git metadata, dependencies, docs and credential files off the wire.
+    run('tar', [
+      '-czf', archive,
+      '--exclude=.git', '--exclude=node_modules', '--exclude=test', '--exclude=tests',
+      '--exclude=docs', '--exclude=coverage', '--exclude=.dsh-plugin-sync.sha',
+      '--exclude=.env', '--exclude=.env.*', '--exclude=*.pem', '--exclude=*.key',
+      '--exclude=.npmrc',
+      '-C', dirname(repo.dir), basename(repo.dir),
+    ])
+  }
   const payload = readFileSync(archive)
   if (instance.kind === 'ssh') {
     run('ssh', ['-o', 'BatchMode=yes', instance.host, `cat > ${JSON.stringify(archive)}`], { input: payload, timeout: 600_000 })
@@ -244,12 +278,13 @@ function updateRemote(instance, repo, target) {
   }
   const script = [
     'set -euo pipefail',
+    // A previous run interrupted between the two moves left only `.old`: restore it first.
+    `if [ ! -e ${JSON.stringify(target)} ] && [ -e ${JSON.stringify(`${target}.old`)} ]; then mv ${JSON.stringify(`${target}.old`)} ${JSON.stringify(target)}; fi`,
     `rm -rf ${JSON.stringify(stage)}`,
     `mkdir -p ${JSON.stringify(stage)}`,
     `tar -xzf ${JSON.stringify(archive)} --strip-components=1 -C ${JSON.stringify(stage)}`,
     `printf '%s\\n' ${JSON.stringify(want)} > ${JSON.stringify(join(stage, '.dsh-plugin-sync.sha'))}`,
-    `rm -rf ${JSON.stringify(`${target}.old`)}`,
-    `if [ -e ${JSON.stringify(target)} ]; then mv ${JSON.stringify(target)} ${JSON.stringify(`${target}.old`)}; fi`,
+    `if [ -e ${JSON.stringify(target)} ]; then rm -rf ${JSON.stringify(`${target}.old`)}; mv ${JSON.stringify(target)} ${JSON.stringify(`${target}.old`)}; fi`,
     `mv ${JSON.stringify(stage)} ${JSON.stringify(target)}`,
     `rm -rf ${JSON.stringify(`${target}.old`)}`,
   ].join('\n')
@@ -280,11 +315,9 @@ function pendingPath(instance) {
  *
  * The pending marker is written before the attempt and cleared only on success, so a
  * failed restart is retried by the next run instead of being forgotten. */
-function restart(instance, owed) {
+function restart(instance) {
   if (instance.self === true && !includeSelf) return 'skipped-self'
   if (dryRun) return 'would-restart'
-  run('mkdir', ['-p', '/tmp/dsh-plugin-sync'])
-  writeFileSync(pendingPath(instance), `${new Date().toISOString()}\n`)
   if (instance.kind === 'local') run(instance.restart[0], instance.restart.slice(1))
   else shell(instance, instance.restart)
   run('rm', ['-f', pendingPath(instance)])
@@ -293,7 +326,14 @@ function restart(instance, owed) {
 
 /** Whether an instance still owes a restart from an earlier failed run. */
 function owesRestart(instance) {
-  return instance.self !== true && existsSync(pendingPath(instance))
+  return existsSync(pendingPath(instance))
+}
+
+/** Record that an instance owes a restart, including one this run will skip. */
+function markPending(instance) {
+  if (dryRun) return
+  run('mkdir', ['-p', '/tmp/dsh-plugin-sync'])
+  writeFileSync(pendingPath(instance), `${new Date().toISOString()}\n`)
 }
 
 const repos = pluginRepos()
@@ -321,12 +361,13 @@ for (const instance of INSTANCES) {
         : updateRemote(instance, repo, targetOf(manifest, instance, repo))
       if (!outcome.changed) continue
       changed = true
+      markPending(instance)
       entry.updated.push(`${repo.dirName}(${outcome.via})`)
     }
     changed = changed || owesRestart(instance)
     if (changed) {
       log(`${instance.name}: restart`)
-      entry.restarted = restart(instance, owesRestart(instance))
+      entry.restarted = restart(instance)
     }
   } catch (error) {
     report.errors.push(`${instance.name}: ${error.message}`)
