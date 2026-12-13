@@ -19,10 +19,12 @@ export const LEAD_PANEL_IDS: readonly string[] = ['dsh-context']
 
 /**
  * Panels rendered in the scrollable strip after the Plugins launcher, in the
- * order the registry reports them. Achievements is NOT here: it is not a
- * panel but a parked footer action, so the shell draws it from the seat.
+ * order the registry reports them. `favorites` is the `dsh-favorites`
+ * plugin's panel (kept replies plus the style profile injected into new
+ * conversations). Achievements is NOT here: it is not a panel but a parked
+ * footer action, so the shell draws it from the seat.
  */
-export const REST_PANEL_IDS: readonly string[] = ['dsh-task-center', 'task-board']
+export const REST_PANEL_IDS: readonly string[] = ['dsh-task-center', 'task-board', 'favorites']
 
 /** One registered sidebar panel; the shell only needs its identity. */
 export interface ToolPanelEntry {
