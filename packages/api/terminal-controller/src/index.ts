@@ -11,7 +11,7 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import { Remote, RemoteError, TypertRemoteService, type RemoteStream } from '@deepseek-ai/dsh-typert-protocol'
 import { AgentTerminalHandle, type AgentTerminal, type AgentTerminalRequest } from './agent.ts'
 import {
-  defaultShell, discoverShells, findShell, onWindowsDrive, windowsDrives, type ShellSelection, type WindowsDrive,
+  defaultShell, discoverShells, findShell, onWindowsDrive, windowsDrives, type ShellSelection,
 } from './shells.ts'
 import { BrowserTerminal } from './terminal.ts'
 import { TerminalRetention } from './retention.ts'
@@ -137,7 +137,6 @@ export class TerminalController extends TypertRemoteService {
   private readonly owners = new Map<SessionId, OwnedSession>()
   private readonly rosters = new Map<SessionId, Set<() => void>>()
   private readonly lifetime = new AbortController()
-  private readonly drives = new WeakMap<SubprocessRuntime, Promise<WindowsDrive[]>>()
 
   /**
    * @param ctx - Host context carrying typed Remote and execution providers.
@@ -537,7 +536,8 @@ export class TerminalController extends TypertRemoteService {
    * @param agent - Session owner selecting the execution environment and directory.
    * @param signal - discovery cancellation.
    * @param allowWindows - whether a user terminal may follow the Session directory onto a mounted Windows drive;
-   * an Agent terminal keeps the environment's own platform, so it never reads the drive table.
+   * an Agent terminal keeps the environment's own platform, so it never reads the drive table. A user terminal reads
+   * the table on every call, so a drive mounted while the Host runs is offered without a restart.
    * @returns the provider plus the facts.
    */
   private async shellSelection(
@@ -546,7 +546,7 @@ export class TerminalController extends TypertRemoteService {
     const { subprocess, workingDirectory } = this.execution(agent)
     const environment = await subprocess.terminalEnvironment(signal)
     const drives = allowWindows && environment.platform !== 'windows'
-      ? await this.windowsDrivesOf(subprocess, signal)
+      ? await windowsDrives(subprocess, this.config.disposeGraceMs, signal)
       : []
     const windows = environment.platform === 'windows' || onWindowsDrive(workingDirectory.get(agent.session), drives)
     return {
@@ -555,22 +555,6 @@ export class TerminalController extends TypertRemoteService {
     }
   }
 
-  /**
-   * Read the execution environment's mounted Windows drives once per provider.
-   * @param subprocess - execution provider owning the mount table.
-   * @param signal - caller cancellation; it does not cancel the shared read.
-   * @returns the shared drive list.
-   */
-  private windowsDrivesOf(subprocess: SubprocessRuntime, signal: AbortSignal): Promise<WindowsDrive[]> {
-    signal.throwIfAborted()
-    let drives = this.drives.get(subprocess)
-    if (drives === undefined) {
-      drives = windowsDrives(subprocess, this.config.disposeGraceMs, this.lifetime.signal)
-      this.drives.set(subprocess, drives)
-      void drives.catch(() => { this.drives.delete(subprocess) })
-    }
-    return drives
-  }
 
   private async confine(
     agent: Agent, argv: readonly string[], policy: SandboxExecutionPolicy, signal: AbortSignal,

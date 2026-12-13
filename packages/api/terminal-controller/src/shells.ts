@@ -36,6 +36,18 @@ export interface ShellSelection {
 
 /** PowerShell 7 and later install beside each other under a version directory. */
 const POWERSHELL_VERSIONS = ['8', '7'] as const
+
+/**
+ * The shells Windows installs itself, in preference order, each relative to a drive root.
+ *
+ * Preference is by shell rather than by drive: a PowerShell on any mounted drive serves every drive, so it outranks
+ * `cmd.exe` wherever that one is installed.
+ */
+const WINDOWS_SHELLS: readonly string[] = [
+  'Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+  ...POWERSHELL_VERSIONS.map(version => `Program Files/PowerShell/${version}/pwsh.exe`),
+  'Windows/System32/cmd.exe',
+]
 /** Bound on the mount-table read; a Linux mount table is far smaller than this. */
 const MAX_MOUNT_TABLE_BYTES = 262_144
 
@@ -113,9 +125,9 @@ export async function defaultShell(
   const { configured, environment } = selection
   if (configured !== undefined) return resolveProfile(subprocess, configured, signal)
   if (selection.windows) {
-    for (const drive of selection.drives) {
-      for (const path of windowsShellPaths(drive.mount)) {
-        const shell = await verifiedShell(subprocess, shellProfile(path), signal)
+    for (const relative of WINDOWS_SHELLS) {
+      for (const drive of selection.drives) {
+        const shell = await verifiedShell(subprocess, shellProfile(`${drive.mount}/${relative}`), signal)
         if (shell !== undefined) return shell
       }
     }
@@ -208,17 +220,12 @@ export function parseWindowsDrives(table: string): WindowsDrive[] {
 }
 
 /**
- * List the Windows shell executables to probe on one drive, most specific first.
+ * List the Windows shell executables to probe on one drive, in preference order.
  * @param mount - drive root inside the execution environment.
  * @returns absolute paths; a missing file is skipped by verification.
  */
 export function windowsShellPaths(mount: string): string[] {
-  const system = `${mount}/Windows/System32`
-  return [
-    `${system}/WindowsPowerShell/v1.0/powershell.exe`,
-    ...POWERSHELL_VERSIONS.map(version => `${mount}/Program Files/PowerShell/${version}/pwsh.exe`),
-    `${system}/cmd.exe`,
-  ]
+  return WINDOWS_SHELLS.map(relative => `${mount}/${relative}`)
 }
 
 async function resolveProfile(

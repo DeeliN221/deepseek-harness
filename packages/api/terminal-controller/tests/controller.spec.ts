@@ -52,7 +52,7 @@ function spawnResult(exitCode: number | null, signal: NodeJS.Signals | null) {
 /** A WSL2 mount table: the C: drive, which carries the Windows shells used below. */
 const MOUNT_TABLE = ['drivers /usr/lib/wsl/drivers 9p ro,aname=drivers;fmask=222 0 0', 'C:\\134 /mnt/c 9p rw,aname=drvfs;path=C:\\;uid=1000 0 0', ''].join('\n')
 
-function fixture(overrides: Partial<Config> = {}, mountTable = '') {
+function fixture(overrides: Partial<Config> = {}, mountTable: string | (() => string) = '') {
   const ctx = new Context()
   roots.push(ctx)
   const effects = vi.spyOn(ctx.fiber, 'effect')
@@ -67,10 +67,13 @@ function fixture(overrides: Partial<Config> = {}, mountTable = '') {
   const subprocess = {
     terminalEnvironment: vi.fn(async (): Promise<SubprocessTerminalEnvironment> => ({ platform: 'posix', defaultShell: '/bin/bash' })),
     resolveExecutable: vi.fn(async (path: string) => path), spawnTerminal: vi.fn(async () => checked),
-    spawn: vi.fn((_spec: SubprocessSpawnSpec) => ({
-      collected: { stdout: { readFrom: () => ({ text: mountTable, nextOffset: mountTable.length, lossy: false }) } },
-      done: Promise.resolve<{ exitCode: number | null; signal: NodeJS.Signals | null }>({ exitCode: 0, signal: null }),
-    })),
+    spawn: vi.fn((_spec: SubprocessSpawnSpec) => {
+      const text = typeof mountTable === 'function' ? mountTable() : mountTable
+      return {
+        collected: { stdout: { readFrom: () => ({ text, nextOffset: text.length, lossy: false }) } },
+        done: Promise.resolve<{ exitCode: number | null; signal: NodeJS.Signals | null }>({ exitCode: 0, signal: null }),
+      }
+    }),
   }
   ctx.provide('subprocess', subprocess as never)
   const controller = new TerminalController(ctx, { ...config, ...overrides })
@@ -127,6 +130,17 @@ describe('TerminalController', () => {
     const local = await controller.create(workdir, request, signal())
     expect(local.shell).toMatchObject({ name: 'bash', platform: 'posix' })
     expect(subprocess.spawnTerminal).toHaveBeenLastCalledWith(expect.objectContaining({ argv: ['/bin/bash', '-i'], cwd: '/home/xbugs/project' }))
+  })
+
+  it('offers a Windows drive mounted after the Host started', async () => {
+    let table = ''
+    const { ctx, controller } = fixture({ shell: undefined }, () => table)
+    const vault = owner(ctx, 'vault', '/mnt/c/Users/xbugs/vault')
+    expect((await controller.shells(vault, signal()))[0]).toMatchObject({ path: '/bin/bash', platform: 'posix' })
+    table = MOUNT_TABLE
+    expect((await controller.shells(vault, signal()))[0]).toMatchObject({
+      path: '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', platform: 'windows',
+    })
   })
 
   it('starts the shell a caller names from discovery', async () => {

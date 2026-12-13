@@ -9,6 +9,7 @@ import {
 const POWERSHELL = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
 const CMD = '/mnt/c/Windows/System32/cmd.exe'
 const PWSH = '/mnt/c/Program Files/PowerShell/7/pwsh.exe'
+const DATA_PWSH = '/mnt/d/Program Files/PowerShell/7/pwsh.exe'
 
 /** A WSL2 `/proc/self/mounts` excerpt: the system drive, an unmounted share, and the distro's own mounts. */
 const MOUNT_TABLE = [
@@ -29,16 +30,19 @@ function drives(): { mount: string; drive: string }[] {
  * @param exitCode - mount-table read exit code.
  * @returns typed spies plus the provider under test.
  */
-function provider(installed: readonly string[], table = MOUNT_TABLE, exitCode = 0) {
+function provider(installed: readonly string[], table: string | (() => string) = MOUNT_TABLE, exitCode = 0) {
   const terminalEnvironment = vi.fn(async () => ({ platform: 'posix' as const, defaultShell: '/bin/bash' }))
   const resolveExecutable = vi.fn(async (path: string) => {
     if (installed.includes(path)) return path
     throw new SubprocessExecutableNotFoundError(`subprocess: ${path} is not an executable file`)
   })
-  const spawn = vi.fn((_spec: SubprocessSpawnSpec) => ({
-    collected: { stdout: { readFrom: () => ({ text: table, nextOffset: table.length, lossy: false }) } },
-    done: Promise.resolve({ exitCode, signal: null }),
-  }))
+  const spawn = vi.fn((_spec: SubprocessSpawnSpec) => {
+    const text = typeof table === 'function' ? table() : table
+    return {
+      collected: { stdout: { readFrom: () => ({ text, nextOffset: text.length, lossy: false }) } },
+      done: Promise.resolve({ exitCode, signal: null }),
+    }
+  })
   return { provider: { terminalEnvironment, resolveExecutable, spawn } as never, resolveExecutable, spawn }
 }
 
@@ -114,6 +118,35 @@ describe('defaultShell', () => {
     const { provider: subprocess } = provider(['/bin/bash'])
     const shell = await defaultShell(subprocess, selection(), new AbortController().signal)
     expect(shell).toMatchObject({ path: '/bin/bash', platform: 'posix' })
+  })
+})
+
+describe('defaultShell across mounted drives', () => {
+  const twoDrives = [{ mount: '/mnt/c', drive: 'C' }, { mount: '/mnt/d', drive: 'D' }]
+
+  it('prefers a PowerShell on a later drive over cmd.exe on the first', async () => {
+    const { provider: subprocess } = provider([CMD, DATA_PWSH])
+    const shell = await defaultShell(subprocess, selection({ drives: twoDrives }), new AbortController().signal)
+    expect(shell.path).toBe(DATA_PWSH)
+  })
+
+  it('serves a directory on a drive without Windows from the drive that has it', async () => {
+    const { provider: subprocess } = provider([POWERSHELL])
+    expect(onWindowsDrive('/mnt/d/vault', twoDrives)).toBe(true)
+    const shell = await defaultShell(subprocess, selection({ drives: twoDrives }), new AbortController().signal)
+    expect(shell.path).toBe(POWERSHELL)
+  })
+
+  it('reads the mount table for every selection, so a newly mounted drive is offered', async () => {
+    let table = 'C:\\134 /mnt/c 9p rw,aname=drvfs;path=C:\\;uid=1000 0 0\n'
+    const { provider: subprocess } = provider(['/bin/bash', DATA_PWSH], () => table)
+    const first = await windowsDrives(subprocess, 100, new AbortController().signal)
+    expect(first.map(drive => drive.drive)).toEqual(['C'])
+    table += 'D:\\134 /mnt/d 9p rw,aname=drvfs;path=D:\\;uid=1000 0 0\n'
+    const second = await windowsDrives(subprocess, 100, new AbortController().signal)
+    expect(second.map(drive => drive.drive)).toEqual(['C', 'D'])
+    const shells = await discoverShells(subprocess, selection({ drives: second }), new AbortController().signal)
+    expect(shells.map(shell => shell.path)).toContain(DATA_PWSH)
   })
 })
 

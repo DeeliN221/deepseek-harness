@@ -14,9 +14,9 @@ The [web sidebar terminal decision](2026-09-09-web-sidebar-terminal.md) once had
 
 `TerminalShell` carries `platform`, the platform of the shell process itself. A Linux execution environment can therefore list both its own shells and Windows shells it reaches through WSL interop, and a consumer that must stay native — sandboxed Agent terminals — can select on it.
 
-Discovery probes each mounted Windows drive it can verify: Windows PowerShell first, then the PowerShell 7 and later directories, then `cmd.exe`, keeping one entry per executable name as before. Drives come from the execution environment's own `/proc/self/mounts` read once per provider, so a custom mount root or a second system drive needs no configuration. Interop shells join the configured or environment default and `shellCandidates` in one list, default first.
+Discovery probes every mounted Windows drive it can verify, keeping one entry per executable name as before: Windows PowerShell on any drive, then the PowerShell 7 and later directories, then `cmd.exe`. Drives come from the execution environment's own `/proc/self/mounts`, so a custom mount root, a data drive, or a second Windows installation needs no configuration. The table is read whenever a shell is chosen, so a drive mounted while the Host runs is offered without a restart. Interop shells join the configured or environment default and `shellCandidates` in one list, default first.
 
-The default follows the Session directory. An explicit `shell` profile starts every user terminal, whatever the directory; otherwise a directory inside a mounted Windows drive starts the first Windows shell that drive provides, and every other directory starts the environment's default shell. A request that names a discovered `shellPath` still wins over both.
+The default follows the Session directory. An explicit `shell` profile starts every user terminal, whatever the directory; otherwise a directory on any mounted Windows drive starts the first Windows shell available across the mounted drives — a PowerShell on any drive outranks `cmd.exe` — and every other directory starts the environment's default shell. A request that names a discovered `shellPath` still wins over both.
 
 Startup arguments stay shell-owned: POSIX shells start interactively, PowerShell suppresses only its logo, and `cmd.exe` needs none. A Windows shell therefore loads the profile files a desktop terminal loads.
 
@@ -39,8 +39,6 @@ The Session directory passes to the shell unchanged. The PTY is allocated in the
 ## Consequences
 
 A Windows shell inherits the elevation of the process that started the WSL session; DSH neither elevates nor de-elevates it, so a tool that needs the person's normal token can behave differently from a desktop terminal.
-
-The drive table is read once per provider, so a drive mounted after the Host started is not offered until it restarts.
 
 A Windows shell reports no shell activity, so unattended reclamation cannot observe it; it stays until closed or its owner is disposed. A terminal started on a WSL-only directory also keeps the `\\wsl.localhost\` share as its directory, which `cmd.exe` refuses.
 
