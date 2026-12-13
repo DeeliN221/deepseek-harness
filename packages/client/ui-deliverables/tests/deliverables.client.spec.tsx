@@ -582,6 +582,16 @@ describe('announced changes Turn data', () => {
     expect(changesForClosing(tailOwner(undefined, 8))).toBeNull()
   })
 
+  it('keeps the summary an announcement carries, so the card survives a Host restart', () => {
+    const summary = { turn: 1, cwd: '/workspace', files: [changedFile('a.ts')], total: 1, added: 1, deleted: 0 }
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'workspace/changes', { turn: 1, summary }),
+      at(3, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ])
+    expect(changesForClosing(tailOwner(deliverablesOf(value), 3))).toEqual({ seq: 2, summary })
+  })
+
   it('preserves Turn data identity across unrelated appends', () => {
     const value = assembler([at(1, 'turn/start', { turn: 1 }), changesEvent(2)])
     const first = deliverablesOf(value)

@@ -11,7 +11,7 @@ import type { TurnTailOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { ConversationNodeDefinition } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { MarkdownFileMentions } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PresentedFile } from '@deepseek-ai/dsh-tool-present/types'
-import { isChangesEvent } from '../changes.ts'
+import { isChangesEvent, type ChangesSummary } from '../changes.ts'
 import { basename, isPresentedData, isPresentedFile } from '../presented.ts'
 
 /** A declared file with its authorized open coordinates. */
@@ -27,7 +27,10 @@ interface ProducedPath {
 
 /** The latest `workspace/changes` announcement of one Turn; the Host serves its summary by this sequence. */
 export interface ChangesTurnData {
+  /** Sequence of the event that announced the turn's summary. */
   readonly seq: number
+  /** The summary that event carried, which keeps the card readable after the Host no longer serves it. */
+  readonly summary?: ChangesSummary
 }
 
 /** Immutable produced-file facts published against one Turn. */
@@ -187,7 +190,10 @@ export const deliverablesDefinition: ConversationNodeDefinition<DeliverablesStat
     return { turn: match.event.data.turn, calls: new Map(), produced: [] }
   },
   update: (context, match) => {
-    if (match.event.type === 'workspace/changes') return { ...context.state, changes: { seq: match.event.seq } }
+    if (match.event.type === 'workspace/changes') {
+      const summary = match.event.data.summary
+      return { ...context.state, changes: summary === undefined ? { seq: match.event.seq } : { seq: match.event.seq, summary } }
+    }
     if (match.event.type === 'deliverables/presented') {
       const { files } = match.event.data
       const seq = match.event.seq

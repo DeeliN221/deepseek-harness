@@ -106,9 +106,12 @@ export function Deliverables({
   useEffect(() => {
     if (announced !== null && summary === undefined) void loadChangesSummary(sessionId, announced.seq)
   }, [announced, summary, sessionId, loadChangesSummary])
-  const changes = announced !== null && typeof summary === 'object' && summary.files.length > 0
-    ? { seq: announced.seq, ...summary }
-    : null
+  // The event's own summary outlives this Host; the served one adds nothing to the card beyond the same fields.
+  const persisted = announced?.summary
+  const shown = typeof summary === 'object' && summary.files.length > 0
+    ? summary
+    : persisted !== undefined && persisted.files.length > 0 ? persisted : undefined
+  const changes = announced !== null && shown !== undefined ? { seq: announced.seq, ...shown } : null
   const collapsible = matched.presented.length > COLLAPSED_PRESENTED_COUNT
   const presented = collapsible && !expanded
     ? matched.presented.slice(0, COLLAPSED_PRESENTED_COUNT)

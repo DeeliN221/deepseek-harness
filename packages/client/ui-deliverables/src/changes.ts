@@ -73,6 +73,15 @@ export type ChangesSummary = Pick<WorkspaceChangesSummary, 'turn' | 'cwd' | 'fil
 /** The comparison the route serves, as the Host computed it. */
 export type ChangesDiff = WorkspaceFileDiff
 
+/** A validated `workspace/changes` payload: its turn, and the summary or review boundary it may carry. */
+export interface ChangesEvent {
+  readonly turn: number
+  /** The summary persisted with the event, which keeps the card readable once this Host stops serving it. */
+  readonly summary?: ChangesSummary
+  /** Present on the review boundary that clears earlier turns from the pending list. */
+  readonly reviewed?: true
+}
+
 /** Coordinates of one turn's review: the viewed Session, the announcing event, and the turn it summarized. */
 export interface ChangesReviewCoordinates {
   sessionId: SessionId
@@ -293,8 +302,15 @@ export function pendingAcknowledgeUrl(sessionId: SessionId): string {
  * @param value - decoded durable event data.
  * @returns whether the event names a turn.
  */
-export function isChangesEvent(value: unknown): value is { turn: number } {
-  return isRecord(value) && Number.isSafeInteger(value.turn) && (value.turn as number) >= 1
+/**
+ * Validate one `workspace/changes` payload, including the summary a newer Host persists with it.
+ * @param value - decoded event data.
+ * @returns whether the payload names a turn, and carries a well-formed summary or review boundary when present.
+ */
+export function isChangesEvent(value: unknown): value is ChangesEvent {
+  if (!isRecord(value) || !Number.isSafeInteger(value.turn) || (value.turn as number) < 1) return false
+  if (value.reviewed !== undefined && value.reviewed !== true) return false
+  return value.summary === undefined || isChangesSummary(value.summary)
 }
 
 /**

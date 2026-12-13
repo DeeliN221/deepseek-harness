@@ -124,7 +124,7 @@ describe.each(['non-git', 'git-unavailable'])('apply_patch Review in %s', (envir
     const [summary] = await t.finish()
     expect(summary).toMatchObject({ total: 4, added: 2, deleted: 2 })
     expect(summary?.snapshot).toBeUndefined()
-    expect(summary?.files).toEqual([
+    expect(summary?.files.map(({ status: _status, ...file }) => file)).toEqual([
       { path: 'gone', display: 'gone', added: 0, deleted: 1 },
       { path: 'nested/target', display: 'nested/target', added: 1, deleted: 0 },
       { path: 'new', display: 'new', added: 1, deleted: 0 },
@@ -146,7 +146,7 @@ describe.each(['non-git', 'git-unavailable'])('apply_patch Review in %s', (envir
     expect((await t.apply(patch(update('a')))).isError).toBe(false)
     expect((await t.apply(patch(update('a', 'new', 'final')))).isError).toBe(false)
     const [summary] = await t.finish()
-    expect(summary?.files).toEqual([{ path: 'a', display: 'a', added: 1, deleted: 1 }])
+    expect(summary?.files.map(({ status: _status, ...file }) => file)).toEqual([{ path: 'a', display: 'a', added: 1, deleted: 1 }])
     await expectDiff(t, 0, 'old\n', await t.bytes('a'))
   })
 
@@ -174,7 +174,7 @@ describe.each(['non-git', 'git-unavailable'])('apply_patch Review in %s', (envir
       { status: 'completed' }, { status: 'failed' }, { status: 'skipped' },
     ] } })
     const [summary] = await t.finish()
-    expect(summary?.files).toEqual([
+    expect(summary?.files.map(({ status: _status, ...file }) => file)).toEqual([
       { path: 'first', display: 'first', added: 1, deleted: 0 },
       { path: 'target', display: 'target', added: 1, deleted: 0 },
     ])
@@ -244,7 +244,7 @@ describe.each(['non-git', 'git-unavailable'])('apply_patch Review in %s', (envir
     expect((await t.apply(patch(update('./a')))).isError).toBe(false)
     expect((await t.apply(patch(update('a', 'new', 'final')))).isError).toBe(false)
     const [summary] = await t.finish()
-    expect(summary?.files).toEqual([{ path: 'a', display: 'a', added: 1, deleted: 1 }])
+    expect(summary?.files.map(({ status: _status, ...file }) => file)).toEqual([{ path: 'a', display: 'a', added: 1, deleted: 1 }])
     await expectDiff(t, 0, 'old\n', 'final\n')
   })
 })

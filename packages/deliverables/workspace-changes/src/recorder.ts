@@ -550,7 +550,10 @@ export class TurnRecorder {
   acknowledge(): boolean {
     const latest = Math.max(-1, ...this.records.keys())
     if (latest <= this.ackedSeq) return false
-    this.ackedSeq = latest
+    const turn = this.records.get(latest)?.summary.turn ?? this.state.turn
+    // The boundary is durable too: a later Host reads it back from the log instead of re-listing reviewed turns.
+    const event = this.session.append('workspace/changes', { turn: Math.max(1, turn), reviewed: true })
+    this.ackedSeq = event.seq
     this.pendingEntries = []
     return true
   }
@@ -747,10 +750,11 @@ export class TurnRecorder {
         const absolute = resolve(root, entry.path)
         // A rename's baseline lives at its old path, which is where a restore puts it back.
         const restorePath = entry.oldPath === undefined ? absolute : resolve(root, entry.oldPath)
+        const status: TurnChange = entry.oldPath === undefined ? changes.get(entry.path) ?? 'modified' : 'moved'
         listed.set(absolute, {
           revert: { current: absolute, baseline: restorePath },
-          status: entry.oldPath === undefined ? changes.get(entry.path) ?? 'modified' : 'moved',
-          file: changedFile(paths, root, absolute, entry),
+          status,
+          file: changedFile(paths, root, absolute, entry, status),
           sources: entry.binary ? { refusal: 'binary' } : {
             before: { kind: 'snapshot', repository, tree: baseline.tree, path: entry.oldPath ?? entry.path },
             after: { kind: 'snapshot', repository, tree: after, path: entry.path },
@@ -785,18 +789,20 @@ export class TurnRecorder {
     const sorted = [...listed.values()].sort((a, b) => compareDisplay(a.file, b.file))
     // An empty list after an earlier in-turn record supersedes that record.
     if (sorted.length === 0 && state.recordedAfterSeq < 0) return
-    const event = this.session.append('workspace/changes', { turn: state.turn })
     const kept = sorted.slice(0, this.env.maxFiles)
+    const summary: WorkspaceChangesSummary = {
+      turn: state.turn,
+      cwd: state.cwd,
+      files: kept.map(entry => entry.file),
+      total: sorted.length,
+      added: sorted.reduce((sum, entry) => sum + entry.file.added, 0),
+      deleted: sorted.reduce((sum, entry) => sum + entry.file.deleted, 0),
+      ...snapshot === undefined ? {} : { snapshot },
+    }
+    // The event carries the summary: readers rebuild it from the log, so the card outlives this Host process.
+    const event = this.session.append('workspace/changes', { turn: state.turn, summary })
     this.records.set(event.seq, {
-      summary: {
-        turn: state.turn,
-        cwd: state.cwd,
-        files: kept.map(entry => entry.file),
-        total: sorted.length,
-        added: sorted.reduce((sum, entry) => sum + entry.file.added, 0),
-        deleted: sorted.reduce((sum, entry) => sum + entry.file.deleted, 0),
-        ...snapshot === undefined ? {} : { snapshot },
-      },
+      summary,
       sources: kept.map(entry => entry.sources),
       revert: kept.map(entry => entry.revert),
       status: kept.map(entry => entry.status),
@@ -812,7 +818,7 @@ export class TurnRecorder {
   private async compared(paths: Paths, root: string, absolute: string, before: Capture, after: Capture): Promise<Listed> {
     const status: TurnChange = before.kind === 'absent' ? 'added' : after.kind === 'absent' ? 'deleted' : 'modified'
     const list = (counts: Counts, sources: FileSources): Listed =>
-      ({ revert: { current: absolute, baseline: absolute }, status, file: changedFile(paths, root, absolute, counts), sources })
+      ({ revert: { current: absolute, baseline: absolute }, status, file: changedFile(paths, root, absolute, counts, status), sources })
     if (before.kind === 'oversized' || after.kind === 'oversized') {
       return list({ added: 0, deleted: 0, binary: false, oversized: true }, { refusal: 'oversized' })
     }
@@ -843,12 +849,15 @@ function netChange(first: TurnChange, latest: TurnChange): TurnChange | undefine
 
 interface Counts { added: number; deleted: number; binary: boolean; oversized?: boolean }
 
-function changedFile({ cwd, home }: Paths, root: string, absolute: string, counts: Counts): WorkspaceChangedFile {
+function changedFile(
+  { cwd, home }: Paths, root: string, absolute: string, counts: Counts, status: TurnChange,
+): WorkspaceChangedFile {
   return {
     path: durablePathOf(absolute, cwd),
     display: displayPathOf(absolute, cwd, root, home),
     added: counts.added,
     deleted: counts.deleted,
+    status,
     ...counts.binary ? { binary: true as const } : {},
     ...counts.oversized === true ? { oversized: true as const } : {},
   }
