@@ -18,8 +18,8 @@
 
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative as relativePath, resolve } from 'node:path'
 
 /** Repository root holding the maintained plugin checkouts (sibling of this repo). */
 const PLUGIN_ROOT = process.env.DSH_PLUGIN_ROOT ?? resolve(import.meta.dirname, '../../../plugins')
@@ -81,11 +81,14 @@ function run(command, args, options = {}) {
   }
 }
 
-/** Run one shell script on an instance. */
+/** Run one shell script on an instance.
+ *
+ * The WSL hop cannot carry a multi-line script through `bash -lc "<quoted>"`, so it
+ * receives the script on stdin and runs `bash -s`. */
 function shell(instance, script) {
   if (instance.kind === 'local') return run('/bin/bash', ['-lc', script])
   if (instance.kind === 'ssh') return run('ssh', ['-o', 'BatchMode=yes', instance.host, script])
-  return run('ssh', ['-o', 'BatchMode=yes', instance.host, `wsl.exe -e bash -lc ${JSON.stringify(script)}`])
+  return run('ssh', ['-o', 'BatchMode=yes', instance.host, 'wsl.exe -e bash -lc "bash -s"'], { input: script })
 }
 
 /** Maintained plugin checkouts, one per directory holding a package.json and .git. */
@@ -166,17 +169,37 @@ function targetOf(manifest, instance, repo) {
   return join(instance.pluginRoot, repo.dirName)
 }
 
-/** Refuse a destructive target outside the plugin roots this tool owns. */
+/** Physical path of a path that may not exist yet: resolve the deepest existing ancestor. */
+function physical(path) {
+  let current = resolve(path)
+  const rest = []
+  while (!existsSync(current)) {
+    rest.unshift(basename(current))
+    const parent = dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+  return join(realpathSync(current), ...rest)
+}
+
+/** Refuse a destructive target outside the plugin roots this tool owns.
+ *
+ * Compares physical paths, so `..`, a root swapped for a symlink, or a link target
+ * that escapes the roots all fail here instead of reaching a `rm -rf`. */
 function assertOwned(instance, target) {
-  const roots = [instance.pluginRoot, instance.profile.replace(/\/profiles\/[^/]+$/, '') + '/plugins']
-  const owned = roots.some(root => target === root || target.startsWith(`${root}/`))
+  const roots = [instance.pluginRoot, join(dirname(instance.profile), 'plugins')].filter(Boolean)
+  const physicalTarget = physical(target)
+  const owned = roots.some((root) => {
+    const physicalRoot = physical(root)
+    const relative = relativePath(physicalRoot, physicalTarget)
+    return relative !== '' && !relative.startsWith('..') && !isAbsolute(relative)
+  })
   if (!owned) throw new Error(`refusing to write outside the plugin roots: ${target}`)
 }
 
 /** Bring one remote checkout to the local revision; report whether it moved. */
 function updateRemote(instance, repo, target) {
   assertOwned(instance, target)
-  const marker = `/tmp/dsh-plugin-sync/${repo.dirName}.sha`
   if (instance.credentials) {
     const state = shell(instance, `test -d ${JSON.stringify(join(target, '.git'))} && echo git || (test -d ${JSON.stringify(target)} && echo dir || echo none)`)
     if (state === 'dir' || state === 'none') {
@@ -187,24 +210,50 @@ function updateRemote(instance, repo, target) {
     if (state === 'git') {
       const before = shell(instance, `git -C ${JSON.stringify(target)} rev-parse HEAD`)
       if (before === repo.sha) return { changed: false, via: 'git' }
-      if (!dryRun) shell(instance, `git -C ${JSON.stringify(target)} fetch -q origin && git -C ${JSON.stringify(target)} merge -q --ff-only ${repo.branch}`)
+      if (dryRun) return { changed: true, via: 'git' }
+      const merged = shell(instance, [
+        'set -euo pipefail',
+        `git -C ${JSON.stringify(target)} fetch -q origin`,
+        `git -C ${JSON.stringify(target)} merge -q --ff-only origin/${repo.branch}`,
+        `git -C ${JSON.stringify(target)} rev-parse HEAD`,
+      ].join('\n'))
+      if (merged !== repo.sha) throw new Error(`target ${target} did not reach ${repo.sha.slice(0, 8)} (now ${merged.slice(0, 8)})`)
       return { changed: true, via: 'git' }
     }
   }
   const want = treeHash(repo.dir)
-  const have = shell(instance, `cat ${JSON.stringify(marker)} 2>/dev/null || true`)
+  const have = shell(instance, `cat ${JSON.stringify(join(target, '.dsh-plugin-sync.sha'))} 2>/dev/null || true`)
   if (have === want) return { changed: false, via: 'copy' }
   if (dryRun) return { changed: true, via: 'copy' }
+  // Stage beside the target and swap only after a complete extraction, so a failed
+  // transfer never leaves a half-installed plugin behind.
   const archive = `/tmp/dsh-plugin-sync/${repo.dirName}.tgz`
-  shell(instance, `mkdir -p /tmp/dsh-plugin-sync ${JSON.stringify(instance.pluginRoot)}`)
-  run('tar', ['-czf', archive, '-C', dirname(repo.dir), basename(repo.dir)])
+  const stage = `${target}.new-${Date.now()}`
+  shell(instance, `mkdir -p /tmp/dsh-plugin-sync ${JSON.stringify(dirname(target))}`)
+  run('tar', [
+    '-czf', archive,
+    '--exclude=.git', '--exclude=node_modules', '--exclude=test', '--exclude=tests',
+    '--exclude=docs', '--exclude=coverage',
+    '-C', dirname(repo.dir), basename(repo.dir),
+  ])
   const payload = readFileSync(archive)
   if (instance.kind === 'ssh') {
     run('ssh', ['-o', 'BatchMode=yes', instance.host, `cat > ${JSON.stringify(archive)}`], { input: payload, timeout: 600_000 })
   } else {
     run('ssh', ['-o', 'BatchMode=yes', instance.host, `wsl.exe -e bash -c ${JSON.stringify(`cat > ${JSON.stringify(archive)}`)}`], { input: payload, timeout: 600_000 })
   }
-  shell(instance, `rm -rf ${JSON.stringify(target)} && mkdir -p ${JSON.stringify(target)} && tar -xzf ${JSON.stringify(archive)} --strip-components=1 -C ${JSON.stringify(target)} && echo ${want} > ${JSON.stringify(marker)}`)
+  const script = [
+    'set -euo pipefail',
+    `rm -rf ${JSON.stringify(stage)}`,
+    `mkdir -p ${JSON.stringify(stage)}`,
+    `tar -xzf ${JSON.stringify(archive)} --strip-components=1 -C ${JSON.stringify(stage)}`,
+    `printf '%s\\n' ${JSON.stringify(want)} > ${JSON.stringify(join(stage, '.dsh-plugin-sync.sha'))}`,
+    `rm -rf ${JSON.stringify(`${target}.old`)}`,
+    `if [ -e ${JSON.stringify(target)} ]; then mv ${JSON.stringify(target)} ${JSON.stringify(`${target}.old`)}; fi`,
+    `mv ${JSON.stringify(stage)} ${JSON.stringify(target)}`,
+    `rm -rf ${JSON.stringify(`${target}.old`)}`,
+  ].join('\n')
+  shell(instance, script)
   return { changed: true, via: 'copy' }
 }
 
@@ -222,13 +271,29 @@ function trackLocal(instance, repo) {
   return { changed: true, via: 'source' }
 }
 
-/** Restart one instance, unless it is this script's own host and not opted in. */
-function restart(instance) {
+/** Marker recording that an instance still owes a restart. */
+function pendingPath(instance) {
+  return join('/tmp/dsh-plugin-sync', `pending-${instance.name}`)
+}
+
+/** Restart one instance, unless it is this script's own host and not opted in.
+ *
+ * The pending marker is written before the attempt and cleared only on success, so a
+ * failed restart is retried by the next run instead of being forgotten. */
+function restart(instance, owed) {
   if (instance.self === true && !includeSelf) return 'skipped-self'
   if (dryRun) return 'would-restart'
+  run('mkdir', ['-p', '/tmp/dsh-plugin-sync'])
+  writeFileSync(pendingPath(instance), `${new Date().toISOString()}\n`)
   if (instance.kind === 'local') run(instance.restart[0], instance.restart.slice(1))
   else shell(instance, instance.restart)
+  run('rm', ['-f', pendingPath(instance)])
   return 'restarted'
+}
+
+/** Whether an instance still owes a restart from an earlier failed run. */
+function owesRestart(instance) {
+  return instance.self !== true && existsSync(pendingPath(instance))
 }
 
 const repos = pluginRepos()
@@ -258,9 +323,10 @@ for (const instance of INSTANCES) {
       changed = true
       entry.updated.push(`${repo.dirName}(${outcome.via})`)
     }
+    changed = changed || owesRestart(instance)
     if (changed) {
       log(`${instance.name}: restart`)
-      entry.restarted = restart(instance)
+      entry.restarted = restart(instance, owesRestart(instance))
     }
   } catch (error) {
     report.errors.push(`${instance.name}: ${error.message}`)
