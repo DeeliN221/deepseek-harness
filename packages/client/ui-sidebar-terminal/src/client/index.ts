@@ -14,9 +14,10 @@ import { PluginArtworkTerminal } from '@deepseek-ai/dsh-client-ui-primitives/cli
 import { LazyTerminalBody } from './LazyTerminalBody.tsx'
 import { TerminalTitle } from './TerminalTitle.tsx'
 import { AgentTerminalOpener, type AgentTerminalOpenerInjected } from './AgentTerminalOpener.tsx'
+import { TerminalGuideEntry } from './TerminalGuideEntry.tsx'
 // import { TerminalRecovery, type TerminalRecoveryInjected } from './TerminalRecovery.tsx'
 // import { TerminalCleanup, type TerminalCleanupInjected } from './TerminalCleanup.tsx'
-import type { TerminalInjected } from './face.ts'
+import type { TerminalGuideInjected, TerminalInjected } from './face.ts'
 import { en, ja, es, fr, de, ru, pt, zh } from './locales.ts'
 
 /** Services needed by the terminal's two sidebar seats. */
@@ -39,9 +40,10 @@ export function apply(ctx: Context): void {
   const target = (sessionId: SessionId, key: string): SidebarRightTabParamsMap['terminal'] | undefined =>
     ctx.sidebarRight.tabDomain.occurrence(sessionId, { id: key as TabId }).navigation.getSnapshot().params
   const terminalId = (sessionId: SessionId, key: string): WebTerminalId | undefined => target(sessionId, key)?.terminalId
+  const chosenShell = (sessionId: SessionId, key: string): string | undefined => target(sessionId, key)?.shellPath
   const view = (sessionId: SessionId, key: string) => {
     const contentId = ctx.sidebarRight.tabDomain.occurrence(sessionId, { id: key as TabId }).navigation.getSnapshot().address
-    return ctx.webTerminals.view(sessionId, key, contentId, terminalId(sessionId, key))
+    return ctx.webTerminals.view(sessionId, key, contentId, terminalId(sessionId, key), chosenShell(sessionId, key))
   }
   const namespace = 'sidebarTerminal'
   const id = '@deepseek-ai/dsh-client-ui-sidebar-terminal'
@@ -70,6 +72,13 @@ export function apply(ctx: Context): void {
       commandId: 'terminal.new' as ShortcutCommandId,
     }],
   }), 'ui-sidebar-terminal.type')
+  ctx.effect(() => ctx.slots.inject('sidebar.right.tab.guide.entry', () => ctx.slots.register({
+    name: 'sidebar.right.tab.guide.entry', key: id, locale: namespace,
+    inject: (sessionId: SessionId): TerminalGuideInjected => ({
+      hooks: { catalog: ctx.shortcuts.catalog },
+      shells: () => ctx.webTerminals.shells(sessionId),
+    }),
+  }, TerminalGuideEntry)), 'ui-sidebar-terminal.guide')
   ctx.effect(() => ctx.sidebarRight.registerCloseHandler('terminal', (sessionId, tab) => {
     ctx.webTerminals.close(sessionId, tab.id, tab.contentId, terminalId(sessionId, tab.id))
   }), 'ui-sidebar-terminal.close')

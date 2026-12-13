@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-directory-platform-shell-selection.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-13-directory-platform-shell-selection.md
+/agent-note-directory-platform-shell-selection-for-user-terminals:
+  en: 6b47311881f9f917
+  zh: 8b63242caf00d853
+/agent-note-directory-platform-shell-selection-for-user-terminals/problem:
+  en: 9d33ed43f8611f09
+  zh: 5b99c3244d62edc5
+/agent-note-directory-platform-shell-selection-for-user-terminals/decision:
+  en: f10a7d2cbbd8cce8
+  zh: aa4fae3d980b82c7
+/agent-note-directory-platform-shell-selection-for-user-terminals/alternatives-considered:
+  en: ef948027ac758d43
+  zh: 4e3a518c852b6a05
+/agent-note-directory-platform-shell-selection-for-user-terminals/consequences:
+  en: e7dd1e3c605de9db
+  zh: 640a73ee96f71430
+/agent-note-directory-platform-shell-selection-for-user-terminals/verification:
+  en: cdcfd10e474a80b2
+  zh: 96d08280cf9da993

@@ -25,7 +25,7 @@ let callNumber = 0
 
 function info(id: string, change: Partial<WebTerminalInfo> = {}): WebTerminalInfo {
   return {
-    id: id as WebTerminalId, shell: { name: 'zsh', path: '/bin/zsh', args: ['-i'] }, title: 'zsh', cwd: '/workspace', rows: 24, cols: 80,
+    id: id as WebTerminalId, shell: { name: 'zsh', path: '/bin/zsh', args: ['-i'], platform: 'posix' }, title: 'zsh', cwd: '/workspace', rows: 24, cols: 80,
     state: 'running', exitCode: null, origin: 'user', control: 'user', ...change,
   }
 }

@@ -39,7 +39,20 @@ function fakeHandle() {
   return { handle, checked }
 }
 
-function fixture(overrides: Partial<Config> = {}) {
+/**
+ * The outcome one irrelevant helper spawn reports, including the mount-table read a shell lookup may perform.
+ * @param exitCode - reported exit code.
+ * @param signal - reported terminating signal.
+ * @returns a handle whose collected stdout holds an empty mount table.
+ */
+function spawnResult(exitCode: number | null, signal: NodeJS.Signals | null) {
+  return { collected: { stdout: { readFrom: () => ({ text: '', nextOffset: 0, lossy: false }) } }, done: Promise.resolve({ exitCode, signal }) }
+}
+
+/** A WSL2 mount table: the C: drive, which carries the Windows shells used below. */
+const MOUNT_TABLE = ['drivers /usr/lib/wsl/drivers 9p ro,aname=drivers;fmask=222 0 0', 'C:\\134 /mnt/c 9p rw,aname=drvfs;path=C:\\;uid=1000 0 0', ''].join('\n')
+
+function fixture(overrides: Partial<Config> = {}, mountTable = '') {
   const ctx = new Context()
   roots.push(ctx)
   const effects = vi.spyOn(ctx.fiber, 'effect')
@@ -55,6 +68,7 @@ function fixture(overrides: Partial<Config> = {}) {
     terminalEnvironment: vi.fn(async (): Promise<SubprocessTerminalEnvironment> => ({ platform: 'posix', defaultShell: '/bin/bash' })),
     resolveExecutable: vi.fn(async (path: string) => path), spawnTerminal: vi.fn(async () => checked),
     spawn: vi.fn((_spec: SubprocessSpawnSpec) => ({
+      collected: { stdout: { readFrom: () => ({ text: mountTable, nextOffset: mountTable.length, lossy: false }) } },
       done: Promise.resolve<{ exitCode: number | null; signal: NodeJS.Signals | null }>({ exitCode: 0, signal: null }),
     })),
   }
@@ -92,6 +106,38 @@ describe('TerminalController', () => {
     expect(await controller.create(agent, request, signal())).toBe(created)
     expect(subprocess.terminalEnvironment).toHaveBeenCalledOnce()
     expect(subprocess.spawnTerminal).toHaveBeenCalledOnce()
+  })
+
+  it('starts the Windows shell on a mounted Windows drive and the POSIX one on a WSL directory', async () => {
+    const { ctx, controller, subprocess } = fixture({ shell: undefined }, MOUNT_TABLE)
+    const vault = owner(ctx, 'vault', '/mnt/c/Users/xbugs/vault')
+    const workdir = owner(ctx, 'workdir', '/home/xbugs/project')
+    const vaultShells = await controller.shells(vault, signal())
+    const workdirShells = await controller.shells(workdir, signal())
+    expect(vaultShells.map(shell => shell.name)).toEqual(['powershell.exe', 'zsh', 'bash', 'sh', 'pwsh.exe', 'cmd.exe'])
+    expect(vaultShells[0]?.platform).toBe('windows')
+    expect(workdirShells.map(shell => shell.name)).toEqual(['bash', 'zsh', 'sh', 'powershell.exe', 'pwsh.exe', 'cmd.exe'])
+
+    const started = await controller.create(vault, { ...request, id: 'vault-terminal' as WebTerminalId }, signal())
+    expect(started.shell).toMatchObject({ name: 'powershell.exe', platform: 'windows' })
+    expect(subprocess.spawnTerminal).toHaveBeenLastCalledWith(expect.objectContaining({
+      argv: ['/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', '-NoLogo'],
+      cwd: '/mnt/c/Users/xbugs/vault',
+    }))
+    const local = await controller.create(workdir, request, signal())
+    expect(local.shell).toMatchObject({ name: 'bash', platform: 'posix' })
+    expect(subprocess.spawnTerminal).toHaveBeenLastCalledWith(expect.objectContaining({ argv: ['/bin/bash', '-i'], cwd: '/home/xbugs/project' }))
+  })
+
+  it('starts the shell a caller names from discovery', async () => {
+    const { ctx, controller, subprocess } = fixture({ shell: undefined }, MOUNT_TABLE)
+    const vault = owner(ctx, 'vault', '/mnt/c/Users/xbugs/vault')
+    const started = await controller.create(vault, {
+      ...request, id: 'chosen-terminal' as WebTerminalId,
+      shellPath: '/mnt/c/Windows/System32/cmd.exe',
+    }, signal())
+    expect(started.shell).toMatchObject({ name: 'cmd.exe', platform: 'windows', args: [] })
+    expect(subprocess.spawnTerminal).toHaveBeenLastCalledWith(expect.objectContaining({ argv: ['/mnt/c/Windows/System32/cmd.exe'] }))
   })
 
   it('restores a running terminal after its default executable becomes unavailable', async () => {
@@ -319,9 +365,11 @@ describe('TerminalController', () => {
   it('lets close reclaim an allocation whose request failed while close was waiting', async () => {
     const { controller, agent, subprocess, handle } = fixture()
     const allocation = Promise.withResolvers<SubprocessTerminalHandle>()
+    const spawning = Promise.withResolvers<undefined>()
     const abort = new AbortController()
-    subprocess.spawnTerminal.mockImplementationOnce(() => allocation.promise)
+    subprocess.spawnTerminal.mockImplementationOnce(() => { spawning.resolve(undefined); return allocation.promise })
     const creating = controller.create(agent, request, abort.signal)
+    await spawning.promise
     const rejected = expect(creating).rejects.toThrow('cancelled')
     const closing = controller.close(agent, id)
     abort.abort(new Error('cancelled'))
@@ -520,7 +568,7 @@ describe('shell resolution', () => {
     subprocess.terminalEnvironment.mockResolvedValue({ platform })
     const runtime = subprocess as unknown as SubprocessRuntime
     const requestSignal = signal()
-    expect(await resolveShell(runtime, undefined, requestSignal)).toEqual({ path, name, args })
+    expect(await resolveShell(runtime, undefined, requestSignal)).toEqual({ path, name, args, platform })
     expect(subprocess.resolveExecutable).toHaveBeenCalledExactlyOnceWith(path, undefined, requestSignal)
   })
 
@@ -535,7 +583,7 @@ describe('shell resolution', () => {
     subprocess.resolveExecutable.mockResolvedValue('/resolved/shell')
     const runtime = subprocess as unknown as SubprocessRuntime
     const requestSignal = signal()
-    expect(await resolveShell(runtime, undefined, requestSignal)).toEqual({ path: '/resolved/shell', name, args })
+    expect(await resolveShell(runtime, undefined, requestSignal)).toEqual({ path: '/resolved/shell', name, args, platform })
     expect(subprocess.terminalEnvironment).toHaveBeenCalledExactlyOnceWith(requestSignal)
     expect(subprocess.resolveExecutable).toHaveBeenCalledExactlyOnceWith(defaultShell, undefined, requestSignal)
   })
@@ -546,7 +594,7 @@ describe('shell resolution', () => {
     const runtime = subprocess as unknown as SubprocessRuntime
     const requestSignal = signal()
     const configured = { path: 'custom', name: 'Project shell', args: ['--project'] }
-    expect(await resolveShell(runtime, configured, requestSignal)).toEqual({ ...configured, path: '/resolved/custom' })
+    expect(await resolveShell(runtime, configured, requestSignal)).toEqual({ ...configured, path: '/resolved/custom', platform: 'posix' })
     expect(subprocess.terminalEnvironment).not.toHaveBeenCalled()
     expect(subprocess.resolveExecutable).toHaveBeenCalledExactlyOnceWith('custom', undefined, requestSignal)
   })
@@ -614,7 +662,7 @@ it('discovers installed shells once per path, preserves default arguments, and r
     return path.startsWith('/') ? path : `/bin/${path}`
   })
   const shells = await h.controller.shells(h.agent, signal())
-  expect(shells).toEqual([config.shell, { path: '/bin/zsh', name: 'zsh', args: ['-i'] }])
+  expect(shells).toEqual([{ ...config.shell, platform: 'posix' }, { path: '/bin/zsh', name: 'zsh', args: ['-i'], platform: 'posix' }])
   expect(h.subprocess.spawnTerminal).not.toHaveBeenCalled()
   await expect(h.controller.create(h.agent, { ...request, shellPath: '/bin/unlisted' }, signal())).rejects.toThrow('Selected shell is not available')
   expect(h.subprocess.spawnTerminal).not.toHaveBeenCalled()
@@ -639,7 +687,7 @@ it('propagates optional-shell discovery transport errors and cancellation', asyn
 
 it('deduplicates Windows executable paths regardless of letter case', async () => {
   const h = fixture({ shell: { path: 'C:\\Windows\\cmd.exe', name: 'Command Prompt', args: [] }, shellCandidates: ['c:\\windows\\cmd.exe'] })
-  expect(await h.controller.shells(h.agent, signal())).toEqual([{ path: 'C:\\Windows\\cmd.exe', name: 'Command Prompt', args: [] }])
+  expect(await h.controller.shells(h.agent, signal())).toEqual([{ path: 'C:\\Windows\\cmd.exe', name: 'Command Prompt', args: [], platform: 'windows' }])
 })
 
 it('lists each executable name once when PATH reaches the default shell through another directory', async () => {
@@ -647,8 +695,8 @@ it('lists each executable name once when PATH reaches the default shell through 
   // Merged /usr: the login shell is /bin/bash, while PATH lists /usr/bin before the /bin link.
   h.subprocess.resolveExecutable.mockImplementation(async path => path.startsWith('/') ? path : `/usr/bin/${path}`)
   expect(await h.controller.shells(h.agent, signal())).toEqual([
-    { path: '/bin/bash', name: 'bash', args: ['-i'] },
-    { path: '/usr/bin/zsh', name: 'zsh', args: ['-i'] },
+    { path: '/bin/bash', name: 'bash', args: ['-i'], platform: 'posix' },
+    { path: '/usr/bin/zsh', name: 'zsh', args: ['-i'], platform: 'posix' },
   ])
 })
 
@@ -802,8 +850,8 @@ describe('Agent terminals', () => {
     withSandbox(ctx)
     subprocess.spawnTerminal.mockImplementation(async () => fakeHandle().checked)
     const warn = vi.spyOn(ctx.logger, 'warn')
-    subprocess.spawn.mockReturnValueOnce({ done: Promise.resolve({ exitCode: 1, signal: null }) })
-    subprocess.spawn.mockReturnValueOnce({ done: Promise.resolve({ exitCode: null, signal: 'SIGKILL' }) })
+    subprocess.spawn.mockReturnValueOnce(spawnResult(1, null))
+    subprocess.spawn.mockReturnValueOnce(spawnResult(null, 'SIGKILL'))
     subprocess.spawn.mockImplementationOnce(() => { throw new Error('spawn unavailable') })
     for (let index = 0; index < 3; index++) await (await controller.openForAgent(agent, agentRequest, signal())).close()
     expect(controller.list(agent.id)).toEqual([])

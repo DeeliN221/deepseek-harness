@@ -17,7 +17,7 @@ interface Mark {
 export class FakeTerminal implements PanelTerminal {
   readonly pid = SHELL_PID
   info: WebTerminalInfo = {
-    id: 'web-terminal' as WebTerminalId, shell: { name: 'sh', path: '/bin/sh', args: ['-i'] }, title: 'pty-1', cwd: '/workspace',
+    id: 'web-terminal' as WebTerminalId, shell: { name: 'sh', path: '/bin/sh', args: ['-i'], platform: 'posix' }, title: 'pty-1', cwd: '/workspace',
     rows: 24, cols: 80, state: 'running', exitCode: null, origin: 'agent', control: 'agent', sandboxMode: 'workspace-write',
   }
 

@@ -1,3 +1,3 @@
-- button "New terminal Run commands in the Session workspace":
+- 'button "New terminal Default: bash"':
   - img
-  - text: New terminal Run commands in the Session workspace
+  - text: "New terminal Default: bash"

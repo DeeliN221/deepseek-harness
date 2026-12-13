@@ -5,11 +5,14 @@ import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
+import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { Remote, RemoteError, TypertRemoteService, type RemoteStream } from '@deepseek-ai/dsh-typert-protocol'
 import { AgentTerminalHandle, type AgentTerminal, type AgentTerminalRequest } from './agent.ts'
-import { discoverShells, findShell, resolveShell } from './shells.ts'
+import {
+  defaultShell, discoverShells, findShell, onWindowsDrive, windowsDrives, type ShellSelection, type WindowsDrive,
+} from './shells.ts'
 import { BrowserTerminal } from './terminal.ts'
 import { TerminalRetention } from './retention.ts'
 import type {
@@ -30,7 +33,10 @@ declare module '@deepseek-ai/cordis' {
 
 /** Deployment limits and an optional shell profile. */
 export interface Config {
-  /** Explicit shell profile; omission uses the execution environment's default shell. */
+  /**
+   * Explicit shell profile; omission uses the execution environment's default shell. An explicit profile starts every
+   * new terminal, whatever directory or platform it selects.
+   */
   readonly shell?: {
     /** Executable path or PATH name, verified by the subprocess provider. */
     path: string
@@ -39,7 +45,10 @@ export interface Config {
     /** Arguments passed to the interactive shell. */
     args: string[]
   } | undefined
-  /** Executable names or paths checked for the new-terminal shell selector. */
+  /**
+   * Executable names or paths checked for the new-terminal shell selector. Windows shells that a WSL execution
+   * environment mounts are discovered beside these without configuration.
+   */
   readonly shellCandidates: string[]
   /** Maximum retained terminals and pending allocations per Session. */
   readonly maxTerminals: number
@@ -128,6 +137,7 @@ export class TerminalController extends TypertRemoteService {
   private readonly owners = new Map<SessionId, OwnedSession>()
   private readonly rosters = new Map<SessionId, Set<() => void>>()
   private readonly lifetime = new AbortController()
+  private readonly drives = new WeakMap<SubprocessRuntime, Promise<WindowsDrive[]>>()
 
   /**
    * @param ctx - Host context carrying typed Remote and execution providers.
@@ -159,15 +169,15 @@ export class TerminalController extends TypertRemoteService {
   }
 
   /**
-   * Discover installed shells in the Session's execution environment.
+   * Discover the shells a new terminal in this Session can start.
    * @param agent - Session owner supplied by the Gateway.
    * @param signal - request cancellation.
-   * @returns verified profiles, with the configured or system default first.
+   * @returns verified profiles, the one a new terminal starts first.
    */
   @Remote
   shells(agent: Agent, signal: AbortSignal): Promise<TerminalShell[]> {
     signal.throwIfAborted()
-    return discoverShells(this.execution(agent).subprocess, this.config.shell, this.config.shellCandidates, signal)
+    return this.shellCatalog(agent, signal)
   }
 
   /**
@@ -433,11 +443,12 @@ export class TerminalController extends TypertRemoteService {
   }
 
   private async userLaunch(agent: Agent, request: TerminalCreateRequest, signal: AbortSignal): Promise<TerminalLaunch> {
-    const { subprocess, workingDirectory } = this.execution(agent)
+    const { workingDirectory } = this.execution(agent)
     const cwd = await workingDirectory.ensure(agent, signal)
+    const { subprocess, selection } = await this.shellSelection(agent, signal, true)
     const shell = request.shellPath === undefined
-      ? await resolveShell(subprocess, this.config.shell, signal)
-      : (await this.shells(agent, signal)).find(candidate => candidate.path === request.shellPath)
+      ? await defaultShell(subprocess, selection, signal)
+      : (await discoverShells(subprocess, selection, signal)).find(candidate => candidate.path === request.shellPath)
     if (shell === undefined) throw new Error('Selected shell is not available in this execution environment')
     return {
       argv: [shell.path, ...shell.args], env: { DSH_SESSION_ID: agent.id },
@@ -486,15 +497,79 @@ export class TerminalController extends TypertRemoteService {
     }
   }
 
+  /**
+   * Resolve the shell an Agent terminal runs.
+   *
+   * The environment's own platform decides: Agent confinement and history isolation are POSIX mechanisms, so an interop
+   * shell can serve neither.
+   * @param agent - Session owner selecting the execution environment.
+   * @param preferred - executable names tried in order.
+   * @param signal - discovery cancellation.
+   * @returns the first preferred native shell, else the configured or environment default.
+   */
   private async agentShell(agent: Agent, preferred: readonly string[], signal: AbortSignal): Promise<TerminalShell> {
+    const { subprocess, selection } = await this.shellSelection(agent, signal, false)
+    const native = selection.environment.platform === 'windows' ? 'windows' : 'posix'
+    const own: ShellSelection = { ...selection, windows: native === 'windows' }
     if (preferred.length > 0) {
-      const shells = await this.shells(agent, signal)
+      const shells = (await discoverShells(subprocess, own, signal)).filter(shell => shell.platform === native)
       for (const name of preferred) {
         const shell = findShell(shells, name)
         if (shell !== undefined) return shell
       }
     }
-    return resolveShell(this.execution(agent).subprocess, this.config.shell, signal)
+    return defaultShell(subprocess, own, signal)
+  }
+
+  /**
+   * Discover every shell a user terminal in this Session can start, the default one first.
+   * @param agent - Session owner selecting the execution environment and directory.
+   * @param signal - discovery cancellation.
+   * @returns verified shells in default-first order.
+   */
+  private async shellCatalog(agent: Agent, signal: AbortSignal): Promise<TerminalShell[]> {
+    const { subprocess, selection } = await this.shellSelection(agent, signal, true)
+    return discoverShells(subprocess, selection, signal)
+  }
+
+  /**
+   * Read the shell-selection facts of this Session's execution environment.
+   * @param agent - Session owner selecting the execution environment and directory.
+   * @param signal - discovery cancellation.
+   * @param allowWindows - whether a user terminal may follow the Session directory onto a mounted Windows drive;
+   * an Agent terminal keeps the environment's own platform, so it never reads the drive table.
+   * @returns the provider plus the facts.
+   */
+  private async shellSelection(
+    agent: Agent, signal: AbortSignal, allowWindows: boolean,
+  ): Promise<{ subprocess: SubprocessRuntime; selection: ShellSelection }> {
+    const { subprocess, workingDirectory } = this.execution(agent)
+    const environment = await subprocess.terminalEnvironment(signal)
+    const drives = allowWindows && environment.platform !== 'windows'
+      ? await this.windowsDrivesOf(subprocess, signal)
+      : []
+    const windows = environment.platform === 'windows' || onWindowsDrive(workingDirectory.get(agent.session), drives)
+    return {
+      subprocess,
+      selection: { environment, configured: this.config.shell, candidates: this.config.shellCandidates, drives, windows },
+    }
+  }
+
+  /**
+   * Read the execution environment's mounted Windows drives once per provider.
+   * @param subprocess - execution provider owning the mount table.
+   * @param signal - caller cancellation; it does not cancel the shared read.
+   * @returns the shared drive list.
+   */
+  private windowsDrivesOf(subprocess: SubprocessRuntime, signal: AbortSignal): Promise<WindowsDrive[]> {
+    signal.throwIfAborted()
+    let drives = this.drives.get(subprocess)
+    if (drives === undefined) {
+      drives = windowsDrives(subprocess, this.config.disposeGraceMs, this.lifetime.signal)
+      this.drives.set(subprocess, drives)
+      void drives.catch(() => { this.drives.delete(subprocess) })
+    }
+    return drives
   }
 
   private async confine(

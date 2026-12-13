@@ -10,7 +10,7 @@ import { TerminalRosters } from '../src/client/roster.ts'
 import type { WebTerminalId, WebTerminalInfo } from '../src/types.ts'
 
 const sessionId = 'session' as SessionId
-const info: WebTerminalInfo = { id: 'agent-terminal' as WebTerminalId, shell: { name: 'zsh', path: '/bin/zsh', args: ['-i'] }, title: 'dev server', cwd: '/workspace', rows: 24, cols: 80, state: 'running', exitCode: null, origin: 'agent', control: 'agent', sandboxMode: 'workspace-write' }
+const info: WebTerminalInfo = { id: 'agent-terminal' as WebTerminalId, shell: { name: 'zsh', path: '/bin/zsh', args: ['-i'], platform: 'posix' as const }, title: 'dev server', cwd: '/workspace', rows: 24, cols: 80, state: 'running', exitCode: null, origin: 'agent', control: 'agent', sandboxMode: 'workspace-write' }
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 

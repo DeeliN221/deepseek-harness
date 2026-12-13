@@ -21,11 +21,20 @@ export interface TerminalRetentionFrame {
   readonly type: 'retained'
 }
 
+/** The operating system a shell runs its programs in. */
+export type TerminalShellPlatform = 'posix' | 'windows'
+
 /** An executable shell verified in the subprocess provider's execution environment. */
 export interface TerminalShell {
   readonly path: string
   readonly args: readonly string[]
   readonly name: string
+  /**
+   * Platform of the shell process itself. A WSL execution environment also reaches Windows shells through interop, so
+   * this can differ from the environment's own platform; a conflict-sensitive caller, such as sandboxed Agent
+   * terminals, must select on it.
+   */
+  readonly platform: TerminalShellPlatform
 }
 
 /** Current Session directory and terminal limits; retained terminals keep their own process directories. */

@@ -7,7 +7,7 @@ import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client
 import { TerminalView, type TerminalRemote } from './model.ts'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
-import type { WebTerminalId, WebTerminalInfo } from '../types.ts'
+import type { WebTerminalId, TerminalShell, WebTerminalInfo } from '../types.ts'
 import { TerminalCloseRequests, type TerminalCloseRequest } from './close-requests.ts'
 import { TerminalWindowHold } from './retention.ts'
 import { TerminalBindings } from './bindings.ts'
@@ -45,6 +45,9 @@ export class ClientTerminals extends Service {
   private readonly holds = new Map<SessionId, Map<WebTerminalId, TerminalWindowHold>>()
   private readonly releasing = new Set<Promise<void>>()
   private readonly rosters: TerminalRosters
+  /** Shell discovery shared by every new-terminal affordance of one Session. */
+  private readonly shellsBySession = new Map<SessionId, Promise<readonly TerminalShell[]>>()
+  private readonly shellsLifetime = new AbortController()
   /** Terminals this window bound to a tab before any view mounted. */
   private readonly adopted = new Set<WebTerminalId>()
   private openTabs: readonly { sessionId: SessionId; tabId: string; contentId: string }[] = []
@@ -73,6 +76,8 @@ export class ClientTerminals extends Service {
     })
     ctx.effect(() => async () => {
       this.disposed = true
+      this.shellsLifetime.abort(new Error('Terminal shell discovery disposed'))
+      this.shellsBySession.clear()
       const listing = [...this.inventories.values()].map(inventory => inventory.dispose())
       this.inventories.clear()
       const detaching = [...this.views.values()].flatMap(views => [...views.values()].map(view => view.dispose()))
@@ -91,9 +96,10 @@ export class ClientTerminals extends Service {
    * @param key - sidebar occurrence key.
    * @param contentId - globally unique content identity; layout-local tab ids are not persistence keys.
    * @param terminalId - existing Host identity when restoring a listed terminal; otherwise reuse the saved content identity.
+   * @param shellPath - shell a new allocation starts, chosen from discovery; absent selects the Host default.
    * @returns its observable state and terminal commands.
    */
-  view(sessionId: SessionId, key: string, contentId: string, terminalId?: WebTerminalId): TerminalView {
+  view(sessionId: SessionId, key: string, contentId: string, terminalId?: WebTerminalId, shellPath?: string): TerminalView {
     let views = this.views.get(sessionId)
     if (views === undefined) { views = new Map(); this.views.set(sessionId, views) }
     let view = views.get(key)
@@ -102,12 +108,33 @@ export class ClientTerminals extends Service {
       const id = saved ?? randomUUID() as WebTerminalId
       this.bindings.set(sessionId, contentId, id)
       view = new TerminalView(sessionId, this.remote, this.ctx.remote, this.inventory(sessionId), id, saved === undefined,
-        signal => this.hold(sessionId, id).ready(signal))
+        signal => this.hold(sessionId, id).ready(signal), shellPath)
       views.set(key, view)
       this.reconcileHolds()
       void view.refresh()
     }
     return view
+  }
+
+  /**
+   * Discover the shells a new terminal can start in this Session, sharing one request per Session.
+   * @param sessionId - Session whose execution environment resolves shells.
+   * @param refresh - replace a settled result or failure with a new request.
+   * @returns verified shells with this Session's default first; a failure is not retained, so the next call retries.
+   */
+  shells(sessionId: SessionId, refresh: boolean = false): Promise<readonly TerminalShell[]> {
+    const known = this.shellsBySession.get(sessionId)
+    if (!refresh && known !== undefined) return known
+    const request = (async () => {
+      const result = await this.remote.shells(sessionId, this.shellsLifetime.signal)
+      if (!result.ok) throw result.error
+      return result.value
+    })()
+    this.shellsBySession.set(sessionId, request)
+    void request.catch(() => {
+      if (this.shellsBySession.get(sessionId) === request) this.shellsBySession.delete(sessionId)
+    })
+    return request
   }
 
   /**

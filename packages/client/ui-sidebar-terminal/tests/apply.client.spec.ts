@@ -17,7 +17,8 @@ import { apply as hostApply } from '../src/index.ts'
 import { LazyTerminalBody } from '../src/client/LazyTerminalBody.tsx'
 import { TerminalTitle } from '../src/client/TerminalTitle.tsx'
 import { AgentTerminalOpener, type AgentTerminalOpenerInjected } from '../src/client/AgentTerminalOpener.tsx'
-import type { TerminalInjected } from '../src/client/face.ts'
+import { TerminalGuideEntry } from '../src/client/TerminalGuideEntry.tsx'
+import type { TerminalGuideInjected, TerminalInjected } from '../src/client/face.ts'
 import { en, ja, zh, es, fr, de, ru, pt } from '../src/client/locales.ts'
 
 vi.mock('@xterm/xterm', () => ({ Terminal: vi.fn() }))
@@ -57,8 +58,9 @@ async function mountPlugin() {
     isRepresented: vi.fn((_sessionId: SessionId, id: WebTerminalId) => represented.has(id)),
     bind: vi.fn((_sessionId: SessionId, contentId: string, id: WebTerminalId) => { represented.add(id); bound.set(contentId, id) }),
     boundTerminal: vi.fn((_sessionId: SessionId, contentId: string) => bound.get(contentId)),
+    shells: vi.fn(async () => [{ path: '/bin/bash', name: 'bash', args: ['-i'], platform: 'posix' as const }]),
   }
-  let params: { terminalId: WebTerminalId } | undefined
+  let params: { terminalId?: WebTerminalId; shellPath?: string } | undefined
   const occurrence = vi.fn(() => ({ navigation: { getSnapshot: () => ({ params, address: 'sidebar://terminal/content' }) } }))
   const sidebarTabs: { id: string; kind: string; contentId: string }[] = []
   let adopted = true
@@ -79,10 +81,14 @@ async function mountPlugin() {
     inject: (_name: string, register: () => () => void) => register(),
     register: (options: Omit<typeof entries[number], 'component'>, component: unknown) => { const entry = { ...options, component }; entries.push(entry); return () => { entries.splice(entries.indexOf(entry), 1) } },
   } as never)
-  ctx.provide('shortcuts', { register: (command: ShortcutCommand) => {
-    commands.push(command)
-    return () => { commands.splice(commands.indexOf(command), 1) }
-  }, catalog: { getSnapshot: () => SHORTCUT_CATALOG, subscribe: () => () => {} } } as never)
+  const shortcuts = {
+    register: (command: ShortcutCommand) => {
+      commands.push(command)
+      return () => { commands.splice(commands.indexOf(command), 1) }
+    },
+    catalog: { getSnapshot: () => SHORTCUT_CATALOG, subscribe: () => () => {} },
+  }
+  ctx.provide('shortcuts', shortcuts as never)
   ctx.provide('locale', {
     bind: () => (key: string) => key,
     register: (name: string, values: unknown) => { dictionaries.set(name, values); return () => { dictionaries.delete(name) } },
@@ -92,7 +98,7 @@ async function mountPlugin() {
   const fiber = await ctx.plugin({ inject, apply })
   return {
     tabs, entries, dictionaries, terminals, model, occurrence, openTabIn, tabsIn, closeIn, sidebarTabs, openTabs,
-    commandTarget, openTabFromTarget, commands, represented, rosterListeners, releaseRoster,
+    commandTarget, openTabFromTarget, commands, shortcuts, represented, rosterListeners, releaseRoster,
     setAdopted(next: boolean) { adopted = next },
     get closeHandler() { return closeHandler },
     setParams(next: typeof params) { params = next },
@@ -115,21 +121,31 @@ it('registers terminal views and the agent terminal opener without recovery or c
     expect(definition.multiple).toBe(true)
     expect(h.dictionaries.get('sidebarTerminal')).toEqual({ en, zh, ja, es, fr, de, ru, pt })
     expect(h.entries.map(entry => [entry.name, entry.component, entry.locale])).toEqual([
+      ['sidebar.right.tab.guide.entry', TerminalGuideEntry, 'sidebarTerminal'],
       ['sidebar.right.pane.tab', LazyTerminalBody, 'sidebarTerminal'],
       ['sidebar.right.pane.tab.title', TerminalTitle, 'sidebarTerminal'],
       ['conversation.session.header.actions', AgentTerminalOpener, 'sidebarTerminal'],
     ])
     const sessionId = 'session' as SessionId
-    const face = h.entries[0]!.inject(sessionId) as TerminalInjected
+    const face = h.entries[1]!.inject(sessionId) as TerminalInjected
     // The body reads the application theme through the global `useTheme` standard prop, not an injected source.
     expect(face).not.toHaveProperty('hooks')
     expect(face.view('tab')).toBe(h.model)
-    expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'tab', 'sidebar://terminal/content', undefined)
+    expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'tab', 'sidebar://terminal/content', undefined, undefined)
     const terminalId = 'retained' as WebTerminalId
     h.setParams({ terminalId })
     expect(face.keyedHooks.terminal('tab')).toBe(h.model.state)
-    expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'tab', 'sidebar://terminal/content', terminalId)
+    expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'tab', 'sidebar://terminal/content', terminalId, undefined)
     expect(h.occurrence).toHaveBeenLastCalledWith(sessionId, { id: 'tab' })
+    const chosen = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
+    h.setParams({ shellPath: chosen })
+    face.view('shell-tab')
+    expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'shell-tab', 'sidebar://terminal/content', undefined, chosen)
+    const guideFace = h.entries[0]!.inject(sessionId) as TerminalGuideInjected
+    expect(guideFace.hooks.catalog).toBe(h.shortcuts.catalog)
+    expect(guideFace.shells()).toEqual(h.terminals.shells.mock.results.at(-1)?.value)
+    expect(h.terminals.shells).toHaveBeenLastCalledWith(sessionId)
+    h.setParams({ terminalId })
     if (h.closeHandler === undefined) throw new Error('Terminal close handler was not registered')
     h.closeHandler(sessionId, { id: 'tab', contentId: 'sidebar://terminal/content' } as Parameters<SidebarRightCloseHandler>[1])
     expect(h.terminals.close).toHaveBeenLastCalledWith(sessionId, 'tab', 'sidebar://terminal/content', terminalId)
@@ -195,7 +211,7 @@ it('opens each running agent terminal once, binds its new tab and skips other te
     expect(release).toBe(h.releaseRoster)
     const listener = h.rosterListeners.get(sessionId)!
     const base: WebTerminalInfo = {
-      id: 'user' as WebTerminalId, title: 'zsh', shell: { path: '/bin/zsh', name: 'zsh', args: ['-i'] }, cwd: '/workspace',
+      id: 'user' as WebTerminalId, title: 'zsh', shell: { path: '/bin/zsh', name: 'zsh', args: ['-i'], platform: 'posix' as const }, cwd: '/workspace',
       cols: 80, rows: 24, state: 'running', exitCode: null, origin: 'user', control: 'user',
     }
     const agent: WebTerminalInfo = { ...base, id: 'agent' as WebTerminalId, origin: 'agent', control: 'agent', sandboxMode: 'workspace-write' }
@@ -229,7 +245,7 @@ it('closes the tabs of a terminal that leaves the roster in Agent control and ke
     ;(entry.inject(sessionId) as AgentTerminalOpenerInjected).watchAgentTerminals()
     const listener = h.rosterListeners.get(sessionId)!
     const agent: WebTerminalInfo = {
-      id: 'agent' as WebTerminalId, title: 'dev server', shell: { path: '/bin/zsh', name: 'zsh', args: ['-i'] }, cwd: '/workspace',
+      id: 'agent' as WebTerminalId, title: 'dev server', shell: { path: '/bin/zsh', name: 'zsh', args: ['-i'], platform: 'posix' as const }, cwd: '/workspace',
       cols: 80, rows: 24, state: 'running', exitCode: null, origin: 'agent', control: 'agent', sandboxMode: 'workspace-write',
     }
     const takenOver: WebTerminalInfo = { ...agent, id: 'taken-over' as WebTerminalId }

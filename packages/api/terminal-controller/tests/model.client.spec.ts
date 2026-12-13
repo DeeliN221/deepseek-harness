@@ -11,7 +11,7 @@ import { TerminalInventory } from '../src/client/inventory.ts'
 import type { TerminalInput, TerminalEnvironment, TerminalFrame, WebTerminalId, WebTerminalInfo } from '../src/types.ts'
 
 const sessionId = 'session' as SessionId
-const info: WebTerminalInfo = { id: 'terminal' as WebTerminalId, shell: { name: 'bash', path: '/bin/bash', args: ['-i'] }, title: 'bash', cwd: '/workspace', rows: 24, cols: 80, state: 'running', exitCode: null, origin: 'user', control: 'user' }
+const info: WebTerminalInfo = { id: 'terminal' as WebTerminalId, shell: { name: 'bash', path: '/bin/bash', args: ['-i'], platform: 'posix' as const }, title: 'bash', cwd: '/workspace', rows: 24, cols: 80, state: 'running', exitCode: null, origin: 'user', control: 'user' }
 const environment: TerminalEnvironment = {
   cwd: info.cwd, maxInputBytes: 1000, maxBufferedBytes: 100_000, maxCols: 200, maxRows: 100, scrollback: 100,
 }
@@ -30,7 +30,7 @@ function failure(message: string): RemoteResult<never> {
   return { ok: false, error: new RemoteError('gateway/bad-request', message, {}) }
 }
 
-function fixture(prepareStream?: <Item>(stream: RemoteStream<Item>) => void, inputWindow?: RemoteUplinkWindow) {
+function fixture(prepareStream?: <Item>(stream: RemoteStream<Item>) => void, inputWindow?: RemoteUplinkWindow, shellPath?: string) {
   const rosterFrames: WebTerminalInfo[][] = []
   const attachments: StreamHandle[] = []
   const sent: TerminalInput[][] = []
@@ -77,7 +77,7 @@ function fixture(prepareStream?: <Item>(stream: RemoteStream<Item>) => void, inp
   cleanups.push(async () => { await Promise.all(streams.map(stream => stream.dispose())) })
   const inventory = new TerminalInventory(() => remote.list(sessionId))
   cleanups.push(() => inventory.dispose())
-  const model = new TerminalView(sessionId, remote, gateway, inventory, info.id)
+  const model = new TerminalView(sessionId, remote, gateway, inventory, info.id, true, undefined, shellPath)
   cleanups.push(() => model.dispose())
   return { model, remote, gateway, options, streams, generation, attachments, sent }
 }
@@ -274,6 +274,13 @@ it('renames an existing terminal, skips unchanged names, and exposes rename fail
   await model.dispose()
   await model.rename('Ignored')
   expect(remote.rename).toHaveBeenCalledTimes(2)
+})
+
+it('creates a new terminal in the shell its occurrence chose', async () => {
+  const chosen = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
+  const { model, remote } = fixture(undefined, undefined, chosen)
+  await model.refresh()
+  expect(remote.create).toHaveBeenCalledWith(sessionId, expect.objectContaining({ shellPath: chosen }), expect.any(AbortSignal))
 })
 
 it('classifies a discovery carrier failure as disconnected and supports explicit retry', async () => {

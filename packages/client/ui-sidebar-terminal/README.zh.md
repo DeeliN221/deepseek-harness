@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-从右侧栏开始页打开终端，在 Session 当前工作目录运行命令，启动执行环境的默认 shell。在标签页上重命名终端，并在刷新页面后恢复保留的进程。折叠侧栏让命令继续运行，关闭终端标签页则请求结束进程。Tab 补全使用 shell 的配置。命令使用执行环境中系统用户的权限，独立于 Agent 权限；详见[用户终端执行](../../api/terminal-controller/README.zh.md#use-this-package)。
+从右侧栏开始页打开终端，在 Session 当前工作目录运行命令，启动该 Session 目录偏好的 shell——位于已挂载 Windows 盘上时是 Windows shell，其余情况是执行环境自身的 shell——或从卡片菜单里另选一个已探测到的 shell。在标签页上重命名终端，并在刷新页面后恢复保留的进程。折叠侧栏让命令继续运行，关闭终端标签页则请求结束进程。Tab 补全使用 shell 的配置。命令使用执行环境中系统用户的权限，独立于 Agent 权限；详见[用户终端执行](../../api/terminal-controller/README.zh.md#use-this-package)。
 
 ## 目录
 
@@ -29,7 +29,7 @@ kind: "package-reference"
 
 命令 `terminal.new` 在焦点停靠分栏创建独立终端，替换开始页并保留已有内容页。从聊天区或浮动内容页触发时，使用活动停靠分栏。开始页卡片右侧对齐显示当前有效快捷键的无背景文字，不额外弹出重复提示。Windows 和 macOS Web 使用[快捷键服务的平台默认值](../shortcuts/README.zh.md)；Linux Web 默认不绑定此命令。
 
-展开右侧栏，点击**新建终端**即可在 Session 工作目录启动执行环境的默认 shell。该卡片就是右侧栏随包提供的引导入口，标题、描述与快捷键呈现与其他引导卡片一致。通过**新标签页**回到开始页并打开更多终端。
+展开右侧栏，点击**新建终端**即可在 Session 工作目录启动默认 shell，标题下方会写明是哪一个。卡片右侧的箭头列出 Host 探测到的全部 shell，按各自运行的平台分组，并标出默认项；选择某一项即改用该 shell，且只影响这一个终端。因此位于已挂载 Windows 盘上的 Session 目录会启动 Windows shell（Windows PowerShell、PowerShell 7 或 `cmd.exe`），其余目录启动该 Session 自身的 shell。每个 shell 都按桌面终端的方式以交互模式启动，别名、函数和启动配置来自它自己的 profile 文件，而不是 DSH。该卡片就是右侧栏随包提供的引导入口，标题、描述与快捷键呈现与其他引导卡片一致。通过**新标签页**回到开始页并打开更多终端。
 
 双击终端标签标题可重命名。其他页面持有输入权时，点击 **接管输入** 使当前连接可写。暂时断线时保留屏幕并提供 **重新连接**，不展示传输内部错误。已退出的 shell 仍显示退出码并提供 **新建终端**，不会自动重启。已退出的终端仍计入 Session 配额；达到上限时请关闭不用的标签。
 
@@ -47,7 +47,7 @@ Agent 打开的终端会自动出现。Session 的标题栏显示期间，provid
 <details>
 <summary>实现细节</summary>
 
-插件向右侧栏注册 `terminal` 类型及正文和标题 seat。引导入口只声明该类型的排序、标题、描述、图标与 `terminal.new` 快捷键，因此引导页按普通卡片绘制它；页签标题使用线条图标。无 React 依赖的终端模型属于 `api-terminal-controller`，通过框架 keyed hooks 暴露状态。正文在 terminal 视图挂载时加载包内 `client.terminal.js` chunk，使 xterm.js 与 FitAddon 不进入启动 `client.js`；加载后由它们负责屏幕渲染和视口测量。正文在面板高度内为页签条下方预留 8px 间距。输入原样传到 PTY，包括 Tab 和控制字符。会进行合成的输入法在报告合成键之后才提交字符，即使模拟器自身的提交路径丢弃了该字符，它仍会送达 PTY；合成中的文本由模拟器处理。
+插件向右侧栏注册 `terminal` 类型、正文与标题 seat，并为自己那条引导入口注册替代卡片。替代卡片沿用该入口的标题、描述、图标与 `terminal.new` 快捷键，另加 shell 菜单；所选的 shell 随标签页的导航参数传递，正文再把它交给创建请求，因此这个选择不会延续到它所打开的终端之外。页签标题使用线条图标。无 React 依赖的终端模型属于 `api-terminal-controller`，通过框架 keyed hooks 暴露状态。正文在 terminal 视图挂载时加载包内 `client.terminal.js` chunk，使 xterm.js 与 FitAddon 不进入启动 `client.js`；加载后由它们负责屏幕渲染和视口测量。正文在面板高度内为页签条下方预留 8px 间距。输入原样传到 PTY，包括 Tab 和控制字符。会进行合成的输入法在报告合成键之后才提交字符，即使模拟器自身的提交路径丢弃了该字符，它仍会送达 PTY；合成中的文本由模拟器处理。
 
 终端 controller 独立保存每个全局唯一内容身份与 Host 的关联，并负责内容恢复；侧栏负责布局持久化。恢复视图不能分配替代进程。侧栏关闭 handler 通过[终端 controller](../../api/terminal-controller/README.zh.md#understand-the-implementation)安排清理并同步返回。浏览器组件清理和 tab 的 abort signal 只停止浏览器工作。
 
@@ -76,6 +76,8 @@ Agent 打开的终端会自动出现。Session 的标题栏显示期间，provid
 <a id="known-limitations-and-deferred-work"></a>
 
 - 默认 shell 的解析或原生 PTY 可能启动失败。标签页显示错误，不启动其他 shell。
+- shell 菜单列出的是 Host 为本 Session 探测到的结果。provider 无法解析的 shell 不会出现，探测失败时卡片仍启动默认 shell。
+- Windows shell 按 WSL 的转换方式在 Session 目录中打开：已挂载盘上的路径得到其 Windows 形式，仅存在于 WSL 的路径得到 `\\wsl.localhost\` 共享路径，而 `cmd.exe` 不接受这种路径。
 - 补全菜单和内联建议取决于 shell 配置，Web UI 不提供独立补全引擎。
 - 应用的 OSC 颜色覆盖由已挂载的渲染器保留；新打开的渲染器无法从 Host 屏幕快照恢复这些颜色。
 - 终端历史有上限。此功能本身不向 Agent 发送终端输出，不在单个标签页内拆分终端，也不在 Host 重启后恢复进程；Agent 只能通过终端工具包读取终端。

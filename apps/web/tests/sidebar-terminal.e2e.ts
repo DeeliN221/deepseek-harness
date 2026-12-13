@@ -384,11 +384,12 @@ describe.skipIf(process.platform === 'win32')('Web sidebar terminal', () => {
     expect(tripwire.pageErrors).toEqual([])
   })
 
-  it('starts the Host default shell from the guide card without a shell menu', async () => {
+  it('starts the Host default shell from the guide card', async () => {
     onTestFailed(() => saveFailureShot(page, 'sidebar-terminal-default-shell'))
     await page.locator('[data-sidebar-right-expand]').click()
     const entry = page.locator('[data-sidebar-right-guide-entry="terminal"]')
     await page.locator('[data-sidebar-right-guide]').screenshot({ path: `${shots}/terminal-guide.png`, animations: 'disabled' })
+    // The card carries no nested control; a second discovered shell would add a sibling menu trigger instead.
     expect(await entry.locator('button').count()).toBe(0)
     await compareOrRefreshGolden(fileURLToPath(new URL('./expected/sidebar-terminal/guide.expected.md', import.meta.url)),
       await entry.ariaSnapshot(), webSnapshotMode())
