@@ -203,19 +203,18 @@ function assertOwned(instance, target) {
  * the instance's plugin directory and its profile's sibling plugins directory. */
 function assertOwnedOn(instance, target) {
   const roots = [instance.pluginRoot, join(dirname(instance.profile), 'plugins')].filter(Boolean)
-  const script = [
-    'python3 - <<\'PY\'',
+  const lines = [
     'import os, sys',
-    'target = os.path.realpath(sys.argv[1])',
-    'roots = [os.path.realpath(p) for p in sys.argv[2:]]',
-    'ok = any(target != root and (target.startswith(root + os.sep)) for root in roots)',
+    `target = os.path.realpath(${JSON.stringify(target)})`,
+    `roots = [os.path.realpath(p) for p in ${JSON.stringify(roots)}]`,
+    'ok = any(target != root and target.startswith(root + os.sep) for root in roots)',
     'sys.exit(0 if ok else 3)',
-    'PY',
-  ].join('\n')
+  ]
+  const script = `python3 - <<'PY'\n${lines.join('\n')}\nPY`
   try {
-    shell(instance, `${script} ${[target, ...roots].map(p => JSON.stringify(p)).join(' ')}`)
+    shell(instance, script)
   } catch (error) {
-    throw new Error(`refusing to write outside the plugin roots on ${instance.name}: ${target} (${String(error.message).split('\n')[0]})`)
+    throw new Error(`refusing to write outside the plugin roots on ${instance.name}: ${target}`)
   }
 }
 
