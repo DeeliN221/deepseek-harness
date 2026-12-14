@@ -434,9 +434,9 @@ export class Session implements SessionInterface {
     data: NoInfer<PluginRecordMap[K]>,
   ): SessionSeq {
     this.publicationEntry()
-    const dataSnapshot = snapshotJsonValue(data)
+    const dataSnapshot = snapshotJsonValue<unknown>(data)
     if (dataSnapshot === undefined) {
-      throw new Error(`plugin record "${type}" carries non-JSON-serializable data`)
+      throw new Error(`plugin record "${String(type)}" carries non-JSON-serializable data`)
     }
     const entry = this.publicationEntry()
     const record: unknown = deepFreeze({

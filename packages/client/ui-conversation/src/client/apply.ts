@@ -321,7 +321,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     }), 'ui-conversation: send command')
     // Republish the effective row on every catalog change so a rebind reaches the
     // editor without re-mounting it; `modified` keeps the shipped default lenient.
-    if (typeof scope.shortcuts.catalog?.subscribe === 'function') scope.effect(() => setSendGestureSource(() => {
+    if (typeof scope.shortcuts.catalog.subscribe === 'function') scope.effect(() => setSendGestureSource(() => {
       const row = scope.shortcuts.catalog.getSnapshot().find(entry => entry.id === 'input.send')
       if (row === undefined || row.binding === null) return null
       return { binding: row.binding, modified: row.modified }

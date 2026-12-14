@@ -1,7 +1,7 @@
 /** Web opening aggregation over one observation and a shared transforming buffer. */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { isReplacementSurfaceEvent } from '@deepseek-ai/dsh-session'
+import { isReplacementSurfaceEvent, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { remoteErrorOf, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import type { HistoryController } from '../history/controller.ts'
@@ -43,16 +43,19 @@ function openingRequest(request: SessionFollowRequest, window: SessionFollowWind
  * @param maxEvents - event ceiling of the opening window.
  * @returns the delta records, or undefined when the caller needs a full window.
  */
-function resumableRecords(
+async function resumableRecords(
   observation: SessionObservation,
   afterSeq: number,
   maxEvents: number,
-): readonly SessionHistoryRecord[] | undefined {
+): Promise<readonly SessionHistoryRecord[] | undefined> {
   if (afterSeq > observation.cursor) {
     throw new RemoteError('gateway/bad-request', 'afterSeq is ahead of the Session log', {})
   }
   if (observation.cursor - afterSeq > maxEvents) return undefined
-  const events = observation.events.slice(afterSeq + 1, observation.cursor + 1)
+  const events = await observation.data.readEvents(
+    SessionLogOffset(afterSeq + 1),
+    SessionLogOffset(observation.cursor + 1),
+  )
   // A replacement shadows earlier surface content, and an event citing earlier
   // sources needs those sources to be interpreted. Neither can be replayed as a
   // plain append over the caller's window, so the caller gets a fresh window.
@@ -114,7 +117,7 @@ export class WebController {
         ...history(observation, spec),
       }
     } else {
-      const resumed = resumableRecords(observation, afterSeq, spec.maxEvents)
+      const resumed = await resumableRecords(observation, afterSeq, spec.maxEvents)
       opening = resumed === undefined
         ? {
           type: 'snapshot',

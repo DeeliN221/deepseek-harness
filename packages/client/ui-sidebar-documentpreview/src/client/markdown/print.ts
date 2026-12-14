@@ -6,6 +6,11 @@ const PLANTUML_FENCE = '[data-document-plantuml]'
 const MERMAID_IMAGE = '[data-document-mermaid="ready"]'
 const DIAGRAM_TIMEOUT_MS = 25_000
 
+/** Turn any abort reason or thrown value into the Error a promise rejection requires. */
+function errorOf(reason: unknown): Error {
+  return reason instanceof Error ? reason : new Error(String(reason))
+}
+
 /** Print outcomes that need distinct recovery instructions in the preview. */
 export type MarkdownPrintResult = 'printed' | 'diagram-error' | 'plantuml-unavailable' | 'print-error'
 
@@ -36,7 +41,7 @@ function waitForDiagrams(source: HTMLElement, signal: AbortSignal): Promise<Mark
       clearTimeout(timeout)
       signal.removeEventListener('abort', abort)
     }
-    const abort = () => { stop(); reject(signal.reason) }
+    const abort = () => { stop(); reject(errorOf(signal.reason)) }
     const finish = (result: MarkdownPrintResult | 'ready') => { stop(); resolve(result) }
     const check = () => {
       if (source.querySelector(`[data-document-mermaid="error"], ${PLANTUML}[data-state="error"]`) !== null) {
@@ -88,7 +93,7 @@ function copyMarkdown(source: HTMLElement, target: Document): void {
 function requestPrint(view: Window, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const finish = () => { stop(); resolve() }
-    const abort = () => { stop(); reject(signal.reason) }
+    const abort = () => { stop(); reject(errorOf(signal.reason)) }
     const stop = () => {
       view.removeEventListener('afterprint', finish)
       signal.removeEventListener('abort', abort)
@@ -100,7 +105,7 @@ function requestPrint(view: Window, signal: AbortSignal): Promise<void> {
       view.print()
     } catch (error) {
       stop()
-      reject(error)
+      reject(errorOf(error))
     }
   })
 }
@@ -143,9 +148,9 @@ export async function printMarkdown(source: HTMLElement, title: string, signal: 
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
     const decoded = await new Promise<boolean>((resolve) => {
       const finish = (result: boolean) => { deadline.removeEventListener('abort', timedOut); resolve(result) }
-      const timedOut = () => finish(false)
+      const timedOut = () => { finish(false) }
       deadline.addEventListener('abort', timedOut, { once: true })
-      void Promise.all(images).then(results => finish(results.every(Boolean)))
+      void Promise.all(images).then((results) => { finish(results.every(Boolean)) })
     })
     signal.throwIfAborted()
     if (!decoded) return 'diagram-error'

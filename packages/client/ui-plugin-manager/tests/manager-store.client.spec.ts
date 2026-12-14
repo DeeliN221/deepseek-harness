@@ -2597,10 +2597,15 @@ describe('cold Client', () => {
     const bundle: BundleInfo = { ...BUNDLE, meta: localized, rows: [{ ...BUNDLE.rows[0]!, meta: localized }, BUNDLE.rows[1]!] }
     const { controller } = bench({ listBundles: vi.fn(() => Promise.resolve(ok([bundle]))) })
     await controller.load()
-    const stored = JSON.parse(localStorage.getItem('dsh.plugin-manager.inventory') as string)
-    expect(stored.packages[0].meta).toEqual(localized)
-    expect(stored.packages[0].rows[0].meta).toBeUndefined()
-    expect(stored.packages[0].rows[0]).toMatchObject({ rowId: 'sidebar', moduleName: 'dsh-better-sidebar', enabled: true })
+    const stored = JSON.parse(localStorage.getItem('dsh.plugin-manager.inventory') as string) as {
+      packages: readonly {
+        meta?: unknown
+        rows: readonly { meta?: unknown; rowId?: string; moduleName?: string; enabled?: boolean }[]
+      }[]
+    }
+    expect(stored.packages[0]!.meta).toEqual(localized)
+    expect(stored.packages[0]!.rows[0]!.meta).toBeUndefined()
+    expect(stored.packages[0]!.rows[0]).toMatchObject({ rowId: 'sidebar', moduleName: 'dsh-better-sidebar', enabled: true })
   })
 
   it('asks the two manager Remotes in one wave, and the inventory only to explain a refusal', async () => {

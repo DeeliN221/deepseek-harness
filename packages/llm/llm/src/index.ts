@@ -828,7 +828,7 @@ export class LlmRuntime extends TypertRemoteService {
       )
     }
     const fast = resolved.fast
-    if (fast !== undefined && (fast === null || typeof fast !== 'object')) {
+    if (fast !== undefined && typeof fast !== 'object') {
       throw new LlmError(
         `adapter returned invalid fast-tier metadata for provider "${provider}" model "${model}"`,
         'INVALID_MODEL_INFO',

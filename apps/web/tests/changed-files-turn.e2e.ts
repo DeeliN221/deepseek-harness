@@ -235,7 +235,7 @@ describe('web e2e: a git workspace turn ends with its changed files', () => {
       const row = requiredElement(list.querySelector('button'), 'row')
       const spacer = requiredElement(row.children[0] as HTMLElement | undefined, 'spacer')
       const path = requiredElement(row.children[1] as HTMLElement | undefined, 'path')
-      const directory = requiredElement(list.querySelector('button[aria-expanded]') as HTMLElement | null, 'directory row')
+      const directory = requiredElement(list.querySelector('button[aria-expanded]'), 'directory row')
       const nested = requiredElement([...list.querySelectorAll('button')].at(-1) as HTMLElement | undefined, 'nested row')
       return {
         spacerWidth: getComputedStyle(spacer).width,

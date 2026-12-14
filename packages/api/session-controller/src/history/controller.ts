@@ -20,6 +20,14 @@ import type {
 } from '../types.ts'
 
 
+/**
+ * The one method this controller needs from the optional projection-cache plugin,
+ * which the controller reaches through `ctx.get()` instead of a package dependency.
+ */
+interface ColdProjectionRefresher {
+  refreshColdProjection(data: unknown, persistedEventCount: unknown, key: string): Promise<void>
+}
+
 /** Session snapshots do not share lifetime with passive subscriptions. */
 export class HistoryController {
 
@@ -139,7 +147,8 @@ export class HistoryController {
             && observation.source === 'prepared' && observation.persistedEventCount !== undefined
             && result.values.sessionListMetadata?.relayFromSessionId !== undefined) {
             try {
-              await this.ctx.get('sessionProjectionCache')?.refreshColdProjection(
+              const cache = this.ctx.get('sessionProjectionCache') as ColdProjectionRefresher | undefined
+              await cache?.refreshColdProjection(
                 observation.data, observation.persistedEventCount, 'sessionListMetadata',
               )
             } catch (error) {
