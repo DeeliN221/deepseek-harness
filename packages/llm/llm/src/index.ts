@@ -18,6 +18,7 @@ import type {
   LlmImageRequestPricing,
   LlmModelContext,
   LlmModelDiscoveryRequest,
+  LlmModelFastInfo,
   LlmModelInfo,
   LlmResolvedModelInfo,
   LlmProviderInfo,
@@ -161,6 +162,8 @@ export interface PreparedLlmCall {
   readonly systemPromptUpdate?: SystemPromptUpdate
   /** Exact model tool update mode captured with the adapter dispatch generation. */
   readonly toolUpdate?: ToolUpdate
+  /** Fast service tier this exact model accepts, captured with the adapter dispatch generation. */
+  readonly fast?: LlmModelFastInfo
   /** Config fields materialized by the captured adapter rather than proposed by the caller. */
   readonly adapterDefaults: LlmCallConfigAdapterDefaults
   /**
@@ -824,6 +827,20 @@ export class LlmRuntime extends TypertRemoteService {
         'INVALID_MODEL_MAX_TOKENS',
       )
     }
+    const fast = resolved.fast
+    if (fast !== undefined && (fast === null || typeof fast !== 'object')) {
+      throw new LlmError(
+        `adapter returned invalid fast-tier metadata for provider "${provider}" model "${model}"`,
+        'INVALID_MODEL_INFO',
+      )
+    }
+    const fastDefault: unknown = fast?.default
+    if (fastDefault !== undefined && typeof fastDefault !== 'boolean') {
+      throw new LlmError(
+        `adapter returned invalid fast-tier default for provider "${provider}" model "${model}"`,
+        'INVALID_MODEL_INFO',
+      )
+    }
     const info: LlmResolvedModelInfo = {
       provider,
       id: model,
@@ -832,6 +849,7 @@ export class LlmRuntime extends TypertRemoteService {
       ...inputModalities === undefined ? {} : { inputModalities },
       ...context === undefined ? {} : { context: { contextWindow: context.contextWindow } },
       ...defaultMaxTokens === undefined ? {} : { defaultMaxTokens },
+      ...fast === undefined ? {} : { fast: { ...fast } },
       ...resolved.systemPromptUpdate === undefined ? {} : { systemPromptUpdate: resolved.systemPromptUpdate },
       ...resolved.toolUpdate === undefined ? {} : { toolUpdate: resolved.toolUpdate },
     }
@@ -933,6 +951,18 @@ export class LlmRuntime extends TypertRemoteService {
         if (requested !== effective) resolvedConfig = { ...defaulted, reasoningEffort: effective }
       }
     }
+    const fastInfo = info.fast
+    const requestedFast = resolvedConfig.fast
+    if (fastInfo === undefined) {
+      if (requestedFast === true) {
+        throw new LlmError(
+          `provider "${config.provider}" model "${config.model}" does not support fast mode`,
+          'UNSUPPORTED_FAST',
+        )
+      }
+    } else if (requestedFast === undefined) {
+      resolvedConfig = { ...resolvedConfig, fast: fastInfo.default ?? false }
+    }
     return {
       config: resolvedConfig,
       ...info.context === undefined ? {} : { context: info.context },
@@ -976,6 +1006,9 @@ export class LlmRuntime extends TypertRemoteService {
       ...proposed.reasoningEffort === undefined && resolvedConfig.reasoningEffort !== undefined
         ? { reasoningEffort: true }
         : {},
+      ...proposed.fast === undefined && resolvedConfig.fast !== undefined
+        ? { fast: true }
+        : {},
       ...proposed.maxTokens === undefined && resolvedConfig.maxTokens !== undefined
         ? { maxTokens: true }
         : {},
@@ -991,6 +1024,7 @@ export class LlmRuntime extends TypertRemoteService {
         : { inputModalities: Object.freeze([...modelInfo.inputModalities]) },
       ...modelInfo.systemPromptUpdate === undefined ? {} : { systemPromptUpdate: modelInfo.systemPromptUpdate },
       ...modelInfo.toolUpdate === undefined ? {} : { toolUpdate: modelInfo.toolUpdate },
+      ...modelInfo.fast === undefined ? {} : { fast: Object.freeze({ ...modelInfo.fast }) },
       stream: (options: GenerateOptions): AsyncIterable<StreamChunk> => {
         if (dispatched) {
           throw new LlmError('a prepared LLM call can only be dispatched once', 'INVALID_PREPARED_CALL')

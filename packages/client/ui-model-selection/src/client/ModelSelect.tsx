@@ -37,7 +37,7 @@ import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
 import type { ModelReasoningEffort } from '@deepseek-ai/dsh-api-settings-controller/types'
 import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCloseFillRegular,
-  IconDataOutlineRegular, IconWarningOutlineRegular, Input, StateDot, Tag, Toast,
+  IconDataOutlineRegular, IconWarningOutlineRegular, Input, StateDot, Switch, Tag, Toast, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: the `useMobile` standard prop merge.
@@ -178,6 +178,42 @@ export function ModelSelect(
       : effectiveEffort === undefined
         ? t('effort.providerDefault')
         : reasoning.efforts.find(level => level.id === effectiveEffort)?.name ?? effectiveEffort
+  // Fast mode is the exact route's own tier: only a model that advertises one
+  // offers the switch, and an absent choice follows that route's default.
+  const fastInfo = reasoningEntry?.fast
+  const fastOn = fastInfo === undefined
+    ? false
+    : state.current?.fast ?? fastInfo.default
+  // A switch is a preference, not a committed choice: the menu stays open, and
+  // only a rejected write announces through the toast.
+  const toggleFast = useCallback((): void => {
+    const current = state.current
+    if (current === null) return
+    lastActionRef.current = 'select'
+    void select({
+      provider: current.provider,
+      model: current.model,
+      ...current.reasoningEffort === undefined ? {} : { reasoningEffort: current.reasoningEffort },
+      fast: !fastOn,
+    }).then((result) => {
+      if (result === undefined || result.ok) return
+      toastSeq.current += 1
+      setToast({
+        seq: toastSeq.current,
+        text: result.error.code === 'session/writer-held'
+          ? t('error.sessionInUse')
+          : result.error.code === 'gateway/bad-request'
+            ? result.error.message
+            : t('error.action', { message: `${result.error.code}: ${result.error.message}` }),
+      })
+    }, (error: unknown) => {
+      toastSeq.current += 1
+      setToast({
+        seq: toastSeq.current,
+        text: t('error.action', { message: error instanceof Error ? error.message : String(error) }),
+      })
+    })
+  }, [fastOn, select, state.current, t])
   const hidesOff = currentChoice !== undefined && OFF_HIDDEN_PROVIDERS.has(currentChoice.selection.provider)
   const effortChoices = useMemo<readonly EffortChoice[]>(() => {
     if (reasoning === undefined) return []
@@ -628,6 +664,22 @@ export function ModelSelect(
                   <span className={css.cellValue}>{effortLabel}</span>
                   <IconChevronRightOutlineRegular className={css.cellChevron} />
                 </button>
+              )}
+              {fastInfo !== undefined && (
+                <Tooltip label={t('fast.hint')} side="top" portal delayMs={500} focusDelayMs={500}>
+                  <div className={css.fastRow} aria-busy={busy}>
+                    <span className={css.cellLabel}>{t('menu.fast')}</span>
+                    <Switch
+                      className={css.fastToggle}
+                      checked={fastOn}
+                      disabled={locked || busy}
+                      label={t('menu.fast')}
+                      describedBy={`${id}-fast-hint`}
+                      onChange={toggleFast}
+                    />
+                    <span id={`${id}-fast-hint`} className={css.srOnly}>{t('fast.hint')}</span>
+                  </div>
+                </Tooltip>
               )}
               {renderSlot('conversation.input.model.options', { ...controls, openPane: (pane) => { drill({ kind: 'detail', pane }) } })}
             </>

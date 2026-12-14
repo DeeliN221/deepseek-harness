@@ -51,11 +51,15 @@ async function buildModelCatalog(ctx: Context, sources: readonly ModelCatalogSou
               : { defaultEffort: resolved.reasoning.defaultEffort }),
           }
         }
+        const fast = resolved.fast === undefined
+          ? undefined
+          : { default: resolved.fast.default === true }
         return {
           id: model.id,
           name: model.name,
           ...(model.description === undefined ? {} : { description: model.description }),
           ...(reasoning === undefined ? {} : { reasoning }),
+          ...(fast === undefined ? {} : { fast }),
           ...(model.badge === undefined ? {} : { badge: model.badge }),
         }
       }))

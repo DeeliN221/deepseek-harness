@@ -86,6 +86,39 @@ beforeEach(() => {
 
 afterEach(cleanup)
 
+describe('ModelSelect fast mode', () => {
+  it('offers the switch only for a route that advertises it, on by default, and submits an explicit value', async () => {
+    const select = vi.fn().mockResolvedValue({ ok: true })
+    const withFast = state({
+      groups: [{
+        id: 'deepseek-official',
+        name: 'DeepSeek',
+        models: [{
+          id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', reasoning, fast: { default: true },
+        }],
+      }],
+    })
+    render(<ModelSelect {...responsiveHooks()} locked={false} available directory={createSnapshotStore(withFast)}
+      load={vi.fn()} resolveText={resolveText} select={select} t={t} renderSlot={renderLabel} />)
+    fireEvent.click(screen.getByRole('button', { name: /选择模型，当前/ }))
+    const fast = screen.getByRole('switch', { name: '快速模式' })
+    expect(fast.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(fast)
+    await waitFor(() => {
+      expect(select).toHaveBeenCalledWith({ provider: 'deepseek-official', model: 'deepseek-v4-flash', fast: false })
+    })
+    // The menu stays open: a switch is a preference, not a committed choice.
+    expect(screen.queryByRole('switch', { name: '快速模式' })).not.toBeNull()
+  })
+
+  it('shows no switch for a model without a fast tier', () => {
+    render(<ModelSelect {...responsiveHooks()} locked={false} available directory={createSnapshotStore(state())}
+      load={vi.fn()} resolveText={resolveText} select={vi.fn()} t={t} renderSlot={renderLabel} />)
+    fireEvent.click(screen.getByRole('button', { name: /选择模型，当前/ }))
+    expect(screen.queryByRole('switch', { name: '快速模式' })).toBeNull()
+  })
+})
+
 describe('ModelSelect checkbox menu navigation', () => {
   it('includes direct switches in Home/End and arrows but does not toggle them when Tab leaves', async () => {
     const toggle = vi.fn()

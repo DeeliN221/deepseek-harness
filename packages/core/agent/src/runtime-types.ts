@@ -43,6 +43,8 @@ export interface AgentOptions {
   model?: string
   /** Adapter-owned reasoning effort for the selected provider/model route. */
   reasoningEffort?: ReasoningEffortId | undefined
+  /** Fast service tier for the selected provider/model route; omission follows the route default. */
+  fast?: boolean | undefined
   /** Maximum output tokens for each conversation-model request. */
   maxTokens?: number
 }

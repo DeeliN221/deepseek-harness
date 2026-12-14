@@ -362,12 +362,15 @@ export interface SettingsControllerInternals {
 ## `@deepseek-ai/dsh-api-terminal-controller`
 
 - `inject`: `subprocess` · `sandboxPolicy` · `workingDirectory` · `typert`
-- `source`: [`packages/api/terminal-controller/src/index.ts:32`](../packages/api/terminal-controller/src/index.ts)
+- `source`: [`packages/api/terminal-controller/src/index.ts:35`](../packages/api/terminal-controller/src/index.ts)
 
 ```ts config-catalog
 /** Deployment limits and an optional shell profile. */
 export interface Config {
-  /** Explicit shell profile; omission uses the execution environment's default shell. */
+  /**
+   * Explicit shell profile; omission uses the execution environment's default shell. An explicit profile starts every
+   * new terminal, whatever directory or platform it selects.
+   */
   readonly shell?: {
     /** Executable path or PATH name, verified by the subprocess provider. */
     path: string
@@ -376,7 +379,10 @@ export interface Config {
     /** Arguments passed to the interactive shell. */
     args: string[]
   } | undefined
-  /** Executable names or paths checked for the new-terminal shell selector. */
+  /**
+   * Executable names or paths checked for the new-terminal shell selector. Windows shells that a WSL execution
+   * environment mounts are discovered beside these without configuration.
+   */
   readonly shellCandidates: string[]
   /** Maximum retained terminals and pending allocations per Session. */
   readonly maxTerminals: number
@@ -2826,7 +2832,7 @@ export interface Config {
 
 - `inject`: `llm`
 - `refs`: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `ChatTemplateKwargValue` (`@earendil-works/pi-ai`) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`) · `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/llm/llm-pi-ai/src/config.ts:261`](../packages/llm/llm-pi-ai/src/config.ts)
+- `source`: [`packages/llm/llm-pi-ai/src/config.ts:267`](../packages/llm/llm-pi-ai/src/config.ts)
 
 ```ts config-catalog
 /** Plugin configuration: the provider routes this instance owns. */
@@ -2903,6 +2909,12 @@ export interface PiAiProviderProfile {
   headers?: Record<string, string>
   /** Provider-neutral pi-ai reasoning level. */
   reasoning?: ModelThinkingLevel
+  /**
+   * Advertise the fast (priority-processing) service tier on this route and run
+   * requests at it unless a caller turns it off. Only protocols that accept a
+   * service tier offer it; on any other protocol the value is inert.
+   */
+  fast?: boolean
   /** Token budgets used by reasoning providers that support them. */
   thinkingBudgets?: ThinkingBudgets
   /** Prompt-cache retention preference. */

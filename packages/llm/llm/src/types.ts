@@ -450,6 +450,19 @@ export type SystemPromptUpdate = 'in-history'
  */
 export type ToolUpdate = 'in-history' | 'addition-only'
 
+/**
+ * A route's fast (priority-processing) service tier. Presence declares that
+ * {@link LlmCallControls.fast} is accepted by this exact model; the tier costs
+ * more and answers sooner wherever the provider sells one.
+ */
+export interface LlmModelFastInfo {
+  /**
+   * Whether requests that omit the control use the fast tier. Absence means
+   * the standard tier, so an omitted control keeps the provider's own choice.
+   */
+  default?: boolean
+}
+
 /** Exact-route model metadata resolved by its owning adapter. */
 export interface LlmResolvedModelInfo extends LlmModelInfo {
   /** Provider-owned context capacity when known. */
@@ -458,6 +471,8 @@ export interface LlmResolvedModelInfo extends LlmModelInfo {
   defaultMaxTokens?: number
   /** Adapter-owned selectable reasoning levels when exposed. */
   reasoning?: LlmModelReasoningInfo
+  /** Declared fast service tier; absence means every request runs at the standard tier. */
+  fast?: LlmModelFastInfo
   /** Declared mid-conversation system prompt handling; absent means only a leading system message is read. */
   systemPromptUpdate?: SystemPromptUpdate
   /** Declared mid-conversation tool declaration handling; absent means every request declares the complete tool list. */
@@ -567,6 +582,8 @@ export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {
   model: string
   /** Adapter-owned reasoning effort selected for this exact model. */
   reasoningEffort?: ReasoningEffortId
+  /** Fast service tier for this exact model; omission takes the route's default. */
+  fast?: boolean
   /**
    * Ordered conversation messages, exactly as the provider sees them. A
    * loop-built request passes the derived history (dsh-agent-loop), whose

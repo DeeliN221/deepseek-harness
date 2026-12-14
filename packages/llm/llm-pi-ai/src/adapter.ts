@@ -217,6 +217,18 @@ function resolveReasoningLevel(
 }
 
 /**
+ * Request-body hook that asks for the fast tier. pi-ai's simple-stream entry
+ * point rebuilds the options it forwards and keeps no service tier, so the
+ * field is set on the body the adapter actually sends.
+ * @param payload - the provider request body, mutated in place.
+ * @returns undefined, keeping the hook's mutated body.
+ */
+function fastTierPayload(payload: unknown): undefined {
+  if (typeof payload === 'object' && payload !== null) Reflect.set(payload, 'service_tier', 'priority')
+  return undefined
+}
+
+/**
  * Selectable reasoning efforts for one model, or nothing at all.
  *
  * A model that carries no reasoning metadata — every hand-declared one, and
@@ -232,6 +244,24 @@ function resolveReasoningLevel(
  * @param defaultLevel - the profile's configured effort, or the level a request that names none runs at.
  * @returns the `reasoning` field, or an empty object when none can be offered.
  */
+/**
+ * Protocols that accept a service tier on the wire. pi-ai forwards
+ * `serviceTier` to these two APIs only; anywhere else the option is ignored,
+ * so advertising fast there would offer a control that changes nothing.
+ */
+const SERVICE_TIER_APIS: ReadonlySet<Api> = new Set<Api>(['openai-responses', 'openai-codex-responses'])
+
+/**
+ * Fast-tier metadata for one model, or nothing when the route does not sell it.
+ * @param model - the resolved model descriptor.
+ * @param configured - the profile's own default for this route.
+ * @returns the `fast` field, or an empty object when the model has no fast tier.
+ */
+function fastInfo(model: Model<Api>, configured: boolean | undefined): Pick<LlmResolvedModelInfo, 'fast'> | Record<string, never> {
+  if (configured !== true || !SERVICE_TIER_APIS.has(model.api)) return {}
+  return { fast: { default: true } }
+}
+
 function reasoningInfo(
   model: Model<Api>,
   defaultLevel: ModelThinkingLevel | undefined,
@@ -406,6 +436,7 @@ export class PiAiAdapter extends LlmAdapter {
       context: { contextWindow: resolvedModel.contextWindow },
       ...configuredMaxTokens === undefined ? {} : { defaultMaxTokens: configuredMaxTokens },
       ...reasoningInfo(resolvedModel, defaultLevel),
+      ...fastInfo(resolvedModel, profile.fast),
       ...conversationUpdates(resolvedModel),
     }
   }
@@ -490,8 +521,10 @@ export class PiAiAdapter extends LlmAdapter {
       // The last response decides: pi-ai reports each one, and a call it
       // resends ends on the response to the request it sent last.
       let lastResponse: ProviderResponse | undefined
+      const fast = options.fast === true && SERVICE_TIER_APIS.has(model.api)
       const events = snapshot.models.streamSimple(model, context, {
         ...profileOptions(profile, reasoning, apiKey),
+        ...fast ? { onPayload: fastTierPayload } : {},
         onResponse: (response) => { lastResponse = response },
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
         ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },

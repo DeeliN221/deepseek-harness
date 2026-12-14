@@ -215,6 +215,20 @@ describe('Session model selection', () => {
     expect(suffix).toEqual(complete)
     expect(model.current()).toEqual(ownSelection)
   })
+
+  it('carries the fast tier through selections and recorded requests', async () => {
+    const h = await harness()
+    h.record({ provider: 'alpha', model: 'a0', fast: true })
+    expect(h.state().pending).toEqual({ provider: 'alpha', model: 'a0', fast: true })
+    h.header({ provider: 'alpha', model: 'a0', fast: true })
+    expect(h.state().lastUsed).toEqual({ provider: 'alpha', model: 'a0', fast: true })
+    expect(h.state().pending).toBeNull()
+    // An adapter-defaulted tier is not a user choice, so the selection names none.
+    h.header({ provider: 'alpha', model: 'a0', fast: true }, { fast: true })
+    expect(h.state().lastUsed).toEqual({ provider: 'alpha', model: 'a0' })
+    h.record({ provider: 'alpha', model: 'a0', fast: false })
+    expect(h.state().pending).toEqual({ provider: 'alpha', model: 'a0', fast: false })
+  })
 })
 
 describe('installModelSelection()', () => {

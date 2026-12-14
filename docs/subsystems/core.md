@@ -223,6 +223,8 @@ interface AgentOptions {
   model?: string
   /** Adapter-owned reasoning effort for the selected provider/model route. */
   reasoningEffort?: ReasoningEffortId | undefined
+  /** Fast service tier for the selected provider/model route; omission follows the route default. */
+  fast?: boolean | undefined
   /** Maximum output tokens for each conversation-model request. */
   maxTokens?: number
 }
@@ -269,6 +271,8 @@ interface ModelSelection {
   model: string
   /** Adapter-owned reasoning effort, or provider/default behavior when absent. */
   reasoningEffort?: ReasoningEffortId
+  /** Fast service tier; absence follows the route's own default. */
+  fast?: boolean
 }
 ```
 

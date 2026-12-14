@@ -79,6 +79,7 @@ function requestProposal(header: EpochHeader): LlmCallConfig {
   if (header.adapterDefaults === undefined) return header.config
   const proposal = { ...header.config }
   if (header.adapterDefaults.reasoningEffort === true) delete proposal.reasoningEffort
+  if (header.adapterDefaults.fast === true) delete proposal.fast
   if (header.adapterDefaults.maxTokens === true) delete proposal.maxTokens
   return proposal
 }
@@ -628,6 +629,9 @@ export class ReactLoopAgent implements AgentDriver {
     }
     if (proposedConfig.reasoningEffort !== selection.reasoningEffort) {
       throw new Error(`agent "${this.id}": agent/request proposed reasoning effort "${proposedConfig.reasoningEffort ?? 'adapter default'}" after step preparation fixed "${selection.reasoningEffort ?? 'adapter default'}"; use agent.model.select() before step preparation`)
+    }
+    if (proposedConfig.fast !== selection.fast) {
+      throw new Error(`agent "${this.id}": agent/request proposed fast mode "${proposedConfig.fast ?? 'adapter default'}" after step preparation fixed "${selection.fast ?? 'adapter default'}"; use agent.model.select() before step preparation`)
     }
     let config: LlmCallConfig
     let preparedCall: PreparedLlmCall | undefined

@@ -16,6 +16,7 @@ class CatalogAdapter extends LlmAdapter {
     private readonly models: readonly LlmModelInfo[] | Error,
     private readonly reasoning?: LlmModelReasoningInfo,
     private readonly exactError?: Error,
+    private readonly fast?: { readonly default: boolean },
   ) {
     super()
   }
@@ -33,6 +34,7 @@ class CatalogAdapter extends LlmAdapter {
     return Promise.resolve({
       provider, id: model, name: model,
       ...this.reasoning === undefined ? {} : { reasoning: this.reasoning },
+      ...this.fast === undefined ? {} : { fast: this.fast },
     })
   }
 
@@ -160,6 +162,9 @@ describe('models catalog', () => {
     ], {
       efforts: [{ id: brandString<ReasoningEffortId>('high'), name: 'High', description: 'More thinking' }],
     }))
+    ctx.llm.registerAdapter(['fast-route'], new CatalogAdapter('Fast Route', [
+      { provider: 'fast-route', id: 'gpt-fast', name: 'GPT Fast' },
+    ], undefined, undefined, { default: true }))
     ctx.llm.registerAdapter(['string-failure'], new class extends CatalogAdapter {
       override listModels(): Promise<readonly LlmModelInfo[]> {
         // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- non-Error provider normalization is the scenario.
@@ -181,6 +186,11 @@ describe('models catalog', () => {
             name: 'Reasoning Model',
             reasoning: { efforts: [{ id: 'high', name: 'High', description: 'More thinking' }] },
           }],
+        },
+        {
+          id: 'fast-route',
+          name: 'Fast Route',
+          models: [{ id: 'gpt-fast', name: 'GPT Fast', fast: { default: true } }],
         },
       ])
       expect(catalog.failures).toEqual([

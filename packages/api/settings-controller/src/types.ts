@@ -52,12 +52,20 @@ export interface ModelReasoning {
   readonly defaultEffort?: string
 }
 
+/** Fast (priority-processing) tier support for one exact model route. */
+export interface ModelFast {
+  /** Whether requests that omit the control use the fast tier. */
+  readonly default: boolean
+}
+
 /** One model displayed inside its provider group. */
 export interface ModelCatalogModel {
   readonly id: string
   readonly name: string
   readonly description?: string
   readonly reasoning?: ModelReasoning
+  /** Fast service tier this exact model accepts, or absent when it has none. */
+  readonly fast?: ModelFast
   /** Provider-authored label shown beside the name; display data only. */
   readonly badge?: LlmModelBadge
 }

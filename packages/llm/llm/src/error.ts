@@ -69,6 +69,7 @@ export const LLM_FAILURE_CODES = {
   UNKNOWN_MODEL: {},
   UNSTORABLE_PROVIDER_ID: {},
   UNSUPPORTED_CONTENT: {},
+  UNSUPPORTED_FAST: {},
   UNSUPPORTED_OPTION: {},
   UNSUPPORTED_REASONING_EFFORT: {},
 } as const satisfies Readonly<Record<string, { readonly retryChoice?: true }>>

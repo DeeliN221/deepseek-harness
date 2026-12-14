@@ -206,6 +206,7 @@ export class SessionCommandController {
           ...(request.reasoningEffort === undefined
             ? {}
             : { reasoningEffort: brandString<ReasoningEffortId>(request.reasoningEffort) }),
+          ...(request.fast === undefined ? {} : { fast: request.fast }),
         }
         await this.ctx.llm.resolveCallConfig(selected)
         agent.model.select(selected)

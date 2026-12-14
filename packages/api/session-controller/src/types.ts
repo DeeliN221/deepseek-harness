@@ -89,6 +89,8 @@ export interface ModelSelection {
   readonly provider: string
   readonly model: string
   readonly reasoningEffort?: string
+  /** Fast service tier; absence follows the route's own default. */
+  readonly fast?: boolean
 }
 
 /** One client-requested mutation of a still-pending queue item. */

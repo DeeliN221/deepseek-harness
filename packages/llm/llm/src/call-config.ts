@@ -1,8 +1,8 @@
 /**
  * Conversation call configuration and freeze utilities. Provider routing,
- * model, reasoning effort, and sampling values are request-header state that
- * can affect cache reuse; request waterfalls replace them and the loop logs
- * changed snapshots instead of allowing silent per-call drift.
+ * model, reasoning effort, fast mode, and sampling values are request-header
+ * state that can affect cache reuse; request waterfalls replace them and the
+ * loop logs changed snapshots instead of allowing silent per-call drift.
  * @module dsh-llm/call-config
  */
 
@@ -14,6 +14,12 @@ const AGENT_LOOP_REQUESTS = new WeakSet<GenerateOptions>()
 /** Concrete generation settings; omitted controls use the selected route's defaults. */
 export interface LlmCallControls {
   reasoningEffort?: ReasoningEffortId
+  /**
+   * Requests the model's fast service tier when the route exposes one; see
+   * {@link LlmModelFastInfo}. Omission takes the route's own default, so an
+   * explicit `false` is the only way to ask for the standard tier.
+   */
+  fast?: boolean
   temperature?: number
   maxTokens?: number
   stop?: string[]
@@ -22,8 +28,8 @@ export interface LlmCallControls {
 // TODO(call-config-shape): Revisit which fields are epoch-level for cache reuse
 // and where provider-specific request options belong.
 /**
- * Provider, model, reasoning effort, and sampling scalars of one conversation's
- * requests. Every field maps 1:1 onto the same-named `GenerateOptions` field;
+ * Provider, model, reasoning effort, fast mode, and sampling scalars of one
+ * conversation's requests. Every field maps 1:1 onto the same-named `GenerateOptions` field;
  * the loop builds requests from the logged header rather than accepting these
  * per call.
  */
@@ -52,6 +58,7 @@ export type ConfigureCall = (
  */
 export interface LlmCallConfigAdapterDefaults {
   reasoningEffort?: true
+  fast?: true
   maxTokens?: true
 }
 
@@ -68,6 +75,7 @@ export function callConfigEquals(a: LlmCallConfig, b: LlmCallConfig): boolean {
     a.provider !== b.provider
     || a.model !== b.model
     || a.reasoningEffort !== b.reasoningEffort
+    || a.fast !== b.fast
     || a.temperature !== b.temperature
     || a.maxTokens !== b.maxTokens
   ) return false

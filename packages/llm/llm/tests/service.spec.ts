@@ -850,6 +850,32 @@ describe('LlmRuntime', () => {
     await expect(ctx.llm.resolveCallConfig(providerDefault)).resolves.toBe(providerDefault)
   })
 
+  it('materializes a route fast default and refuses fast where the route has none', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    const adapter = new class extends RecordingAdapter {
+      override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+        return Promise.resolve({
+          provider,
+          id: model,
+          name: model,
+          ...model === 'fast' ? { fast: { default: true } } : {},
+        })
+      }
+    }(SCRIPT)
+    ctx.llm.registerAdapter(['route'], adapter)
+
+    await expect(ctx.llm.resolveCallConfig({ provider: 'route', model: 'fast' })).resolves.toEqual({
+      provider: 'route', model: 'fast', fast: true,
+    })
+    const off = { provider: 'route', model: 'fast', fast: false }
+    await expect(ctx.llm.resolveCallConfig(off)).resolves.toBe(off)
+    await expect(ctx.llm.resolveCallConfig({ provider: 'route', model: 'plain', fast: true }))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED_FAST' })
+    const standard = { provider: 'route', model: 'plain', fast: false }
+    await expect(ctx.llm.resolveCallConfig(standard)).resolves.toBe(standard)
+  })
+
   it('materializes an adapter-owned maxTokens default while preserving an explicit cap', async () => {
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)

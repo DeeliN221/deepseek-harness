@@ -296,10 +296,10 @@ Typed Remote control of transient Session-owned terminal processes.
 @Remote environment(agent: Agent, signal: AbortSignal): TerminalEnvironment
 
 /**
- * Discover installed shells in the Session's execution environment.
+ * Discover the shells a new terminal in this Session can start.
  * @param agent - Session owner supplied by the Gateway.
  * @param signal - request cancellation.
- * @returns verified profiles, with the configured or system default first.
+ * @returns verified profiles, the one a new terminal starts first.
  */
 @Remote shells(agent: Agent, signal: AbortSignal): Promise<TerminalShell[]>
 
