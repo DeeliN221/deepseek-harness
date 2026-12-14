@@ -49,6 +49,8 @@ After all text pages load, Markdown images use the authenticated `/api/file` rou
 
 In a Markdown file preview, choose **Export PDF**, then **Save as PDF** in the print dialog. Export reads the remaining pages and waits for Mermaid and PlantUML diagrams. The browser prints both as vector graphics. PlantUML requires the PlantUML plugin in the current profile. If a diagram fails, check its preview before retrying.
 
+In a PDF preview, drag with **Pen** to write or draw freely. Drag **Ellipse** around text to circle it. **Line** and **Highlight** connect the start and end of a drag. Choose **Read** to select text or scroll by touch. The browser saves strokes in local storage under a hash of the resource address and PDF contents. Reopen the same address and version to see them. Undo all strokes or clear site data to delete them. Annotations stay on this device and leave the source file unchanged.
+
 <a id="how-it-reads"></a>
 ## How it reads
 

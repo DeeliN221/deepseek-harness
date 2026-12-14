@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 /** PDF controls and stale-completion guards with real tab view state and controlled document loads. */
+import { createHash } from 'node:crypto'
 import { useMemo, useSyncExternalStore } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -32,6 +33,8 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(124)
   const context: Pick<CanvasRenderingContext2D, 'drawImage'> = { drawImage: () => {} }
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as CanvasRenderingContext2D)
+  // Resolve the document fingerprint inside the same act as the controlled PDF load.
+  vi.stubGlobal('crypto', { subtle: { digest: async (_algorithm: string, data: Uint8Array) => createHash('sha256').update(data).digest() } })
   loads.length = 0
   engine.open.mockReset().mockImplementation(() => {
     const deferred = Promise.withResolvers<PdfDocument>()
@@ -104,6 +107,93 @@ function harness() {
 const documentOf = (numPages = 3): PdfDocument => ({ numPages, getPage: vi.fn() })
 
 describe('PDF body', () => {
+  it('keeps page-relative ink across zoom and reopening, and isolates changed PDFs', async () => {
+    const h = harness()
+    const view = render(<h.View />)
+    await act(async () => { loads[0]!.deferred.resolve(documentOf(2)) })
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+    const page = () => document.querySelector<SVGSVGElement>('[data-document-zoom-surface] svg')!
+    const paths = () => [...page().querySelectorAll('polyline')].map(line => line.getAttribute('points'))
+    function drag(cancel = false, endY = 40): void {
+      const svg = page()
+      svg.setPointerCapture = vi.fn()
+      svg.getBoundingClientRect = () => new DOMRect(10, 20, 100, 200)
+      const pen = { pointerType: 'pen', isPrimary: true, pointerId: 1, button: 0 }
+      fireEvent.pointerDown(svg, { ...pen, clientX: 20, clientY: 40 })
+      fireEvent.pointerMove(svg, { ...pen, clientX: 50, clientY: 120 })
+      if (cancel) fireEvent.pointerCancel(svg, pen)
+      fireEvent.pointerUp(svg, { ...pen, clientX: 90, clientY: endY })
+    }
+    expect(screen.getByRole('group', { name: en.annotations }).textContent).toMatchInlineSnapshot('"ReadPenLineHighlightEllipseUndoRedo"')
+    click(en.pen)
+    drag(true)
+    expect(paths()).toEqual([])
+    drag()
+    click(en.line)
+    drag()
+    click(en.highlight)
+    drag()
+    click(en.ellipse)
+    drag(false, 200)
+    const ellipse = page().querySelector('ellipse')!
+    expect(['cx', 'cy', 'rx', 'ry'].map(key => ellipse.getAttribute(key))).toEqual(['4500', '5000', '3500', '4000'])
+    click(en.undo)
+    click(en.read)
+    expect(page().getAttribute('data-drawing')).toBe('false')
+    click(en.zoomIn)
+    expect(paths()).toEqual(['1000 1000 4000 5000 8000 1000', '1000 1000 8000 1000', '1000 1000 8000 1000'])
+    expect(document.querySelectorAll('polyline')).toHaveLength(3)
+    click(en.undo)
+    expect(paths()).toHaveLength(2)
+    click(en.redo)
+    view.unmount()
+    const reopened = render(<h.View />)
+    await act(async () => { loads[1]!.deferred.resolve(documentOf()) })
+    expect(paths()).toHaveLength(3)
+    reopened.rerender(<h.View data="two" />)
+    await act(async () => { loads[2]!.deferred.resolve(documentOf()) })
+    expect(paths()).toEqual([])
+    reopened.rerender(<h.View />)
+    await act(async () => { loads[3]!.deferred.resolve(documentOf()) })
+    for (let i = 0; i < 3; i++) click(en.undo)
+    expect(paths()).toEqual([])
+    const other = render(<h.View />)
+    await act(async () => { loads[4]!.deferred.resolve(documentOf()) })
+    const otherPen = other.container.querySelector<HTMLButtonElement>('button[value="pen"]')!
+    fireEvent.click(otherPen)
+    const otherPage = other.container.querySelector<SVGSVGElement>('svg[data-drawing]')!
+    otherPage.setPointerCapture = vi.fn()
+    otherPage.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100)
+    const pointer = { isPrimary: true, pointerId: 1, button: 0 }
+    fireEvent.pointerDown(otherPage, pointer)
+    fireEvent.pointerUp(otherPage, { ...pointer, clientX: 50, clientY: 50 })
+    other.unmount()
+    click(en.pen)
+    drag()
+    expect(screen.getByRole('alert').textContent).toBe(en.temporary)
+    reopened.unmount()
+    render(<h.View />)
+    await act(async () => { loads[5]!.deferred.resolve(documentOf()) })
+    expect(paths()).toEqual(['0 0 5000 5000'])
+    click(en.undo)
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('QuotaExceededError') })
+    click(en.pen)
+    drag()
+    expect(screen.getByRole('alert').textContent).toBe(en.temporary)
+    expect(paths()).toHaveLength(1)
+  })
+
+  it.each(['disabled', 'invalid JSON', 'invalid marks'])('keeps reading available with storage %s', async (reason) => {
+    if (reason === 'disabled') vi.stubGlobal('crypto', {})
+    else vi.spyOn(Storage.prototype, 'getItem').mockReturnValue(reason === 'invalid JSON' ? '{' : '[null]')
+    const h = harness()
+    render(<h.View />)
+    await act(async () => { loads[0]!.deferred.resolve(documentOf()) })
+    fireEvent.click(screen.getByRole('button', { name: en.pen }))
+    expect(screen.getByRole('alert').textContent).toBe(en.temporary)
+    expect(screen.getByRole('img', { name: 'PDF page 1' })).toBeTruthy()
+  })
+
   it('reports non-byte contents without starting PDF.js', () => {
     const h = harness()
     render(<h.View kind="text" />)

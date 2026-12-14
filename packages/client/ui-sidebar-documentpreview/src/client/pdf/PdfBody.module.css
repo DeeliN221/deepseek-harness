@@ -145,3 +145,65 @@
 .body .status {
   color: var(--dsw-alias-label-document-preview);
 }
+
+.reader {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.viewport {
+  flex: 1;
+  min-height: 0;
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px;
+}
+
+@media (pointer: coarse) {
+  .tools button { min-height: 44px; min-width: 44px; }
+}
+
+.hint {
+  padding: 0 12px 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  white-space: normal;
+}
+
+.hint[role="alert"] { color: var(--dsw-alias-state-error-primary); }
+
+.ink {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.ink[data-drawing="true"] {
+  pointer-events: all;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+.pen {
+  stroke: var(--dsw-alias-state-error-primary);
+  stroke-width: 32;
+}
+
+.highlight {
+  stroke: var(--dsw-alias-state-warn-secondary);
+  stroke-width: 160;
+  opacity: 0.42;
+}

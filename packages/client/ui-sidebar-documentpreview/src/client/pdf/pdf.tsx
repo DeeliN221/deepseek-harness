@@ -6,6 +6,7 @@ import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { DocumentPreviewProps } from '../document/contract.ts'
 import type { PdfStore, PdfView } from './store.ts'
 import { renderPdfPage, type PdfDocument } from './document.ts'
+import { AnnotatedPdf, inkKey } from './ink.tsx'
 import { openPdf } from './runtime.ts'
 import { PdfWorkerFailure } from './errors.ts'
 import { pdfTextRenderer } from './text.ts'
@@ -32,7 +33,7 @@ export interface PdfBodyInjected {
 export type PdfBodyProps = DocumentPreviewProps & PropsLocale<'sidebarPdf'> & PropsStore<PdfStore> & PdfBodyInjected
 
 type LoadState =
-  | { readonly kind: 'loaded'; readonly data: Uint8Array<ArrayBuffer>; readonly document: PdfDocument }
+  | { readonly kind: 'loaded'; readonly id: string; readonly data: Uint8Array<ArrayBuffer>; readonly document: PdfDocument }
   | { readonly kind: 'failed'; readonly data: Uint8Array<ArrayBuffer>; readonly error: unknown }
 
 const DEFAULT_PDF_VIEW: PdfView = { page: 1 }
@@ -73,15 +74,15 @@ export function PdfBody(props: PdfBodyProps & { readonly loading: ReactNode }): 
     const session = openPdf(data, signal, (error) => {
       if (!signal.aborted) setLoad({ kind: 'failed', data, error })
     })
-    void session.document.then(
-      (document) => { if (!signal.aborted) setLoad({ kind: 'loaded', data, document }) },
+    void Promise.all([session.document, inkKey(data, props.resourceAddress)]).then(
+      ([document, id]) => { if (!signal.aborted) setLoad({ kind: 'loaded', data, document, id }) },
       (error: unknown) => { if (!signal.aborted) setLoad({ kind: 'failed', data, error }) },
     )
     return () => {
       lifetime.abort()
       void session.dispose()
     }
-  }, [data, tab.signal, attempt])
+  }, [data, tab.signal, attempt, props.resourceAddress])
   if (data === undefined) return <p className={css.status} role="alert">{t('unsupported')}</p>
   if (load?.data !== data) return props.loading
   if (load.kind === 'failed') {
@@ -90,20 +91,22 @@ export function PdfBody(props: PdfBodyProps & { readonly loading: ReactNode }): 
       <Button size="sm" onClick={retry}>{t('retry')}</Button>
     </div>
   }
-  const pages = <section className={css.body} data-pdf-preview>
+  const pages = (ink: (page: number) => ReactNode): ReactNode => <section className={css.body} data-pdf-preview>
     {Array.from({ length: load.document.numPages }, (_, index) => (
-      <PdfPage key={index} document={load.document} page={index + 1}
+      <PdfPage key={index} ink={ink(index + 1)} document={load.document} page={index + 1}
         requested={index === 0 || view.page === index + 1} onVisible={pageVisible} signal={tab.signal}
         onWidth={index === 0 ? setPageWidth : undefined} zoom={renderZoom} zoomSurfaceClass={zoomSurfaceClass} t={t} />
     ))}
   </section>
-  return <ZoomViewport preference={preference} intrinsicWidth={pageWidth} horizontalInset={24} labels={labels}
-    signal={tab.signal} scrollportRef={props.scrollportRef} onPreference={setPreference} onRenderZoom={setRenderZoom}>
-    {pages}
-  </ZoomViewport>
+  return <AnnotatedPdf key={load.id} id={load.id} t={t}>{ink =>
+    <ZoomViewport preference={preference} intrinsicWidth={pageWidth} horizontalInset={24} labels={labels}
+      signal={tab.signal} scrollportRef={props.scrollportRef} onPreference={setPreference} onRenderZoom={setRenderZoom}>
+      {pages(ink)}
+    </ZoomViewport>}</AnnotatedPdf>
 }
 
-function PdfPage({ document, page, requested: initiallyRequested, onVisible, signal, onWidth, zoom, zoomSurfaceClass, t }: {
+function PdfPage({ ink, document, page, requested: initiallyRequested, onVisible, signal, onWidth, zoom, zoomSurfaceClass, t }: {
+  readonly ink: ReactNode
   readonly document: PdfDocument
   readonly page: number
   readonly requested: boolean
@@ -204,6 +207,7 @@ function PdfPage({ document, page, requested: initiallyRequested, onVisible, sig
       hidden={state !== 'ready'}>
       <canvas ref={canvas} className={css.canvas} role="img" aria-label={t('pageImage', { page })} />
       <div ref={text} className={css.text} data-pdf-text />
+      {ink}
     </div>
   </div>
 }
