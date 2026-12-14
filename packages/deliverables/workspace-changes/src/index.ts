@@ -53,7 +53,7 @@ export interface Config {
 export const Config: z<Config> = z.object({
   timeoutMs: z.number().default(3_000),
   outputMaxBytes: z.number().default(8 * 1024 * 1024),
-  maxFiles: z.number().default(500),
+  maxFiles: z.number().default(50),
   maxFileBytes: z.number().default(2 * 1024 * 1024),
   diffTimeoutMs: z.number().default(100),
 })

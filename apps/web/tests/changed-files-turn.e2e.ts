@@ -214,7 +214,8 @@ describe('web e2e: a git workspace turn ends with its changed files', () => {
     expect(await header.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThan(compactHeight)
     await card.waitFor({ state: 'visible' })
     expect(await card.getByText('已编辑 4 个文件', { exact: true }).count()).toBe(1)
-    expect(await card.getByRole('listitem').count()).toBe(4)
+    // Three repository files and src/util.ts, which sits under its directory row.
+    expect(await card.getByRole('listitem').count()).toBe(5)
     expect(await card.getByRole('button', { name: '展开全部 4 个改动文件' }).count()).toBe(0)
     // The header and every row open the turn's review in the Sidebar, with or without a Host desktop.
     expect(await card.getByRole('button', { name: '在侧边栏查看本轮改动' }).count()).toBe(1)
@@ -232,8 +233,14 @@ describe('web e2e: a git workspace turn ends with its changed files', () => {
       const stat = requiredElement(titles.children[1] as HTMLElement | undefined, 'stat')
       const list = requiredElement(element.querySelector('ul'), 'list')
       const row = requiredElement(list.querySelector('button'), 'row')
-      const path = requiredElement(row.children[0] as HTMLElement | undefined, 'path')
+      const spacer = requiredElement(row.children[0] as HTMLElement | undefined, 'spacer')
+      const path = requiredElement(row.children[1] as HTMLElement | undefined, 'path')
+      const directory = requiredElement(list.querySelector('button[aria-expanded]') as HTMLElement | null, 'directory row')
+      const nested = requiredElement([...list.querySelectorAll('button')].at(-1) as HTMLElement | undefined, 'nested row')
       return {
+        spacerWidth: getComputedStyle(spacer).width,
+        directoryPadding: getComputedStyle(directory).paddingLeft,
+        nestedPadding: getComputedStyle(nested).paddingLeft,
         radius: getComputedStyle(element).borderRadius,
         headerHeight: header.getBoundingClientRect().height,
         headerPadding: getComputedStyle(header).padding,
@@ -251,6 +258,9 @@ describe('web e2e: a git workspace turn ends with its changed files', () => {
       }
     })
     expect(geometry).toEqual({
+      spacerWidth: '14px',
+      directoryPadding: '14px',
+      nestedPadding: '28px',
       radius: '16px',
       headerHeight: 60,
       headerPadding: '8px 10px',

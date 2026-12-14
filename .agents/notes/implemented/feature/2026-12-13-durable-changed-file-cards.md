@@ -26,7 +26,7 @@ Per-file comparisons, restores and undos still depend on the recording Host: the
 
 ## Consequences
 
-Session logs grow by the summary each turn: paths, counts and snapshot ids, bounded by `maxFiles` (500) and never file content. A deployment that composes workspace-changes out now loses the card entirely, because no event carries a summary.
+Session logs grow by the summary each turn: paths, counts and snapshot ids, bounded by `maxFiles` (50) and never file content. A deployment that composes workspace-changes out now loses the card entirely, because no event carries a summary.
 
 A log recorded before this change carries only the turn number, so those turns keep no card; the change cannot backfill summaries it never recorded.
 

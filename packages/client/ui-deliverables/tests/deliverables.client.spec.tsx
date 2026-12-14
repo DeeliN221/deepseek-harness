@@ -736,7 +736,7 @@ describe('ChangedFiles card', () => {
     expect(summaries.state.getSnapshot()[changesSummaryUrl(brandString<SessionId>('child-session'), 5)]).toBe('loading')
   })
 
-  it('summarizes the turn, folds after four rows, and opens the review from the header and each row', () => {
+  it('summarizes the turn, groups the rows by directory, and opens the review from the header and each row', () => {
     const { props, openFile, view } = renderCard()
     const card = view.container.querySelector('[data-changed-files]')
     if (!(card instanceof HTMLElement)) throw new Error('changed-files card missing')
@@ -744,11 +744,13 @@ describe('ChangedFiles card', () => {
     expect(within(card).getByText('+1,232')).toBeTruthy()
     expect(within(card).getByText('-326')).toBeTruthy()
     expect(within(card).getByText('Preview in sidebar')).toBeTruthy()
-    expect(within(card).getAllByRole('listitem')).toHaveLength(4)
-    expect(within(within(card).getByRole('button', { name: 'View changes to config/design-token' })).getByText('config/design-token')).toBeTruthy()
+    // Two directories and the four files the fold shows; `~/.zshrc` waits behind the fold.
+    expect(within(card).getAllByRole('listitem')).toHaveLength(6)
+    expect(within(card).getByRole('button', { name: 'config' }).textContent).toContain('config/')
+    expect(within(within(card).getByRole('button', { name: 'View changes to config/design-token' })).getByText('design-token')).toBeTruthy()
     expect(within(card).getByText('+42')).toBeTruthy()
-    expect(within(within(card).getByRole('button', { name: 'View changes to src/index.ts' })).getByText('src/index.ts')).toBeTruthy()
-    expect(within(card).queryByText('~/.zshrc')).toBeNull()
+    expect(within(within(card).getByRole('button', { name: 'View changes to src/index.ts' })).getByText('index.ts')).toBeTruthy()
+    expect(within(card).queryByText('.zshrc')).toBeNull()
     expect(within(card).getByRole('button', { name: 'Review this turn’s changes in the sidebar' })
       .querySelector('svg')?.getAttribute('width')).toBe('20')
     fireEvent.click(within(card).getByRole('button', { name: 'View changes to config/feature-flags.json' }))
@@ -761,7 +763,7 @@ describe('ChangedFiles card', () => {
     expect(expand.getAttribute('aria-expanded')).toBe('false')
     expect(expand.textContent).toContain('All 5 files')
     fireEvent.click(expand)
-    expect(within(card).getAllByRole('listitem')).toHaveLength(5)
+    expect(within(card).getAllByRole('listitem')).toHaveLength(8)
     expect(within(card).getByText('binary')).toBeTruthy()
     expect(within(card).getByRole('button', { name: 'View changes to ~/.zshrc' }).getAttribute('title')).toBeNull()
     expect(within(card).getByRole('button', { name: 'View changes to ~/.zshrc', description: '/home/u/.zshrc' })).toBeTruthy()
@@ -771,7 +773,23 @@ describe('ChangedFiles card', () => {
     expect(collapse.getAttribute('aria-expanded')).toBe('true')
     expect(card.lastElementChild).toBe(collapse)
     fireEvent.click(collapse)
-    expect(within(card).getAllByRole('listitem')).toHaveLength(4)
+    expect(within(card).getAllByRole('listitem')).toHaveLength(6)
+  })
+
+  it('folds one directory without hiding the rest of the tree', () => {
+    const { view } = renderCard()
+    const card = view.container.querySelector('[data-changed-files]')
+    if (!(card instanceof HTMLElement)) throw new Error('changed-files card missing')
+    const config = within(card).getByRole('button', { name: 'config' })
+    expect(config.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(config)
+    expect(within(card).getByRole('button', { name: 'config' }).getAttribute('aria-expanded')).toBe('false')
+    // The three config files give their rows back to the rest of the tree.
+    expect(within(card).getAllByRole('listitem')).toHaveLength(5)
+    expect(within(card).queryByText('design-token')).toBeNull()
+    expect(within(card).getByText('.zshrc')).toBeTruthy()
+    fireEvent.click(within(card).getByRole('button', { name: 'config' }))
+    expect(within(card).getAllByRole('listitem')).toHaveLength(6)
   })
 
   it('opens the review the same way without a desktop', () => {
@@ -801,7 +819,7 @@ describe('ChangedFiles card', () => {
     view.rerender(<Deliverables {...props} matched={{ changes: { seq: 6 }, presented: [] }} openFile={openFile}
       sessionId={brandString<SessionId>('child-session')} t={makeTranslate(en)} />)
     expect(view.container.querySelector('[data-changed-files]')).toBe(card)
-    expect(view.getAllByRole('listitem')).toHaveLength(5)
+    expect(view.getAllByRole('listitem')).toHaveLength(8)
     expect(view.getByRole('button', { name: 'Collapse changed files' }).getAttribute('aria-expanded')).toBe('true')
   })
 

@@ -30,14 +30,14 @@ kind: "package-reference"
 ```yaml
 - name: '@deepseek-ai/dsh-workspace-changes'
   config:
-    maxFiles: 500
+    maxFiles: 50
 ```
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `timeoutMs` | `3000` | 单条 git 命令允许运行的毫秒数，超时则放弃本轮记录 |
 | `outputMaxBytes` | `8388608` | 每条命令保留的 git 输出字节数，diff 列表更大时放弃本轮记录 |
-| `maxFiles` | `500` | 单份摘要携带的最大文件数；`total` 仍报告完整数量 |
+| `maxFiles` | `50` | 单份摘要携带的最大文件数；`total` 仍报告完整数量 |
 | `maxFileBytes` | `2097152` | 文件在文件工具编辑前后被捕获、或从快照读出做对比所允许的最大字节数；更大的文件不提供对比，其中在文件工具编辑前后被捕获的也不带行数 |
 | `diffTimeoutMs` | `100` | 逐行对比允许运行的毫秒数，超时后退化为整文件替换 |
 
