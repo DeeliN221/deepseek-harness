@@ -592,10 +592,21 @@ describe('Session', () => {
     } as const
     expect((await fixtureSession(ctx, brandString<SessionId>('adapter-defaults'), [valid])).snapshotEvents()[0]).toEqual(valid)
 
+    for (const fast of [true, false]) {
+      const header = {
+        config: { ...valid.data.header.config, fast },
+        adapterDefaults: { ...valid.data.header.adapterDefaults, fast: true },
+      } as const
+      const event = { ...valid, data: { ...valid.data, header } }
+      expect((await fixtureSession(ctx, brandString<SessionId>(`fast-${fast}`), [event])).snapshotEvents()[0]).toEqual(event)
+    }
+
     for (const adapterDefaults of [
       null,
       [],
       { unknown: true },
+      { fast: true },
+      { fast: false },
       { maxTokens: false },
       { reasoningEffort: true },
     ]) {

@@ -188,7 +188,7 @@ function assertAssistantSettlementShape(
   }
 }
 
-const allowedAdapterKeys = new Set(['reasoningEffort', 'maxTokens'])
+const allowedAdapterKeys = new Set(['reasoningEffort', 'fast', 'maxTokens'])
 
 /** Validate adapter-default markers imported from a durable request header. */
 function assertAdapterDefaults(
@@ -204,6 +204,7 @@ function assertAdapterDefaults(
   if (Object.keys(defaults).some(key => !allowedAdapterKeys.has(key))
     || Object.values(defaults).some(marker => marker !== true)
     || defaults['reasoningEffort'] === true && config['reasoningEffort'] === undefined
+    || defaults['fast'] === true && typeof config['fast'] !== 'boolean'
     || defaults['maxTokens'] === true && config['maxTokens'] === undefined) {
     throw new Error(`seed request/header at index ${index} has invalid adapterDefaults`)
   }
