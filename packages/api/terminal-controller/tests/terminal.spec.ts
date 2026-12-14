@@ -138,6 +138,49 @@ describe('BrowserTerminal', () => {
     follower.push({ type: 'output', sequence: 1, data: 'x'.repeat(128) })
     await expect(follower.read(new AbortController().signal)[Symbol.asyncIterator]().next()).rejects.toThrow('buffer')
   })
+
+  it('answers a terminal query a shell sends before any attachment', async () => {
+    const { terminal, output, handle } = fixture()
+    const before = terminal.revision
+    output.write(Buffer.from('\u001b[6n'))
+    await terminal.changed(before, new AbortController().signal)
+    expect(handle.write).toHaveBeenCalledExactlyOnceWith('\u001b[1;1R')
+  })
+
+  it('leaves the answer to the attachment holding control instead of answering the shell twice', async () => {
+    const { terminal, output, handle } = fixture()
+    const view = await attach(terminal)
+    const before = terminal.revision
+    output.write(Buffer.from('\u001b[6n'))
+    expect(await readFrame(view.iterator)).toMatchObject({ type: 'output', data: '\u001b[6n' })
+    await terminal.changed(before, new AbortController().signal)
+    expect(handle.write).not.toHaveBeenCalled()
+  })
+
+  it('answers while only a read-only attachment remains after control is released', async () => {
+    const { terminal, output, handle } = fixture()
+    const reader = await attach(terminal)
+    const controller = await attach(terminal)
+    // The first view stays attached as a read-only follower once the second one takes control.
+    expect(await readFrame(reader.iterator)).toMatchObject({ type: 'state', writable: false })
+    controller.controller.abort()
+    await controller.iterator.return?.()
+    const before = terminal.revision
+    output.write(Buffer.from('\u001b[6n'))
+    await terminal.changed(before, new AbortController().signal)
+    expect(handle.write).toHaveBeenCalledExactlyOnceWith('\u001b[1;1R')
+  })
+
+  it('answers once when a query arrives split across output chunks', async () => {
+    const { terminal, output, handle } = fixture()
+    const signal = new AbortController().signal
+    let before = terminal.revision
+    output.write(Buffer.from('\u001b['))
+    before = await terminal.changed(before, signal)
+    output.write(Buffer.from('6n'))
+    await terminal.changed(before, signal)
+    expect(handle.write).toHaveBeenCalledExactlyOnceWith('\u001b[1;1R')
+  })
 })
 
 async function readFrame(iterator: AsyncIterator<TerminalFrame>): Promise<TerminalFrame> {

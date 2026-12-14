@@ -58,7 +58,7 @@ Host 代码通过 `openForAgent(agent, request, signal)` 为 Session 的 Agent �
 <details>
 <summary>实现细节</summary>
 
-Host 通过 `ctx.subprocess.spawnTerminal` 创建 `TERM=xterm-256color` 的终端，不启动桌面终端应用。流式 UTF-8 解码保留跨块字符和开头的 BOM，并在 EOF 将不完整的尾部字节替换为替代字符。双工 `attach` Remote 流通过 Gateway mux 传输输出和有序的 `write`/`resize` 命令。每条命令使用附件内连续递增的序号；`ack` 确认提供者已接受操作，或报告控制权拒绝。快照和状态帧携带接收附件的 `writable` 标记。Headless xterm 和序列化 addon 在此前输出写入后生成初始屏幕，后续增量携带单调序号。过慢的订阅者明确失败；重新连接恢复当前屏幕。
+Host 通过 `ctx.subprocess.spawnTerminal` 创建 `TERM=xterm-256color` 的终端，不启动桌面终端应用。流式 UTF-8 解码保留跨块字符和开头的 BOM，并在 EOF 将不完整的尾部字节替换为替代字符。双工 `attach` Remote 流通过 Gateway mux 传输输出和有序的 `write`/`resize` 命令。每条命令使用附件内连续递增的序号；`ack` 确认提供者已接受操作，或报告控制权拒绝。快照和状态帧携带接收附件的 `writable` 标记。Headless xterm 和序列化 addon 在此前输出写入后生成初始屏幕，后续增量携带单调序号。过慢的订阅者明确失败；重新连接恢复当前屏幕。持有输入控制权的附件自行应答它解析到的终端查询，例如光标位置应答；没有任何持有控制权的附件时，Host 用同一块屏幕应答，因此先查询终端再启动的 shell——WSL 互操作下的 Windows PowerShell 会先查询光标位置——也能照常启动。
 
 Agent 终端复用同一套分配、回滚和保留流程，标识由 Host 生成。Agent 输入与浏览器输入和输出一起排队，但不经过附件的输入控制权。读屏渲染 headless 缓冲区：软换行的行会拼接，备用屏按当前显示读取，分页在调用方给出的字节上限内保留最新内容。屏幕标记把模拟器的 marker 放在光标所在逻辑行的起始行，因此滚动缓冲区截掉标记行时会报告截断。每处理一段输出或发布一次状态，变更版本号就加一，`changed` 据此等待。Client 只在键盘、粘贴、输入法、拖放、指针或触摸操作之后的短时间窗口内把写入标记为 `typed`，因为 xterm.js 通过同一个数据事件报告终端协议应答；焦点上报和滚轮产生的输入一律不标记为 `typed`。
 

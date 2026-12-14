@@ -31,6 +31,8 @@ export class BrowserTerminal {
   private screenDisposed = false
   private retention: TerminalRetention | undefined
   private controller: TerminalFollower | undefined
+  /** Encoded answers the headless screen produced while parsing the chunk now being applied. */
+  private replies = ''
   private changes = 0
   private readonly waiters = new Set<() => void>()
   private stateListener: (() => void) | undefined
@@ -54,6 +56,8 @@ export class BrowserTerminal {
     this.screen = new Terminal({ cols: info.cols, rows: info.rows, scrollback, allowProposedApi: true })
     this.serializer = new SerializeAddon()
     this.screen.loadAddon(this.serializer)
+    // The screen answers terminal queries it parses (such as DSR) and nothing else writes to it outside `output`.
+    this.screen.onData((reply: string) => { this.replies += reply })
     this.drained = this.consume()
   }
 
@@ -388,9 +392,36 @@ export class BrowserTerminal {
   private async output(data: string): Promise<void> {
     if (data.length === 0) return
     await this.enqueue(async () => {
+      this.replies = ''
       await new Promise<void>((resolve) => { this.screen.write(data, resolve) })
+      const replies = this.replies
+      this.replies = ''
       this.broadcast({ type: 'output', sequence: ++this.sequence, data })
+      await this.answer(replies)
       this.advance()
     })
+  }
+
+  /**
+   * Answer the terminal queries a shell sent while no attachment can answer for it.
+   *
+   * The attachment that owns input answers from the raw output it is sent. Only an attachment holding control can
+   * answer: a read-only attachment runs its terminal with input disabled. The Host therefore answers only while no
+   * active controlling attachment exists, because answering as well would deliver the same answer twice and hand the
+   * duplicate to the shell as input. A shell that queries its terminal in the unattended window — Windows PowerShell
+   * over WSL interop asks for the cursor position before printing anything — otherwise waits for an answer that never
+   * arrives. The answer joins the output queue, so a provider that never settles one delays later output.
+   * @param replies - answers the screen produced while parsing one output chunk; empty when it queried nothing.
+   * @returns after the provider accepted the answers, or after a write to an already ended process failed.
+   */
+  private async answer(replies: string): Promise<void> {
+    const controller = this.controller
+    if (replies.length === 0 || this.exited || this.closing !== undefined) return
+    if (controller !== undefined && controller.active) return
+    try {
+      await this.handle.write(replies)
+    } catch (_processEnded) {
+      // A process that ended first reports its exit through `done`; the answer has no other reader.
+    }
   }
 }
