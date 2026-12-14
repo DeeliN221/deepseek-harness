@@ -406,6 +406,8 @@
   padding: 0 8px;
   border-radius: var(--dsw-radius-md);
   color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .fastRow .fastToggle {
