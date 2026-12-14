@@ -67,7 +67,7 @@ def read_json(path):
 
 
 class BackupController:
-    def __init__(self, destination=Path('/home/xbugs/dsh/dmh/backups'), source=Path('/home/xbugs/dsh/dmh/harness'),
+    def __init__(self, destination=Path('/home/xbugs/dsh/users/dmh/backups'), source=Path('/home/xbugs/dsh/users/dmh/harness'),
                  script=None, total_timeout=900, sqlite_timeout=300,
                  terminate_grace=5, timeout_grace=5, log=None):
         self.destination = Path(destination).resolve()

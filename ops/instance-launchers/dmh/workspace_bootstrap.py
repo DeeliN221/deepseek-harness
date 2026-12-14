@@ -12,7 +12,7 @@ class WorkspaceBootstrapError(RuntimeError):
     """Safe to log: errors deliberately exclude response bodies and credentials."""
 
 
-def ensure_workspace(bind, launch_url, workspace='/home/xbugs/dsh/dmh/workspace', title='NAS 工作区',
+def ensure_workspace(bind, launch_url, workspace='/home/xbugs/dsh/users/dmh/workspace', title='NAS 工作区',
                      port=int(__import__("os").environ.get("DSH_WEB_PORT","3085")), timeout=5):
     """Create/reuse one directory registration without changing other workspaces.
 

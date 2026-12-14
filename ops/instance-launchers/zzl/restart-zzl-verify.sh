@@ -8,4 +8,4 @@ for i in $(seq 1 90); do
   sleep 2
 done
 echo "active: $(systemctl --user is-active dsh-zzl.service) at $(date -Is)" >> "$LOG"
-bash /home/xbugs/dsh/zzl/svc/verify-im-logos.sh
+bash /home/xbugs/dsh/users/zzl/svc/verify-im-logos.sh

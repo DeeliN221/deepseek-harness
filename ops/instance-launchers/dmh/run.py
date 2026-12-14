@@ -15,7 +15,7 @@ from netbind import local_bind_address
 from seed_profile import seed_profile
 from workspace_bootstrap import WorkspaceBootstrapError, ensure_workspace
 
-DATA = Path('/home/xbugs/dsh/dmh/harness')
+DATA = Path('/home/xbugs/dsh/users/dmh/harness')
 PUBLIC_URL = os.environ.get('DSH_PUBLIC_URL', 'https://dsh.nas.xbugs.site/')
 BIND = local_bind_address()
 ENTRY_BIND = os.environ.get('DSH_ENTRY_BIND_IP', BIND)
@@ -106,7 +106,7 @@ def ensure_plugin_links():
         links = json.loads(PLUGIN_LINKS.read_text())
     except (OSError, ValueError):
         return
-    modules = Path('/home/xbugs/dsh/dmh/harness/app/profile-template/node_modules')
+    modules = Path('/home/xbugs/dsh/users/dmh/harness/app/profile-template/node_modules')
     if not modules.is_dir():
         return
     for name, target in links.items():
@@ -208,8 +208,11 @@ def select_runtime_cli():
         raise RuntimeError('Selected DSH package must be absolute')
     actual = package.resolve(strict=True)
     vendor = (DATA / 'runtime').resolve(strict=True)
-    if vendor not in actual.parents:
-        raise RuntimeError('Selected DSH package is outside persistent vendor')
+    # Shared core tree: the zzl code tree is this machine's single source of truth, so both
+    # instances load identical bytes and differ only in DSH_HOME.
+    shared = Path('/home/xbugs/dsh/core').resolve(strict=True)
+    if vendor not in actual.parents and shared not in actual.parents:
+        raise RuntimeError('Selected DSH package is outside persistent vendor and the shared core tree')
     metadata = json.loads((actual / 'package.json').read_text())
     cli = package / 'lib/bin.js'
     if metadata.get('name') != '@deepseek-ai/dsh' or not cli.is_file():
@@ -223,7 +226,7 @@ def main():
     global process
     os.umask(0o077)
     DATA.mkdir(parents=True, exist_ok=True)
-    workspace = Path('/home/xbugs/dsh/dmh/workspace')
+    workspace = Path('/home/xbugs/dsh/users/dmh/workspace')
     workspace.mkdir(parents=True, exist_ok=True)
     instructions = workspace / 'AGENTS.md'
     if not instructions.exists():
@@ -256,7 +259,7 @@ def main():
                '--public-url', PUBLIC_URL, '--trusted-host', host]
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGINT, shutdown)
-    process = subprocess.Popen(command, env=env, cwd='/home/xbugs/dsh/dmh/workspace',
+    process = subprocess.Popen(command, env=env, cwd='/home/xbugs/dsh/users/dmh/workspace',
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
     server = http.server.ThreadingHTTPServer((ENTRY_BIND, ENTRY_PORT), Entry)
     threading.Thread(target=server.serve_forever, daemon=True).start()

@@ -275,8 +275,10 @@ def select_runtime_cli():
         raise RuntimeError('Selected DSH package must be absolute')
     actual = package.resolve(strict=True)
     vendor = (DATA / 'runtime').resolve(strict=True)
-    if vendor not in actual.parents:
-        raise RuntimeError('Selected DSH package is outside persistent vendor')
+    # Shared core tree: dmh and zzl load the same bytes, differing only in DSH_HOME.
+    shared = Path('/home/xbugs/dsh/core').resolve(strict=True)
+    if vendor not in actual.parents and shared not in actual.parents:
+        raise RuntimeError('Selected DSH package is outside persistent vendor and the shared core tree')
     metadata = json.loads((actual / 'package.json').read_text())
     cli = package / 'lib/bin.js'
     if metadata.get('name') != '@deepseek-ai/dsh' or not cli.is_file():

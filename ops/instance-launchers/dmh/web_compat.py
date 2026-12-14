@@ -20,8 +20,8 @@ SENTINEL_NEW = '''\t// NAS trusted-origin compatibility: retain the cross-site/r
 ''' + SENTINEL_OLD
 
 
-MEMENTO_CLIENT = '/home/xbugs/dsh/dmh/harness/profiles/web/node_modules/dsh-memento/client/client.js'
-MEMENTO_ARTIFACT = '/home/xbugs/dsh/dmh/harness/memento-compat/client.js.compat1'
+MEMENTO_CLIENT = '/home/xbugs/dsh/users/dmh/harness/profiles/web/node_modules/dsh-memento/client/client.js'
+MEMENTO_ARTIFACT = '/home/xbugs/dsh/users/dmh/harness/memento-compat/client.js.compat1'
 MEMENTO_ORIGINAL_SHA256 = 'f087420fde01238734adc2c69fa55135bde819e58ae4cdf7aa7179f01ab1db5a'
 MEMENTO_PATCHED_SHA256 = '0737325f775a53713bd8536531944d474d07d5331df80892c9ef3619c829a619'
 MEMENTO_MARKER = 'createLateSettingsScope'
@@ -88,11 +88,11 @@ def patch_memento_client(client_path=None, artifact_path=None):
 
 def apply_web_compat(runtime_cli=None):
     manifests = set()
-    for base in ('/home/xbugs/dsh/dmh/harness/app/runtime/node_modules/.pnpm', '/home/xbugs/dsh/dmh/harness/app/profile-template/node_modules/.pnpm'):
+    for base in ('/home/xbugs/dsh/users/dmh/harness/app/runtime/node_modules/.pnpm', '/home/xbugs/dsh/users/dmh/harness/app/profile-template/node_modules/.pnpm'):
         manifests.update(p.resolve() for p in Path(base).glob(
             '@deepseek-ai+dsh-web-frontend@*/node_modules/@deepseek-ai/dsh-web-frontend/dist/index.html'))
     import glob as _glob
-    for _p in _glob.glob('/home/xbugs/dsh/dmh/harness/runtime/*/node_modules/.pnpm/@deepseek-ai+dsh-web-frontend@*/node_modules/@deepseek-ai/dsh-web-frontend/dist/index.html'):
+    for _p in _glob.glob('/home/xbugs/dsh/users/dmh/harness/runtime/*/node_modules/.pnpm/@deepseek-ai+dsh-web-frontend@*/node_modules/@deepseek-ai/dsh-web-frontend/dist/index.html'):
         manifests.add(Path(_p).resolve())
     if not manifests:
         raise RuntimeError('DSH frontend manifest template not found')
@@ -104,7 +104,7 @@ def apply_web_compat(runtime_cli=None):
                 manifests.update(p.resolve() for p in store.glob(
                     '@deepseek-ai+dsh-web-frontend@*/node_modules/@deepseek-ai/dsh-web-frontend/dist/index.html'))
                 break
-    sentinel = Path('/home/xbugs/dsh/dmh/harness/profiles/web/node_modules/dsh-sentinel/lib/index.js').resolve()
+    sentinel = Path('/home/xbugs/dsh/users/dmh/harness/profiles/web/node_modules/dsh-sentinel/lib/index.js').resolve()
     changes = [(p, patch_manifest(p.read_text())) for p in sorted(manifests)]
     if sentinel.is_file():  # dsh-task-center: Sentinel is optional
         changes.append((sentinel, patch_sentinel(sentinel.read_text())))

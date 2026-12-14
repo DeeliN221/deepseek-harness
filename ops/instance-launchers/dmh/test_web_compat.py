@@ -10,7 +10,7 @@ from web_compat import (
 
 source_path = Path(__file__).with_name('sentinel-original.js')
 if not source_path.exists():
-    source_path = Path('/home/xbugs/dsh/dmh/harness/profiles/web/node_modules/dsh-sentinel/lib/index.js')
+    source_path = Path('/home/xbugs/dsh/users/dmh/harness/profiles/web/node_modules/dsh-sentinel/lib/index.js')
 source = source_path.read_text()
 patched = patch_sentinel(source)
 assert patch_sentinel(patched) == patched
@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert target.read_text() == '// not the upstream dsh-memento client\n', 'unexpected shape must not be rewritten'
     target.write_text(patched_text)
     assert patch_memento_client(target, artifact) is False, 'already patched must be a no-op'
-    real = Path('/home/xbugs/dsh/dmh/harness/profiles/web/node_modules/dsh-memento/client/client.js').resolve()
+    real = Path('/home/xbugs/dsh/users/dmh/harness/profiles/web/node_modules/dsh-memento/client/client.js').resolve()
     backup = real.with_name(real.name + '.before-memento-compat')
     original = None
     if backup.is_file():

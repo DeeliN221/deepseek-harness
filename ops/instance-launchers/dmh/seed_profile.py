@@ -104,7 +104,7 @@ def merge_manifest(template, current, independent, rules):
     for name in ('dsh-sentinel', '@local/dsh-achievements', '@local/dsh-supervisor'):
         if independent and name in dependencies:
             continue
-        dependencies[name] = 'file:/home/xbugs/dsh/dmh/harness/app/sources/' + name.rsplit('/', 1)[-1]
+        dependencies[name] = 'file:/home/xbugs/dsh/users/dmh/harness/app/sources/' + name.rsplit('/', 1)[-1]
     bundles = [item for item in bundles if item not in excluded_bundles]
     bundles, dropped_bundles = drop_duplicate_bundles(bundles)
     dependencies = {
@@ -117,10 +117,10 @@ def merge_manifest(template, current, independent, rules):
 
 
 def seed_profile():
-    template = Path('/home/xbugs/dsh/dmh/harness/app/profile-template')
+    template = Path('/home/xbugs/dsh/users/dmh/harness/app/profile-template')
     if not (template / 'node_modules').is_dir():
         return  # Temporary runtime used only for pre-deployment checks.
-    profile = Path('/home/xbugs/dsh/dmh/harness/profiles/web')
+    profile = Path('/home/xbugs/dsh/users/dmh/harness/profiles/web')
     profile.mkdir(parents=True, exist_ok=True)
     modules = profile / 'node_modules'
     expected = template / 'node_modules'
@@ -135,14 +135,14 @@ def seed_profile():
     current_path = profile / 'package.json'
     current = json.loads(current_path.read_text()) if current_path.exists() else None
     package, dropped = merge_manifest(
-        template_manifest, current, independent, load_rules('/home/xbugs/dsh/dmh/harness/bundle-excludes.json')
+        template_manifest, current, independent, load_rules('/home/xbugs/dsh/users/dmh/harness/bundle-excludes.json')
     )
     # Preserve only the explicitly selected persistent release's dependency declarations.
-    links_file = Path('/home/xbugs/dsh/dmh/harness/plugin-links.json')
+    links_file = Path('/home/xbugs/dsh/users/dmh/harness/plugin-links.json')
     if links_file.is_file():
         links = json.loads(links_file.read_text())
         selected = links.get('@deepseek-ai/dsh')
-        if isinstance(selected, str) and selected.startswith('/home/xbugs/dsh/dmh/harness/runtime/'):
+        if isinstance(selected, str) and selected.startswith('/home/xbugs/dsh/users/dmh/harness/runtime/'):
             selected_modules = str(Path(selected).parent.parent) + '/'
             for name, target in links.items():
                 if name in package['dependencies'] and isinstance(target, str) and target.startswith(selected_modules):

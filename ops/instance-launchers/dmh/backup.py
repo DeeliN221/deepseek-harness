@@ -65,7 +65,7 @@ class _State:
             raise self.error('SQLiteTimeout')
 
 
-def seconds_until_daily_backup(destination=Path('/home/xbugs/dsh/dmh/backups'), now=None, interval=86400):
+def seconds_until_daily_backup(destination=Path('/home/xbugs/dsh/users/dmh/backups'), now=None, interval=86400):
     """Schedule from the last successful archive so restarts do not defer it."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     try:
@@ -316,7 +316,7 @@ def _write_latest(destination, result, state):
         temporary.replace(destination / 'latest.json')
 
 
-def backup(source=Path('/home/xbugs/dsh/dmh/harness'), destination=Path('/home/xbugs/dsh/dmh/backups'), retention=None,
+def backup(source=Path('/home/xbugs/dsh/users/dmh/harness'), destination=Path('/home/xbugs/dsh/users/dmh/backups'), retention=None,
            *, total_timeout=900, sqlite_timeout=300):
     state = _State()
     archive = None
@@ -456,8 +456,8 @@ def main(argv=None):
     started = time.monotonic()
     try:
         parser = _ArgumentParser(description=__doc__)
-        parser.add_argument('--source', type=Path, default=Path('/home/xbugs/dsh/dmh/harness'))
-        parser.add_argument('--destination', type=Path, default=Path('/home/xbugs/dsh/dmh/backups'))
+        parser.add_argument('--source', type=Path, default=Path('/home/xbugs/dsh/users/dmh/harness'))
+        parser.add_argument('--destination', type=Path, default=Path('/home/xbugs/dsh/users/dmh/backups'))
         parser.add_argument('--retention', type=int)
         parser.add_argument('--total-timeout', type=float, default=900)
         parser.add_argument('--sqlite-timeout', type=float, default=300)
