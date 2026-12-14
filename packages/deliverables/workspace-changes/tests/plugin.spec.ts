@@ -171,7 +171,7 @@ describe('workspace-changes in a repository', { timeout: 30_000 }, () => {
     expect(await diff(0)).toBeUndefined()
   })
 
-  it('ignores file-tool calls bound to a non-local environment', async () => {
+  it('ignores file-tool calls bound to a non-local host', async () => {
     const cwd = await repository()
     const { ctx } = await boot()
     const processPath = vi.spyOn(ctx.fs, 'processPath')
@@ -180,7 +180,7 @@ describe('workspace-changes in a repository', { timeout: 30_000 }, () => {
     await settle(ctx, session)
     // The remote target names a local path, so a capture would list it as an ignored file.
     const target = await ctx.fs.resolve('.env', { cwd })
-    const actor = { agent: { session }, name: 'write', arguments: {}, environment: 'build-host' }
+    const actor = { agent: { session }, name: 'write', arguments: {}, host: 'build-host' }
     await ctx.waterfall('tools/pre-execute', actor as never, () => Promise.resolve(undefined as never))
     await ctx.waterfall('fs/write-intent', target, actor, () => undefined)
     await writeFile(join(cwd, '.env'), 'A=1\n')

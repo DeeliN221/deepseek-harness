@@ -36,8 +36,9 @@ export function assertReleasedV4Header(header: unknown): void {
       throw new SessionFormatError(`format v4 header ${key} must be a string`)
     }
   }
-  if (header.origin !== undefined && header.origin !== 'subagent' && header.origin !== 'side' && header.origin !== 'task') {
-    throw new SessionFormatError('format v4 header origin must be "subagent", "side", or "task"')
+  if (header.origin !== undefined && header.origin !== 'subagent' && header.origin !== 'side'
+    && header.origin !== 'rewind' && header.origin !== 'task') {
+    throw new SessionFormatError('format v4 header origin must be "subagent", "side", "rewind", or "task"')
   }
 }
 

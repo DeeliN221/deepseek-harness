@@ -29,7 +29,7 @@ it.skipIf(driverSource === undefined)('persists real ACP driver output and resto
   })
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(JsonlSessionPersistence, { root })
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const id = brandString<SessionId>('real-external-driver')
   const binding = { id: 'external', dshSessionId: id, engine: 'copilot', modelId: 'claude', displayName: 'Claude', userId: 'owner', device: 'nas', state: 'idle' }
   let activeBinding: typeof binding | undefined = binding

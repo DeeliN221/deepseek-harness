@@ -53,7 +53,7 @@ async function world() {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   await ctx.plugin(LocalFileReferenceService, {})
   ctx.tools.register(defineContentToolFixture({
     name: 'read', description: 'Read a file', parameters: {}, execute: async () => [{ type: 'text', text: 'contents' }],

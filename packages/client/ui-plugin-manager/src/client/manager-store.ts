@@ -1207,25 +1207,26 @@ export class PluginManagerController {
         // behind it; only a Client without one waits under a skeleton.
         const painted = this.getSnapshot().status === 'idle' && this.repaintFromCache()
         if (!painted && this.getSnapshot().status === 'idle') this.patch({ status: 'loading' })
-        // The inventory only says whether the Host manages a profile, so it
-        // travels beside the two reads it used to delay: one wave, not two.
-        const [inventory, bundles, plugins] = await Promise.all([
-          this.ctx.remote.pluginInventory.list(),
-          this.ctx.remote.pluginManager.listBundles(),
+        const [bundles, plugins] = await Promise.all([
+          this.ctx.remote.pluginManager.listBundles({}),
           this.ctx.remote.pluginManager.listPlugins(),
         ])
         if (generation !== this.generation) return
-        if (!inventory.ok || !bundles.ok || !plugins.ok) {
-          // Cards painted from the stored read outlive a failed revalidation:
-          // they stay, and the toast says they are what this Client last knew.
-          this.patch(painted
-            ? { status: 'ready', notice: { kind: 'refresh-failed', seq: ++this.noticeSeq } }
-            : { status: 'error' })
-          continue
-        }
-        if (inventory.value.managementAvailable !== true) {
-          this.forgetCache()
-          this.patch({ status: 'unavailable', packages: [] })
+        if (!bundles.ok || !plugins.ok) {
+          // A refused manager read does not say whether the Host runs the plugin manager; the inventory does. It is read
+          // only here because every inventory call reads each plugin's display metadata from disk.
+          const inventory = await this.ctx.remote.pluginInventory.list()
+          if (generation !== this.generation) return
+          if (inventory.ok && inventory.value.managementAvailable !== true) {
+            this.forgetCache()
+            this.patch({ status: 'unavailable', packages: [] })
+          } else {
+            // Cards painted from the stored read outlive a failed revalidation:
+            // they stay, and the toast says they are what this Client last knew.
+            this.patch(painted
+              ? { status: 'ready', notice: { kind: 'refresh-failed', seq: ++this.noticeSeq } }
+              : { status: 'error' })
+          }
           continue
         }
         const packages = sortPackages(bundles.value.map(bundle => packageView(bundle, plugins.value)))

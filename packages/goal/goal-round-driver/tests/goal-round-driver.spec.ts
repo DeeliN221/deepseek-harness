@@ -128,7 +128,7 @@ async function harness(script: ScriptEntry[], guard: GuardSettings = { turnGuard
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(GoalService)
   const driver = await ctx.plugin(goalSession, guard)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const adapter = new ScriptedAdapter(script)
   ctx.llm.registerAdapter(['mock'], adapter)
   const agent = await ctx.agentLoop.create(brandString<SessionId>(`goal-session-${Math.random()}`), {
@@ -263,7 +263,7 @@ describe('same-session goal driving', () => {
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
     await ctx.plugin(GoalService)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, {})
     const adapter = new ScriptedAdapter([textResponse('after resume')])
     ctx.llm.registerAdapter(['mock'], adapter)
     const agent = await ctx.agentLoop.create(brandString<SessionId>('goal-session-hot-load'), { provider: 'mock', model: 'mock' })

@@ -33,7 +33,7 @@ async function harness() {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   return ctx
 }
 
@@ -102,7 +102,7 @@ it('declares Host tools for native agents created or resumed despite an unbound 
   })
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(JsonlSessionPersistence, { root })
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const id = brandString<SessionId>('native-host-tools')
   const created = await ctx.agents.create({ sessionId: id, agentOptions: {} })
   expect(ctx.agents.executionOf(created.agent.session)).toBeUndefined()
@@ -337,7 +337,7 @@ it('resumes from durable ACP binding without replaying pending prompts and rejec
   })
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(JsonlSessionPersistence, { root })
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const create = vi.fn(archiveDriver)
   ctx.agents.registerDriver('acp', { create })
   const id = brandString<SessionId>('external-resume')

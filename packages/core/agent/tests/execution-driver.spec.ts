@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import AgentRegistry, { AgentModel, modelSelectionProjectionDefinition, type AgentDriverProvider } from '@deepseek-ai/dsh-agent'
-import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { checkpointRowsOf, createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -28,7 +28,7 @@ describe('external execution ownership', () => {
       id: brandString<SessionId>('execution-replay'), seed: session.snapshotEvents(),
     })
     expect(ctx.agents.executionOf(replay)).toBe('acp')
-    expect(ctx.sessionProjections.checkpoint(session).agentExecution).toMatchObject({ val: 'acp', ver: 1 })
+    expect(checkpointRowsOf(ctx, session).agentExecution).toMatchObject({ val: 'acp', ver: 1 })
   })
 
   it('rejects duplicates and stale leases while awaiting every registered teardown', async () => {
@@ -77,7 +77,7 @@ describe('external execution ownership', () => {
       id: brandString<SessionId>('external-model-replay'), seed: session.snapshotEvents(),
     })
     expect(projection.stateOf(replay)).toEqual(projection.stateOf(session))
-    expect(ctx.sessionProjections.snapshot(session).values.modelSelection).toMatchObject({
+    expect(ctx.sessionProjections.getProjections(session).values.modelSelection).toMatchObject({
       lastUsed: { execution: 'acp', displayName: 'GPT confirmed' },
     })
   })

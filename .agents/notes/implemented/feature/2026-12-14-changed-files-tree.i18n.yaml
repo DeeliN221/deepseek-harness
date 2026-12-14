@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-14-changed-files-tree.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-14-changed-files-tree.md
+/agent-note-changed-files-as-a-directory-tree:
+  en: f54b2f1f05e95862
+  zh: 409271c79ce03dea
+/agent-note-changed-files-as-a-directory-tree/problem:
+  en: ff0115a661ad8002
+  zh: 8b71b30b64ce6b1a
+/agent-note-changed-files-as-a-directory-tree/decision:
+  en: 3750ca9c2a9bd432
+  zh: 9903310944337043
+/agent-note-changed-files-as-a-directory-tree/alternatives-considered:
+  en: 5b55d20f1aea1df2
+  zh: 5f3135a969923fb7
+/agent-note-changed-files-as-a-directory-tree/consequences:
+  en: 9fc220d8ba6d70c8
+  zh: 2de6ed03fc87e5cb
+/agent-note-changed-files-as-a-directory-tree/verification:
+  en: 7bfefaf069dce2a8
+  zh: 4bda16eb1591d669

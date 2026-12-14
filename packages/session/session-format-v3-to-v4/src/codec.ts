@@ -11,19 +11,25 @@ import { assertV4ForkResult } from './fork-result.ts'
 import { assertV4ToolResultMessage } from './tool-role.ts'
 import { assertReleasedV4Header } from './validation.ts'
 
+/** The origins V4 admits beyond the frozen V2 header codec's `subagent`. */
+type V4Origin = 'side' | 'rewind' | 'task'
+
 /**
- * Split the V4-only listed origins from a header, because the frozen V2 header codec admits only `subagent`.
+ * Split the V4-only `side`, `rewind`, and `task` origins from a header, because the frozen V2 header codec
+ * admits only `subagent`.
  * @param header - V4 header object.
  * @returns the header for the V2 codec and the origin fields to restore on its result.
  */
-function splitListedOrigin(header: Readonly<Record<string, unknown>>): readonly [Readonly<Record<string, unknown>>, { readonly origin?: 'side' | 'task' }] {
+function splitV4Origin(
+  header: Readonly<Record<string, unknown>>,
+): readonly [Readonly<Record<string, unknown>>, { readonly origin?: V4Origin }] {
   const { origin, ...rest } = header
-  return origin === 'side' || origin === 'task' ? [rest, { origin }] : [header, {}]
+  return origin === 'side' || origin === 'rewind' || origin === 'task' ? [rest, { origin }] : [header, {}]
 }
 
-function physicalV2(value: unknown): readonly [SessionFormatHeader, { readonly origin?: 'side' | 'task' }] {
+function physicalV2(value: unknown): readonly [SessionFormatHeader, { readonly origin?: V4Origin }] {
   if (!isSessionFormatJsonObject(value) || value['version'] !== 4) throw new SessionFormatError('expected format v4 physical header')
-  const [header, listed] = splitListedOrigin(value)
+  const [header, listed] = splitV4Origin(value)
   return [{ ...header, version: 2 } as SessionFormatHeader, listed]
 }
 
@@ -54,7 +60,7 @@ export const releasedV4SessionFormatCodec = Object.freeze({
   },
   encodeHeader(header, inheritedEventCount) {
     assertReleasedV4Header(header)
-    const [v2, listed] = splitListedOrigin(header)
+    const [v2, listed] = splitV4Origin(header)
     const physical = releasedV2SessionFormatCodec.encodeHeader({ ...v2, version: 2 } as SessionFormatHeader, inheritedEventCount)
     return { ...physical, ...listed, version: 4 }
   },

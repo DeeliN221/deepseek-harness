@@ -824,10 +824,14 @@ export class Session implements SessionFace {
     this.notifier.markDirty()
   }
 
-  /** `api-session/removed` relay: flag the snapshot while retaining the resident instance. */
-  handleRemoved(): void {
-    this.stopRequest = undefined
-    this.removed = true
+  /**
+   * Set `SessionSnapshot.removed`; the resident instance is retained.
+   * @param removed - whether the Host Session list omits this Session.
+   */
+  handleRemoved(removed: boolean): void {
+    if (this.removed === removed) return
+    if (removed) this.stopRequest = undefined
+    this.removed = removed
     this.notifier.markDirty()
   }
 
@@ -1046,8 +1050,8 @@ export class Session implements SessionFace {
       if (result.retireAttemptId !== undefined) this.eventSource.settleAssistant(result.retireAttemptId)
       if (changed || result.retireAttemptId !== undefined) this.notifier.markDirty()
     } else if (result?.type === 'transient') {
+      // A live chunk changes no SessionSnapshot field; the event feed alone publishes it.
       this.eventSource.append(result.entry)
-      this.notifier.markDirty()
     }
   }
 

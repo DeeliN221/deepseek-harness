@@ -7,7 +7,7 @@ import SessionStore, { appendPluginRecord } from '@deepseek-ai/dsh-session-store
 import { buildForkSeed, SessionId, SessionLogOffset, SessionSeq, type Session } from '@deepseek-ai/dsh-session'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { checkpointRowsOf, createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { TestSessionQueryEngine } from './test-service.ts'
 
@@ -65,11 +65,11 @@ describe('Session-list metadata', () => {
     expect(read(session)).toBe(active)
     const latest = prompt(session)
     expect(read(session)).toEqual({ blank: false, lastPromptAt: latest.time })
-    expect(ctx.sessionProjections.snapshot(session).values.sessionListMetadata).toEqual(read(session))
-    expect(ctx.sessionProjections.checkpoint(session).sessionListMetadata?.ver).toBe(2)
+    expect(ctx.sessionProjections.getProjections(session).values.sessionListMetadata).toEqual(read(session))
+    expect(checkpointRowsOf(ctx, session).sessionListMetadata?.ver).toBe(2)
   })
 
-  it('publishes a pending legacy digest and replays it from a previous-version checkpoint', async () => {
+  it('publishes a pending legacy digest and serves it as a previous-version listing hint', async () => {
     const ctx = await setup()
     await ctx.plugin(TestSessionQueryEngine)
     const session = await createLiveSession(ctx, { id: SessionId('api-tail') })
@@ -91,14 +91,17 @@ describe('Session-list metadata', () => {
     expect(updates).toEqual([metadata])
     expect(ctx.sessionQuery.getListMetadata(session)).toEqual(metadata)
 
+    // The row was written at state version 1: it never seeds a fold, but the
+    // zero-I/O read still serves its `previousViews` listing hint.
     const v1 = { sessionListMetadata: { ver: 1, seq: queued.seq, val: { blank: true, lastPromptAt: null } } }
-    expect(ctx.sessionProjections.viewCheckpoint(v1, ['sessionListMetadata']).sessionListMetadata)
-      .toEqual({ blank: true, lastPromptAt: null })
-    const { snapshot, checkpoint } = ctx.sessionProjections.restore(
-      v1, session.snapshotEvents(), SessionLogOffset(0), session.header, session.inheritedEventCount,
-    )
-    expect(snapshot.values.sessionListMetadata).toEqual(metadata)
-    expect(ctx.sessionProjections.viewCheckpoint(checkpoint, ['sessionListMetadata']).sessionListMetadata).toEqual(metadata)
+    ctx.provide('sessionProjectionCache', { checkpointRowsForHeader: () => v1 })
+    expect(ctx.sessionProjections.getProjectionsFromCache(session.header, ['sessionListMetadata'])).toEqual({
+      asOfSeq: queued.seq,
+      values: { sessionListMetadata: { blank: true, lastPromptAt: null } },
+      meta: { sessionListMetadata: { seq: queued.seq, stateVersion: 2, registered: true, error: false } },
+    })
+    expect(ctx.sessionProjections.getProjections(session).values.sessionListMetadata).toEqual(metadata)
+    expect(checkpointRowsOf(ctx, session).sessionListMetadata?.ver).toBe(2)
   })
 
   it('uses explicit owned ACP records and excludes inherited records from forks and subagents', async () => {
@@ -148,11 +151,11 @@ describe('Session-list metadata', () => {
     const fiber = await ctx.plugin(TestSessionQueryEngine)
     const session = await createLiveSession(ctx, { id: brandString<SessionId>('list-metadata-released-registration') })
     session.append('turn/start', { turn: 1 })
-    expect(ctx.sessionProjections.snapshot(session).values.sessionListMetadata)
+    expect(ctx.sessionProjections.getProjections(session).values.sessionListMetadata)
       .toEqual({ blank: false, lastPromptAt: null })
 
     await fiber.dispose()
-    expect(ctx.sessionProjections.snapshot(session).values).not.toHaveProperty('sessionListMetadata')
+    expect(ctx.sessionProjections.getProjections(session).values).not.toHaveProperty('sessionListMetadata')
   })
 
   it('folds existing live history when the query service starts', async () => {

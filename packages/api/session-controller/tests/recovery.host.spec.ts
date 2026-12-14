@@ -58,14 +58,14 @@ async function setup() {
   ctx.provide('workspaceRegistry', { archivedSessionIds, list: () => [] } as never)
   const gateway: Partial<TypertGatewayService> = { getPendingRemoteEvents: () => [] }
   ctx.provide('typertGateway', gateway as TypertGatewayService)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const adapter = new MockAdapter([() => { throw new LlmError('network interrupted', 'TRANSPORT') }, textResponse('continued original task')])
   ctx.effect(() => ctx.llm.registerAdapter(['mock'], adapter))
   const remote = await createSessionTestRemote(ctx, { defaultModelSelection: () => ({ provider: 'mock', model: 'mock' }), cwd: '/workspace' })
   const agent = await ctx.agentLoop.create(brandString<SessionId>('automatic-recovery'), { provider: 'mock', model: 'mock' })
   agent.followup(createUserMessage({ content: [{ type: 'text', text: 'original task' }], source: { kind: 'user' } }))
   await agent.whenIdle()
-  const baseline = ctx.sessionProjections.snapshot(agent.session)
+  const baseline = ctx.sessionProjections.getProjections(agent.session)
   const candidate = baseline.values.automaticRecovery!.candidate!
   const request: SessionPromptRequest = { sessionId: agent.id, requestId: brandString<SessionRequestId>('recovery-once'),
     content: [], mode: 'queue', recovery: { endingSeq: candidate.endingSeq, throughSeq: baseline.asOfSeq } }
@@ -104,7 +104,7 @@ it('persists idle manual cancellation and rejects a previously sampled recovery'
   const events = agent.session.snapshotEvents()
   expect(events.at(-1)?.type).toBe('recovery/revoked')
   expect(fold(events).candidate).toBeNull()
-  expect(ctx.sessionProjections.snapshot(agent.session).values.automaticRecovery?.candidate).toBeNull()
+  expect(ctx.sessionProjections.getProjections(agent.session).values.automaticRecovery?.candidate).toBeNull()
   expect(adapter.requests).toHaveLength(1)
 })
 
@@ -114,7 +114,7 @@ it('wakes an existing queue once without an extra retry or changed per-message p
     source: { kind: 'user', rpcId: brandString<SessionRequestId>('queued-original'), asyncDispatch: true } })
   agent.inbox.append('next-turn', input)
   const queuedRequest = { ...request, recovery: { ...request.recovery!,
-    throughSeq: ctx.sessionProjections.snapshot(agent.session).asOfSeq } }
+    throughSeq: ctx.sessionProjections.getProjections(agent.session).asOfSeq } }
   expect((await remote.prompt(queuedRequest)).ok).toBe(true)
   await agent.whenIdle()
   expect((await remote.prompt(queuedRequest)).ok).toBe(true)
@@ -142,7 +142,10 @@ it.each(['running', 'stopping'])('rejects an owned %s background job', async (st
 it('serializes two recovery scans over the same existing queue', async () => {
   const { ctx, agent, remote, adapter, request } = await setup()
   agent.inbox.append('next-turn', createUserMessage({ content: [{ type: 'text', text: 'queued' }], source: { kind: 'user' } }))
-  const sampled = { ...request, recovery: { ...request.recovery!, throughSeq: ctx.sessionProjections.snapshot(agent.session).asOfSeq } }
+  const sampled = {
+    ...request,
+    recovery: { ...request.recovery!, throughSeq: ctx.sessionProjections.getProjections(agent.session).asOfSeq },
+  }
   const results = await Promise.all([remote.prompt(sampled), remote.prompt({ ...sampled, requestId: brandString<SessionRequestId>('other-scan') })])
   await agent.whenIdle()
   expect(results.filter(result => result.ok)).toHaveLength(1)
@@ -154,7 +157,10 @@ it('re-drives a durable queued receipt after a crash before wake without inserti
   const { ctx, agent, remote, adapter, request } = await setup()
   agent.inbox.append('next-turn', createUserMessage({ content: [{ type: 'text', text: 'retained queue' }], source: { kind: 'user' } }))
   agent.session.append('recovery/queued', { requestId: request.requestId, endingSeq: request.recovery!.endingSeq })
-  const sampled = { ...request, recovery: { ...request.recovery!, throughSeq: ctx.sessionProjections.snapshot(agent.session).asOfSeq - 1 } }
+  const sampled = {
+    ...request,
+    recovery: { ...request.recovery!, throughSeq: ctx.sessionProjections.getProjections(agent.session).asOfSeq - 1 },
+  }
   expect((await remote.prompt(sampled)).ok).toBe(true)
   await agent.whenIdle()
   expect(adapter.requests).toHaveLength(2)
@@ -174,7 +180,10 @@ it('fails closed for an Agent provider without native queue wake', async () => {
   const { ctx, agent, remote, adapter, request } = await setup()
   agent.inbox.append('next-turn', createUserMessage({ content: [{ type: 'text', text: 'retained queue' }], source: { kind: 'user' } }))
   Object.defineProperty(agent, 'resumePending', { value: undefined })
-  const sampled = { ...request, recovery: { ...request.recovery!, throughSeq: ctx.sessionProjections.snapshot(agent.session).asOfSeq } }
+  const sampled = {
+    ...request,
+    recovery: { ...request.recovery!, throughSeq: ctx.sessionProjections.getProjections(agent.session).asOfSeq },
+  }
   expect((await remote.prompt(sampled)).ok).toBe(false)
   expect(adapter.requests).toHaveLength(1)
   expect(agent.inbox.nextTurn).toHaveLength(1)

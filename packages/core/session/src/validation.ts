@@ -43,8 +43,11 @@ function validateSessionHeader(id: SessionId, input: unknown): SessionHeader {
   if (typeof record.isSeeded !== 'boolean') {
     throw new Error('session header isSeeded must be a boolean')
   }
-  if (record.origin !== undefined && record.origin !== 'subagent' && record.origin !== 'side' && record.origin !== 'task') {
-    throw new Error('session header origin must be "subagent", "side", or "task"')
+  if (record.origin !== undefined && record.origin !== 'subagent' && record.origin !== 'side'
+    && record.origin !== 'rewind' && record.origin !== 'task') {
+    throw /* plain-error: SessionHeader structural invariant check. */ new Error(
+      'session header origin must be "subagent", "side", "rewind", or "task"',
+    )
   }
   if (record.delegationDepth !== undefined
     && (typeof record.delegationDepth !== 'number' || !Number.isSafeInteger(record.delegationDepth) || record.delegationDepth < 0)) {
