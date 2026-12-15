@@ -68,7 +68,10 @@ export const CHANGES_REVIEW_ADDRESS = 'dsh-resource://changes-review/session/'
  * The summary fields the route serves; the Host keeps the snapshot ids to itself. `cwd` is the directory the
  * turn started in, which the listed paths are relative to; the Session may work elsewhere by the time it is read.
  */
-export type ChangesSummary = Pick<WorkspaceChangesSummary, 'turn' | 'cwd' | 'files' | 'total' | 'added' | 'deleted'>
+export type ChangesSummary = Pick<WorkspaceChangesSummary, 'turn' | 'cwd' | 'files' | 'total' | 'added' | 'deleted'> & {
+  /** Recorded candidate line numbers by file index when the original snapshots are gone. */
+  recordedLines?: number[][]
+}
 
 /** The comparison the route serves, as the Host computed it. */
 export type ChangesDiff = WorkspaceFileDiff
@@ -139,6 +142,8 @@ export function isChangesSummary(value: unknown): value is ChangesSummary {
   return Number.isSafeInteger(turn) && (turn as number) >= 1 && typeof cwd === 'string' && Number.isSafeInteger(total)
     && Number.isSafeInteger(added) && Number.isSafeInteger(deleted)
     && Array.isArray(files) && files.every(isChangedFile)
+    && (value.recordedLines === undefined || (Array.isArray(value.recordedLines) && value.recordedLines.length === files.length
+      && value.recordedLines.every(lines => Array.isArray(lines) && lines.every(line => Number.isSafeInteger(line) && line > 0))))
 }
 
 function isHunk(value: unknown): value is WorkspaceDiffHunk {

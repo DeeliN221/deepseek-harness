@@ -16,7 +16,7 @@ import { fileAddressFor, isAbsoluteWorkspacePath, relativeDirectoryUnder, resolv
 import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceChangedFile } from '@deepseek-ai/dsh-workspace-changes/types'
 import {
-  changedFileUrl, changesDiffUrl, changesSummaryUrl, parseChangesReviewAddress, recordedAdditions, type ChangesDiff,
+  changedFileUrl, changesDiffUrl, changesSummaryUrl, parseChangesReviewAddress, recordedAdditions,
 } from '../changes.ts'
 import type { ChangesDiffStore } from './changes-diff.ts'
 import type { ChangesSummaryStore } from './changes-summary.ts'
@@ -79,21 +79,21 @@ function ranges(lines: number[]): string {
   return parts.join(', ')
 }
 
-function LineCheck({ url, diff, checkLines, t }: Pick<ReviewTabProps, 'checkLines' | 't'> & {
+function LineCheck({ url, lines, checkLines, t }: Pick<ReviewTabProps, 'checkLines' | 't'> & {
   url: string
-  diff: ChangesDiff
+  lines: number[]
 }): ReactNode {
-  const lines = useMemo(() => [...recordedAdditions(diff).keys()], [diff])
   const [result, setResult] = useState<Set<number> | 'loading'>()
   const pending = useRef<AbortController | null>(null)
   useEffect(() => () => pending.current?.abort(), [])
-  const refresh = useCallback(async (): Promise<void> => {
+  const refresh = useCallback((): void => {
     pending.current?.abort()
     const controller = new AbortController()
     pending.current = controller
     setResult('loading')
-    const matched = await checkLines(url, controller.signal).catch(() => [])
-    if (!controller.signal.aborted) setResult(new Set(matched))
+    void checkLines(url, controller.signal).catch(() => []).then((matched) => {
+      if (!controller.signal.aborted) setResult(new Set(matched))
+    })
   }, [checkLines, url])
   if (lines.length === 0) return <div>{t('review.unknown')}</div>
   const matched = result instanceof Set ? ranges(lines.filter(line => result.has(line))) : ''
@@ -183,6 +183,8 @@ export function ReviewTab({
   useEffect(() => {
     if (file !== undefined && diffState === undefined) void loadChangesDiff(sessionId, seq, index)
   }, [file, diffState, sessionId, seq, index, loadChangesDiff])
+  const lines = useMemo(() => typeof diffState === 'object' ? [...recordedAdditions(diffState).keys()]
+    : diffState === 'missing' && typeof summary === 'object' ? summary.recordedLines?.[index] : undefined, [diffState, summary, index])
   const phase = usePresentedOpen(value => file === undefined ? undefined : value[changedFileUrl(sessionId, seq, index)])
   const [menuOpen, setMenuOpen] = useState(false)
   const split = state?.split === true
@@ -260,8 +262,8 @@ export function ReviewTab({
           {missingRequest === quote.seq && <div role="status">{t('review.requestUnavailable')}</div>}
         </div>)}
         <div>{t('review.scope')}</div>
-        {local && typeof diffState === 'object'
-          ? <LineCheck key={diffUrl} url={diffUrl} diff={diffState} checkLines={checkLines} t={t} />
+        {local && lines
+          ? <LineCheck key={diffUrl} url={diffUrl} lines={lines} checkLines={checkLines} t={t} />
           : <div>{t('review.unknown')}</div>}
       </details>}
       {summaryState === 'loading' && <p className={diffCss.status} role="status">{t('diff.loading')}</p>}

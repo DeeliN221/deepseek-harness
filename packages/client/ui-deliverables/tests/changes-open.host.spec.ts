@@ -1,4 +1,5 @@
 /** The change summary route and the changed-file and common-folder native opens over the Host-served summaries. */
+import { createHash } from 'node:crypto'
 import { mkdtemp, rm, writeFile, mkdir, realpath, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -61,7 +62,10 @@ async function fixture() {
   const readEvent = vi.fn(async (_request: SessionEventReadRequest) => {
     throw new SessionQueryError('missing', 'SESSION_QUERY_EVENT_NOT_FOUND')
   })
-  const agent = { status: 'idle', ctx: { get: () => ({ get: () => cwd }) } }
+  const session = {
+    id: 'owner', seq: 10, inheritedEventCount: 0, readEvents: vi.fn(async (_from: number, _to: number): Promise<object[]> => []),
+  }
+  const agent = { session, status: 'idle', ctx: { get: () => ({ get: () => cwd }) } }
   const getAgent = vi.fn((id: SessionId) => id === 'owner' ? agent : undefined)
   ctx.provide('agents', { get: getAgent } as never)
   ctx.provide('sessionQuery', { readEvent } as never)
@@ -114,6 +118,47 @@ async function fixture() {
 }
 
 describe('change summary route', () => {
+  it('reads one owned change event after restart and checks only unique additions still in place', async () => {
+    const { read, data, summary, compare, diff, agent, cwd, open, opener } = await fixture()
+    summary.mockReturnValue(undefined)
+    diff.mockResolvedValue(undefined)
+    const path = 'src/lib/a.ts'
+    const hash = createHash('sha256').update(JSON.stringify([path, 1, 'a'])).digest('base64url')
+    const event = { seq: 9, type: 'workspace/changes', data: { turn: 1, summary: data, additions: [[0, 1, hash]] } }
+    agent.session.readEvents.mockResolvedValue([event])
+    const response = await read()
+    expect(await response.json()).toEqual({ turn: 1, cwd, total: 3, added: 3, deleted: 0, files: data.files, recordedLines: [[1], [], []] })
+    expect(agent.session.readEvents).toHaveBeenCalledWith(9, 10)
+    expect((await compare()).status).toBe(404)
+    const check = () => open('?sessionId=owner&seq=9&index=0&action=check')
+    expect((await check()).status).toBe(204)
+    const lines = async (): Promise<unknown> => (await compare('?sessionId=owner&seq=9&index=0&lines=1')).json()
+    expect(await lines()).toEqual([1])
+    for (const content of ['b', 'b\na', 'a\na']) {
+      await writeFile(join(cwd, path), content)
+      expect(await lines()).toEqual([])
+    }
+    await writeFile(join(cwd, path), 'a')
+    agent.status = 'running'
+    expect((await check()).status).toBe(409)
+    expect(await lines()).toEqual([])
+    agent.status = 'idle'
+    expect((await open()).status).toBe(404)
+    expect(opener).not.toHaveBeenCalled()
+    agent.session.readEvents.mockResolvedValue([{ ...event, data: { turn: 1, summary: data } }])
+    expect((await read()).status).toBe(200)
+    expect(await lines()).toEqual([])
+    for (const invalid of [{ ...event, seq: 8 }, { ...event, type: 'other' }, { ...event, data: { turn: 2, summary: data } }]) {
+      agent.session.readEvents.mockResolvedValue([invalid])
+      expect((await read()).status).toBe(404)
+    }
+    agent.session.readEvents.mockClear().mockResolvedValue([event])
+    agent.session.inheritedEventCount = 10
+    expect((await read()).status).toBe(404)
+    expect(await lines()).toEqual([])
+    expect(agent.session.readEvents).not.toHaveBeenCalled()
+  })
+
   it('serves the Host-held summary with the directory its paths are relative to, and 404 once it is gone', async () => {
     const { read, data, summary, cwd } = await fixture()
     expect(changesSummaryUrl(brandString<SessionId>('owner'), 9)).toBe('api/changes.summary?sessionId=owner&seq=9')

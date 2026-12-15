@@ -241,6 +241,8 @@ export type WorkspaceChangesEvent = {
   readonly turn: number
   /** The turn's changed files; absent on an event recorded before the summary traveled with it. */
   readonly summary?: WorkspaceChangesSummary
+  /** File index, one-based line and SHA-256 (base64url) of the path, position and unique added text. */
+  readonly additions?: readonly (readonly [number, number, string])[]
 }
 
 declare module '@deepseek-ai/dsh-session/types' {

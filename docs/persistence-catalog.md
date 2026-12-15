@@ -101,7 +101,7 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:web/deepseek-search-llm-request` | event | `0c556c9b9f2a96238a6b9bbb99e748206cbff2ed6203041c9571f04ae5802f52` | [`{ type: "web/deepseek-search-llm-request" }`](#persistence-type-sha256-0c556c9b9f2a96238a6b9bbb99e748206cbff2ed6203041c9571f04ae5802f52) |
 | `event:working-directory/change` | event | `124aa62078ca3311353b39cc3bf6c75da281338be6bbf672f8b361d828cddca3` | [`{ type: "working-directory/change" }`](#persistence-type-sha256-124aa62078ca3311353b39cc3bf6c75da281338be6bbf672f8b361d828cddca3) |
 | `event:workspace-root/change` | event | `69b86a5b3408653d362631ec0e491e4047e8021d15725144721be907e8c320c2` | [`{ type: "workspace-root/change" }`](#persistence-type-sha256-69b86a5b3408653d362631ec0e491e4047e8021d15725144721be907e8c320c2) |
-| `event:workspace/changes` | event | `29d7190dc5e19467d72f9ef069d4962585216fd51709c54e8cd7a647565388ad` | [`{ type: "workspace/changes" }`](#persistence-type-sha256-29d7190dc5e19467d72f9ef069d4962585216fd51709c54e8cd7a647565388ad) |
+| `event:workspace/changes` | event | `06e5c5d1f042f8e817b82643c4eda692b30a362d2e5bf48708047938434aafbe` | [`{ type: "workspace/changes" }`](#persistence-type-sha256-06e5c5d1f042f8e817b82643c4eda692b30a362d2e5bf48708047938434aafbe) |
 
 ## Event envelope
 
@@ -6451,7 +6451,7 @@ SHA-256: `e654ef7c095beb47a80ec17f29d528bd4e3f4bfa93fddc569872a5e533b3caf3`
 
 Array of [`WorkspaceChangedFile`](#persistence-type-sha256-cf06c1787b04d889065f9612ca79f87230f29ca5b29a2283680dee94de138290).
 
-<a id="persistence-type-sha256-61622a89b43c01d97f2f9ede3354d9c05f28b13d97726ce5800d405d5f3a605b"></a>
+<a id="persistence-type-sha256-0f835fb13395e1384c819ccee13ef7755c0aea0b421f956b4b6906bb130070be"></a>
 
 <a id="persistence-type-packagesdeliverablesworkspace-changessrctypestsworkspacechangesevent"></a>
 
@@ -6459,12 +6459,13 @@ Array of [`WorkspaceChangedFile`](#persistence-type-sha256-cf06c1787b04d889065f9
 
 ### `WorkspaceChangesEvent`
 
-SHA-256: `61622a89b43c01d97f2f9ede3354d9c05f28b13d97726ce5800d405d5f3a605b`
+SHA-256: `0f835fb13395e1384c819ccee13ef7755c0aea0b421f956b4b6906bb130070be`
 
 Sources: [`packages/deliverables/workspace-changes/src/types.ts`](../packages/deliverables/workspace-changes/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
+| `additions` | optional | [`tuple (3 positions)[]`](#persistence-type-sha256-50c46936af8758208b4c9d2bba51364f2187fdfc02fc2b26cdbb1d783e23d0ab) |
 | `summary` | optional | [`WorkspaceChangesSummary`](#persistence-type-sha256-8d70ea380a22d9c27ba0e959bc3282569bed338b808c152a6058477af40821bc) |
 | `turn` | required | `number` |
 
@@ -6695,6 +6696,26 @@ SHA-256: `b993441f8ce7d27b80e619e113e232ae8e62d3d5a8340f6bfe12d8c4c018e62f`
 | Position | Presence | Type |
 |---|---|---|
 | 0 | required | [`{ role: "user" }`](#persistence-type-sha256-9a2a9029f8d7ede05336980d8342737557f487b913bfd28853d0ab5214600ab5) |
+
+<a id="persistence-type-sha256-fc8a294b068c3d6237a2a2ce51a19cde33ffce5e8229dd89f01a7b1a41f9b6bd"></a>
+
+### `tuple (3 positions)`
+
+SHA-256: `fc8a294b068c3d6237a2a2ce51a19cde33ffce5e8229dd89f01a7b1a41f9b6bd`
+
+| Position | Presence | Type |
+|---|---|---|
+| 0 | required | `number` |
+| 1 | required | `number` |
+| 2 | required | `string` |
+
+<a id="persistence-type-sha256-50c46936af8758208b4c9d2bba51364f2187fdfc02fc2b26cdbb1d783e23d0ab"></a>
+
+### `tuple (3 positions)[]`
+
+SHA-256: `50c46936af8758208b4c9d2bba51364f2187fdfc02fc2b26cdbb1d783e23d0ab`
+
+Array of [`tuple (3 positions)`](#persistence-type-sha256-fc8a294b068c3d6237a2a2ce51a19cde33ffce5e8229dd89f01a7b1a41f9b6bd).
 
 <a id="persistence-type-sha256-1ab2ef1296f157ba96998f179bb5daa9d21a82480da2901127aeab2730797c92"></a>
 
@@ -11287,17 +11308,17 @@ SHA-256: `69b86a5b3408653d362631ec0e491e4047e8021d15725144721be907e8c320c2`
 | `time` | required | `number` |
 | `type` | required | `"workspace-root/change"` |
 
-<a id="persistence-type-sha256-29d7190dc5e19467d72f9ef069d4962585216fd51709c54e8cd7a647565388ad"></a>
+<a id="persistence-type-sha256-06e5c5d1f042f8e817b82643c4eda692b30a362d2e5bf48708047938434aafbe"></a>
 
 <a id="persistence-type-eventworkspacechanges"></a>
 
 ### `{ type: "workspace/changes" }`
 
-SHA-256: `29d7190dc5e19467d72f9ef069d4962585216fd51709c54e8cd7a647565388ad`
+SHA-256: `06e5c5d1f042f8e817b82643c4eda692b30a362d2e5bf48708047938434aafbe`
 
 | Property | Presence | Type |
 |---|---|---|
-| `data` | required | [`WorkspaceChangesEvent`](#persistence-type-sha256-61622a89b43c01d97f2f9ede3354d9c05f28b13d97726ce5800d405d5f3a605b) |
+| `data` | required | [`WorkspaceChangesEvent`](#persistence-type-sha256-0f835fb13395e1384c819ccee13ef7755c0aea0b421f956b4b6906bb130070be) |
 | `ignorable` | optional | `true` |
 | `seq` | required | `number` |
 | `time` | required | `number` |

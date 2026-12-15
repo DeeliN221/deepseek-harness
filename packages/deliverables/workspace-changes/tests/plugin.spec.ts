@@ -1,4 +1,5 @@
 /** The plugin records each top-level turn's file changes from tool-call windows and whole-file captures, and serves their comparisons. */
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -93,7 +94,10 @@ describe('workspace-changes in a repository', { timeout: 30_000 }, () => {
     const [recorded, ...rest] = changes(ctx, session)
     // The event carries the summary — without snapshot ids — so a reader rebuilds the card from this Host's log.
     const { snapshot: _snapshot, ...durable } = recorded!
-    expect(events.map(event => event.data)).toEqual([{ turn: 1, summary: durable }])
+    const digest = createHash('sha256').update(JSON.stringify(['new.txt', 2, 'n2'])).digest('base64url')
+    expect(events.map(({ data: { turn, summary } }) => ({ turn, summary }))).toEqual([{ turn: 1, summary: durable }])
+    expect(events[0]!.data.additions).toContainEqual([3, 2, digest])
+    expect(JSON.stringify(events[0]!.data.additions)).not.toContain('l2 model')
     expect(rest).toEqual([])
     expect(recorded).toMatchObject({ turn: 1, cwd, total: 5, added: 7, deleted: 1 })
     expect(recorded!.snapshot!.before).toMatch(/^[0-9a-f]{40,64}$/)

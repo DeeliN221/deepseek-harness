@@ -1,4 +1,5 @@
 /** Serve change summaries and comparisons, and open declared or changed workspace files verified by the viewed Session's filesystem. */
+import { createHash } from 'node:crypto'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type {} from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
@@ -12,7 +13,7 @@ import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import {
   CHANGES_DIFF_PATH, CHANGES_OPEN_PATH, CHANGED_FILES_PATH, PENDING_ACCEPT_PATH, PENDING_ACKNOWLEDGE_PATH, PENDING_CHANGES_PATH,
   PENDING_DIFF_PATH, PENDING_RESTORE_PATH, PENDING_UNDO_PATH,
-  recordedAdditions, type ChangesDiff, type ChangesSummary,
+  isChangesEvent, recordedAdditions, type ChangesDiff, type ChangesSummary,
 } from './changes.ts'
 import { isPresentedData, isPresentedFile, PRESENT_OPEN_PATH, PRESENT_HOST_PATH, type PresentedHost } from './presented.ts'
 
@@ -27,10 +28,6 @@ export function registerPresentOpen(ctx: Context): void {
     path: PRESENT_HOST_PATH, methods: ['GET'], requestBody: 'buffered',
     fetch: () => Promise.resolve(Response.json(ctx.desktopFiles.hostDesktop() satisfies PresentedHost,
       { headers: { 'cache-control': 'no-store' } })),
-  })
-  ctx.connection.fetch.register({
-    path: CHANGED_FILES_PATH, methods: ['GET'], requestBody: 'buffered',
-    fetch: request => Promise.resolve(handleChangesSummary(ctx, request)),
   })
   ctx.connection.fetch.register({
     path: PENDING_CHANGES_PATH, methods: ['GET'], requestBody: 'buffered',
@@ -51,6 +48,7 @@ export function registerPresentOpen(ctx: Context): void {
     await Promise.allSettled(pending)
   })
   const routes = [
+    [CHANGED_FILES_PATH, ['GET'], handleChangesSummary],
     [PRESENT_OPEN_PATH, ['GET', 'POST'], handlePresentOpen], [CHANGES_OPEN_PATH, ['GET', 'POST'], handleChangesOpen], [CHANGES_DIFF_PATH, ['GET'], handleChangesDiff],
     [PENDING_DIFF_PATH, ['GET'], handlePendingDiff], [PENDING_RESTORE_PATH, ['POST'], handlePendingRestore],
     [PENDING_UNDO_PATH, ['POST'], handlePendingUndo],
@@ -146,16 +144,53 @@ async function handlePresentOpen(ctx: Context, request: Request): Promise<Respon
   }
 }
 
-/** The summary one `workspace/changes` event announced, without its snapshot ids; 404 once the Host no longer serves it. */
-function handleChangesSummary(ctx: Context, request: Request): Response {
+/** Read exactly one owned event from the loaded Session. Inherited events cannot authorize workspace access. */
+async function recordedChanges(ctx: Context, id: SessionId, seq: number, signal: AbortSignal) {
+  const session = ctx.get('agents')?.get(id)?.session
+  if (!session || session.id !== id || seq < session.inheritedEventCount || seq >= session.seq) return
+  signal.throwIfAborted()
+  const [event] = await session.readEvents(seq as typeof session.seq, (seq + 1) as typeof session.seq)
+  signal.throwIfAborted()
+  if (ctx.get('agents')?.get(id)?.session !== session || event?.seq !== seq || event.type !== 'workspace/changes') return
+  if (!isChangesEvent(event.data) || event.data.summary?.turn !== event.data.turn) return
+  const { summary, additions } = event.data
+  const checks = summary.files.map(() => new Map<number, string>())
+  if (Array.isArray(additions) && additions.length <= 768) {
+    for (const entry of additions) {
+      if (!Array.isArray(entry) || entry.length !== 3) continue
+      const index: unknown = entry[0]
+      const line: unknown = entry[1]
+      const hash: unknown = entry[2]
+      if (typeof index !== 'number' || !Number.isSafeInteger(index) || typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1
+        || typeof hash !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(hash)) continue
+      const file = summary.files[index]
+      if (file && !file.binary && !file.oversized && file.added > 0) checks[index]?.set(line, hash)
+    }
+  }
+  return { summary, checks }
+}
+
+/** Only metadata and candidate positions cross the summary route. */
+async function handleChangesSummary(ctx: Context, request: Request): Promise<Response> {
   const query = new URL(request.url).searchParams
   const id = query.get('sessionId')
   const seq = coordinate(query.get('seq'))
   if (!id || seq === undefined) return new Response('Invalid change summary coordinates.', { status: 400 })
-  const summary = ctx.workspaceChanges.summary(id as SessionId, seq)
-  if (summary === undefined) return new Response('Change summary unavailable.', { status: 404 })
-  const { turn, cwd, files, total, added, deleted } = summary
-  return Response.json({ turn, cwd, files, total, added, deleted } satisfies ChangesSummary, { headers: { 'cache-control': 'no-store' } })
+  try {
+    const live = ctx.workspaceChanges.summary(id as SessionId, seq)
+    const recorded = live ? undefined : await recordedChanges(ctx, id as SessionId, seq, request.signal)
+    const summary = live ?? recorded?.summary
+    if (!summary) return new Response('Change summary unavailable.', { status: 404 })
+    const { turn, cwd, total, added, deleted } = summary
+    const files = summary.files.map(({ path, display, added, deleted, binary, oversized }) =>
+      ({ path, display, added, deleted, ...binary && { binary }, ...oversized && { oversized } }))
+    const recordedLines = recorded?.checks.map(lines => [...lines.keys()].sort((a, b) => a - b))
+    return Response.json({ turn, cwd, files, total, added, deleted, ...recordedLines && { recordedLines } } satisfies ChangesSummary,
+      { headers: { 'cache-control': 'no-store' } })
+  } catch (error: unknown) {
+    request.signal.throwIfAborted()
+    return new Response('Change summary unavailable.', { status: failureStatus(error) })
+  }
 }
 
 /** A changed file's coordinates from a route query, or the 400 to answer with. */
@@ -175,29 +210,41 @@ function idleInDirectory(ctx: Context, id: SessionId, cwd: string): boolean {
 
 /** Match only unique additions still at their recorded positions. No working-copy text leaves the Host. */
 async function matchingLines(
-  ctx: Context, id: SessionId, seq: number, index: number, diff: ChangesDiff, signal: AbortSignal,
+  ctx: Context, id: SessionId, seq: number, index: number, diff: ChangesDiff | undefined, signal: AbortSignal,
 ): Promise<number[]> {
-  const summary = ctx.workspaceChanges.summary(id, seq)
-  if (diff.kind !== 'text' || !summary || summary.files[index]?.path !== diff.path || !isAbsolute(summary.cwd)) return []
-  const additions = recordedAdditions(diff)
-  if (!additions.size) return []
+  const recorded = diff ? undefined : await recordedChanges(ctx, id, seq, signal)
+  const summary = recorded?.summary ?? ctx.workspaceChanges.summary(id, seq)
+  const path = summary?.files[index]?.path
+  if (!summary || !path || !isAbsolute(summary.cwd) || (diff && (diff.kind !== 'text' || path !== diff.path))) return []
+  const additions = diff ? recordedAdditions(diff) : new Map<number, string>()
+  const hashes = recorded?.checks[index]
+  if (!additions.size && !hashes?.size) return []
   const allowed = (): boolean => idleInDirectory(ctx, id, summary.cwd)
   if (!allowed()) return []
   const scope = { sessionId: id, workspaceRoot: summary.cwd }
-  const child = relative(summary.cwd, resolve(summary.cwd, diff.path))
+  const child = relative(summary.cwd, resolve(summary.cwd, path))
   if (!child || child === '..' || child.startsWith(`..${sep}`) || isAbsolute(child)) return []
   const root = ctx.fs.processPath(await ctx.fs.resolve(summary.cwd, { signal }))
-  const stat = await ctx.workspaceFiles.stat(scope, diff.path, signal)
+  const stat = await ctx.workspaceFiles.stat(scope, path, signal)
   if (!allowed() || stat.absolutePath !== resolve(root, child)) return []
   const file = await ctx.workspaceFiles.readBytes(scope, stat.absolutePath, {}, signal)
   if (!allowed() || !file.eof || file.absolutePath !== stat.absolutePath || file.version !== stat.version) return []
   if (file.data.includes(0)) return []
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.data)
+  if (hashes) {
+    const lines = text.split('\n')
+    for (const [line, expected] of hashes) {
+      const value = lines[line - 1]
+      if (value !== undefined && createHash('sha256').update(JSON.stringify([path, line, value])).digest('base64url') === expected) {
+        additions.set(line, value)
+      }
+    }
+  }
   const candidates = new Map<string, number>()
   for (const [line, value] of additions) {
     if (value.trim() && !value.includes('\uFFFD')) candidates.set(value, candidates.has(value) ? 0 : line)
   }
-  for (const hunk of diff.hunks) {
+  for (const hunk of diff?.hunks ?? []) {
     for (const row of hunk.lines) if (row.startsWith(' ')) candidates.delete(row.slice(1))
   }
   const matches = new Set<number>()
@@ -225,8 +272,9 @@ async function handleChangesDiff(ctx: Context, request: Request): Promise<Respon
   const { id, seq, index } = coordinates
   try {
     const diff = await ctx.workspaceChanges.diff(id, seq, index, request.signal)
-    if (diff === undefined) return new Response('Change comparison unavailable.', { status: 404 })
-    const result = new URL(request.url).searchParams.get('lines') === '1'
+    const lines = new URL(request.url).searchParams.get('lines') === '1'
+    if (diff === undefined && !lines) return new Response('Change comparison unavailable.', { status: 404 })
+    const result = lines
       ? await matchingLines(ctx, id, seq, index, diff, request.signal) : diff
     return Response.json(result, { headers: { 'cache-control': 'no-store' } })
   } catch (error: unknown) {
@@ -320,11 +368,15 @@ async function handleChangesOpen(ctx: Context, request: Request): Promise<Respon
   try {
     request.signal.throwIfAborted()
     if (action !== 'check' && !ctx.desktopFiles.hostDesktop().available) return new Response('Host desktop unavailable.', { status: 409 })
-    const changes = ctx.workspaceChanges.summary(id, seq)
+    const live = ctx.workspaceChanges.summary(id, seq)
+    const changes = live ?? (action === 'check' ? (await recordedChanges(ctx, id, seq, request.signal))?.summary : undefined)
     if (changes === undefined) return new Response('Change summary unavailable.', { status: 404 })
     const workspaceRoot = changes.cwd
     const file = changes.files[index]
     if (file === undefined) return new Response('Changed file not found in this summary.', { status: 404 })
+    if (!live && (!isAbsolute(workspaceRoot) || !idleInDirectory(ctx, id, workspaceRoot))) {
+      return new Response('Review is read-only.', { status: 409 })
+    }
     const { absolutePath: path } = await ctx.workspaceFiles.stat({ sessionId: id, workspaceRoot }, file.path, request.signal)
     const root = ctx.fs.processPath(await ctx.fs.resolve(workspaceRoot, { signal: request.signal }))
     const child = relative(root, path)

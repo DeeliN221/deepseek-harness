@@ -1,5 +1,6 @@
 /** Per-Session turn recorder: tool-call windows, captures around file-tool edits, the changed-file record,
  * and the records kept until disposal. */
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
@@ -823,6 +824,45 @@ export class TurnRecorder {
     }
   }
 
+  /** Retain only unique, nonblank additions from complete comparisons inside the turn directory. */
+  private async additions(kept: Listed[], cwd: string, signal: AbortSignal): Promise<[number, number, string][]> {
+    const rows: [number, number, string][] = []
+    // Even with long decimal positions the evidence stays under 64 KiB per announcement.
+    const limit = 768
+    for (const [index, { file, sources, revert }] of kept.entries()) {
+      if (rows.length === limit) break
+      if (!file.added || file.added > limit - rows.length || sources.refusal !== undefined || !isInside(cwd, revert.current)) continue
+      try {
+        const [before, after] = await Promise.all([this.readSide(sources.before, signal), this.readSide(sources.after, signal)])
+        if (before === OVERSIZED || after === OVERSIZED || after === null || after.includes('\0')) continue
+        const { hunks, coarse, added } = compareText(before, after, this.env.diffTimeoutMs)
+        if (coarse || added > limit - rows.length) continue
+        const unique = new Set<string>()
+        const duplicates = new Set<string>()
+        for (const text of after.split('\n')) {
+          if (unique.has(text)) duplicates.add(text)
+          unique.add(text)
+        }
+        for (const hunk of hunks) {
+          let line = hunk.newStart
+          for (const row of hunk.lines) {
+            if (row.startsWith('-')) continue
+            const text = row.slice(1)
+            if (row.startsWith('+') && text.trim() && !text.includes('\uFFFD') && !duplicates.has(text)) {
+              const digest = createHash('sha256').update(JSON.stringify([file.path, line, text])).digest('base64url')
+              rows.push([index, line, digest])
+            }
+            line++
+          }
+        }
+      } catch (error: unknown) {
+        signal.throwIfAborted()
+        this.warnUnlessDisposed(error)
+      }
+    }
+    return rows
+  }
+
   private async record(state: TurnState, signal: AbortSignal): Promise<void> {
     const { paths } = state
     const repository = state.repository
@@ -905,7 +945,11 @@ export class TurnRecorder {
     // The event carries the summary, minus snapshot ids that address this Session's temporary directory: readers
     // rebuild the card from the log, so it outlives this Host process.
     const { snapshot: _snapshot, ...durable } = summary
-    const event = this.session.append('workspace/changes', { turn: state.turn, summary: durable })
+    const additions = await this.additions(kept, state.cwd, signal)
+    signal.throwIfAborted()
+    const event = this.session.append('workspace/changes', {
+      turn: state.turn, summary: durable, ...additions.length ? { additions } : {},
+    })
     this.records.set(event.seq, {
       summary,
       sources: kept.map(entry => entry.sources),

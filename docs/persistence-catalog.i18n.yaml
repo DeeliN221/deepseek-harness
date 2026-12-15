@@ -9,8 +9,8 @@
   en: 1387c4505dde2faf
   zh: 48570fa1c13d6910
 /session-persistence-event-catalog/persistence-type-fingerprints:
-  en: 08d0b3898cf0361f
-  zh: 98d620778c8931bd
+  en: 55349e9b88fb1f10
+  zh: 00b13ce4078d764e
 /session-persistence-event-catalog/event-envelope:
   en: dca22aee6198fb9f
   zh: af68e3e4c44ee5c7
@@ -1593,11 +1593,11 @@
   en: bd38cf0bc0767627
   zh: 042e1b74084e9c39
 /session-persistence-event-catalog/resolved-persistence-types/workspacechangedfile~2:
-  en: 76849cdf3f23e89e
-  zh: c8f6103935896bf7
+  en: c887855f1853698e
+  zh: 2505346e13cc5319
 /session-persistence-event-catalog/resolved-persistence-types/workspacechangesevent:
-  en: cc57d34214bceff2
-  zh: 95b85e63922a2b75
+  en: 66f3552c9b91fc25
+  zh: 3c1ab1b0f510219f
 /session-persistence-event-catalog/resolved-persistence-types/workspacechangessummary:
   en: 898af1c2f2b362d8
   zh: bdb165baacbd3e91
@@ -1635,8 +1635,14 @@
   en: 399ef28f15cf04c1
   zh: b5a628ec61a2184a
 /session-persistence-event-catalog/resolved-persistence-types/tuple-1-positions~3:
-  en: d4d63e6e0832fd5b
-  zh: 3af90f9fc14f48da
+  en: a8b1e52b36fa9760
+  zh: 2970b912b6e2f5d2
+/session-persistence-event-catalog/resolved-persistence-types/tuple-3-positions:
+  en: 52b8aad349aeba37
+  zh: f07eeecfe288714f
+/session-persistence-event-catalog/resolved-persistence-types/tuple-3-positions~2:
+  en: 6921a9596fa8b1d0
+  zh: dd876272602dbdc8
 /session-persistence-event-catalog/resolved-persistence-types/union-2-variants:
   en: f692844b29923b2e
   zh: 72f12bca08d63267
@@ -2661,11 +2667,11 @@
   en: 2e6cf09f610e542a
   zh: 216cdcd9d5f16378
 /session-persistence-event-catalog/resolved-persistence-types/type-workspace-root-change:
-  en: 0eb056bcc1c4e8d4
-  zh: efba6dee56408e5f
+  en: 1779ccc21d6f9cc8
+  zh: 9615748257cd91df
 /session-persistence-event-catalog/resolved-persistence-types/type-workspace-changes:
-  en: 308ddcfd681ab8ef
-  zh: f202ef9caae4cbca
+  en: 8aba2122c7e68e27
+  zh: 296be5ada50b7374
 /session-persistence-event-catalog/resolved-persistence-types/section:
   en: b73ac96bf7914e40
   zh: bf5e6f38e031c8cc

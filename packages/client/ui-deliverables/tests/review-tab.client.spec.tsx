@@ -383,6 +383,19 @@ describe('ReviewTab', () => {
     expect(view.getByText('Workspace Review · turn 2')).toBeTruthy()
   })
 
+  it('checks retained line numbers after the original comparison expires', async () => {
+    const summaries = new ChangesSummaryStore()
+    summaries.state.set({ [SUMMARY_URL]: { ...summary, recordedLines: [[2, 3, 11], [], []] } })
+    const diffs = new ChangesDiffStore()
+    diffs.state.set({ [changesDiffUrl(SESSION, 5, 0)]: 'missing' })
+    const { view } = mount({ summaries, diffs })
+    fireEvent.click(view.container.querySelector('summary')!)
+    const check = view.getByRole('button', { name: en['review.checkLines'] })
+    await act(async () => { fireEvent.click(check) })
+    expect(view.getByText('Matched at last check · 2–3')).toBeTruthy()
+    expect(view.getByText('Recorded lines of uncertain origin · 11')).toBeTruthy()
+  })
+
   it('checks recorded additions on demand and clears the result on failure or file switch', async () => {
     const summaries = new ChangesSummaryStore()
     summaries.state.set({ [SUMMARY_URL]: summary })
