@@ -14,7 +14,7 @@ import {
   fixtureUserPrompts, launchWebScaffold, recordFixture, watchConsole,
   webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { connectFreshWorkspaceZh, ZH_BROWSER_LOCALE } from './support.ts'
+import { connectFreshWorkspaceZh, showSessionPanel, ZH_BROWSER_LOCALE } from './support.ts'
 
 const DIR = fileURLToPath(new URL('../../../snapshots/web/present-svg', import.meta.url))
 const FIXTURE = join(DIR, 'session.v3.jsonl')
@@ -167,7 +167,7 @@ describe('web e2e: requested SVG is explicitly delivered', () => {
     const card = page.locator('[data-presented-file]').filter({ hasText: FILE })
     await card.waitFor({ state: 'visible' })
     expect(await card.count()).toBe(1)
-    expect(await page.getByText('产物', { exact: true }).count()).toBe(0)
+    expect(await page.locator('[data-chat-flow]').getByText('产物', { exact: true }).count()).toBe(0)
     // The scaffold workspace is not a git repository; the write call supplies its single changed file.
     const changes = page.locator('[data-changed-files]')
     // Changed-file cards wait for a separate summary request after the presentation events arrive.
@@ -222,6 +222,15 @@ describe('web e2e: requested SVG is explicitly delivered', () => {
     const review = page.locator('[data-changes-review]')
     await review.waitFor({ state: 'visible' })
     expect(await review.getByRole('button', { name: '选择要查看的文件' }).innerText()).toContain(FILE)
+    expect(tripwire.pageErrors).toEqual([])
+  })
+
+  it('opens the delivered SVG from the session panel after reload', async () => {
+    await page.reload({ waitUntil: 'load' })
+    await page.locator('[data-presented-file]').waitFor()
+    const files = (await showSessionPanel(page)).locator('[data-turn-files]')
+    await files.getByText(FILE, { exact: true }).click()
+    await page.locator('[data-document-preview]').getByRole('img', { name: new RegExp(FILE, 'u') }).waitFor()
     expect(tripwire.pageErrors).toEqual([])
   })
 })

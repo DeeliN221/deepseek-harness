@@ -229,7 +229,7 @@ function useSectionReorder(moveSection: (id: string, target: string, placement: 
  * @returns the dock probe and, unless hidden, the panel.
  */
 export function SessionPanel({
-  sessionId, useVisibility, useSections, useProbes, useActivityItems, watchActivityItems,
+  sessionId, turnFiles, useVisibility, useSections, useProbes, useActivityItems, watchActivityItems,
   createProbeRef, closeOverlay, moveSection, renderSlot, useContextMenu, useMediaQuery, t,
 }: SessionPanelProps): ReactNode {
   const probe = useId()
@@ -266,8 +266,8 @@ export function SessionPanel({
   const rendered = presentation === 'hidden' && motion.leaving !== undefined ? motion.leaving : presentation
   const owner = useMemo((): SessionPanelSectionOwnerProps | undefined => rendered === 'hidden'
     ? undefined
-    : { presentation: rendered, dismissOverlay },
-  [rendered, dismissOverlay])
+    : { presentation: rendered, dismissOverlay, turnFiles },
+  [rendered, dismissOverlay, turnFiles])
   useEffect(() => watchActivityItems(sessionId), [sessionId, watchActivityItems])
   useOverlayDismissal(panel, presentation === 'overlay', toggleElementId(sessionId), dismissOverlay)
   const focus = useFocusReturn(presentation === 'hidden', toggleElementId(sessionId))

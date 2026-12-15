@@ -11,7 +11,7 @@
 
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import { type SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
@@ -87,7 +87,7 @@ describe('turn outline projection unit', () => {
     const { ctx, session } = await harness(true)
     expect(outlineOf(ctx, session)).toEqual([])
     expect(checkpointRowsOf(ctx, session).turnOutline)
-      .toEqual({ ver: 2, seq: -1, val: { turns: [], draft: '' } })
+      .toEqual({ ver: 3, seq: -1, val: { turns: [], draft: '' } })
   })
 
   it('folds each turn with its boundary seq, first prompt, and turn-end response', async () => {
@@ -184,6 +184,72 @@ describe('turn outline projection unit', () => {
     expect(changes.at(-1)?.last?.response).toBe('draft two')
   })
 
+  it('settles presentations and final links together across live, cached and full replay', async () => {
+    const { ctx, session } = await harness(true)
+    const changes: SessionSeq[] = []
+    ctx.sessionProjections.onChanged((_session, key, _value, seq) => {
+      if (key === 'turnOutline') changes.push(seq)
+    })
+    const start = session.append('turn/start', { turn: 1 }).seq
+    const prefix = 'x'.repeat(200)
+    appendAssistant(session, 1, 1, `${prefix}[draft](/old.txt)`)
+    session.append('deliverables/presented', {
+      turn: 1, callId: ToolCallId('report'), files: [{ path: '/report.pdf' }, { path: 'relative.txt' }],
+    })
+    appendAssistant(session, 1, 2, [
+      `${prefix}[report](/report.pdf) ![chart](</my chart.png>) [code](/src/main.ts#L1-L2)`,
+      '[remote](https://example.com/a.pdf) [cdn](//example.com/b.pdf) `[sample](/sample.txt)`',
+      '```md', '[sample](/code.txt)', '```', '    [sample](/indented.txt)',
+      '~~~', '[sample](/tilde.txt)', '~~~', '[windows](<C:\\docs\\file.md>)',
+    ].join('\n'))
+    expect(outlineOf(ctx, session)[0]?.files).toBeUndefined()
+    const row = checkpointRowsOf(ctx, session).turnOutline!
+    const end = endTurn(session, 1)
+    expect(changes).toEqual([start, end])
+    expect(outlineOf(ctx, session)[0]?.files).toEqual(['/report.pdf', '/my chart.png', '/src/main.ts', 'C:\\docs\\file.md'])
+    const log = logOf(session)
+    const live = checkpointRowsOf(ctx, session).turnOutline
+    for (const rows of [{}, { turnOutline: row }, { turnOutline: { ...row, ver: 2, val: { turns: [], draft: '' } } },
+      { turnOutline: { ...row, val: { turns: [], draft: '', presented: ['relative.md'] } } }]) {
+      const restored = restoreCheckpoint(ctx, rows, log)
+      expect(restored.snapshot.error).toBeUndefined()
+      expect(restored.checkpoint.turnOutline).toEqual(live)
+    }
+  })
+
+  it('retains presentations without text and drops incomplete or tool-call answers', async () => {
+    const { ctx, session } = await harness(true)
+    session.append('turn/start', { turn: 1 })
+    session.append('deliverables/presented', { turn: 1, callId: ToolCallId('p'), files: [{ path: '/a' }] })
+    endTurn(session, 1)
+    session.append('turn/start', { turn: 2 })
+    appendAssistant(session, 2, 1, '[partial](/partial)')
+    session.append('turn/end', { turn: 2, reason: { kind: 'blocked' } })
+    session.append('turn/start', { turn: 3 })
+    appendAssistant(session, 3, 1, '[old](/old)')
+    session.append('assistant/message', {
+      turn: 3, step: 2, stream: [], message: createAssistantMessage({
+        content: [{ type: 'text', text: '[draft](/draft)' }, { type: 'tool-call', id: ToolCallId('t'), name: 'read', arguments: '{}' }],
+        source: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+      }),
+    }, { surfaceOp: 'append' })
+    endTurn(session, 3)
+    expect(outlineOf(ctx, session).map(entry => entry.files)).toEqual([['/a'], undefined, undefined])
+  })
+
+  it('skips oversized paths, caps unique files and bounds the answer scan', async () => {
+    const { ctx, session } = await harness(true)
+    session.append('turn/start', { turn: 1 })
+    const full = `/${'文'.repeat(1023)}`
+    const paths = Array.from({ length: 9 }, (_, index) => `/file-${String(index)}`)
+    appendAssistant(session, 1, 1, [full + 'x', full, full, ...paths].map(path => `[file](${path})`).join(' '))
+    endTurn(session, 1)
+    session.append('turn/start', { turn: 2 })
+    appendAssistant(session, 2, 1, `${'x'.repeat(65_536)}[later](/later)`)
+    endTurn(session, 2)
+    expect(outlineOf(ctx, session).map(entry => entry.files)).toEqual([[full, ...paths.slice(0, 7)], undefined])
+  })
+
   it('keeps quiet on a draftless turn end and an empty in-turn prompt', async () => {
     const { ctx, session } = await harness(true)
     session.append('turn/start', { turn: 1 })
@@ -197,6 +263,7 @@ describe('turn outline projection unit', () => {
     const def = turnOutlineProjectionDefinition
     const assistant = (blocks: readonly unknown[]): SessionEvent => ({
       type: 'assistant/message',
+      surfaceOp: 'append',
       seq: SessionSeq(9),
       time: 0,
       data: { message: { content: blocks } },

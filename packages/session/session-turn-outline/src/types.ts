@@ -22,6 +22,8 @@ export interface TurnOutlineEntry {
   readonly prompt: string
   /** Bounded final-response preview (up to three rail-card lines); `''` until the turn ends with assistant text. */
   readonly response: string
+  /** Up to eight distinct absolute paths from successful presentations and the final answer. */
+  readonly files?: readonly string[]
 }
 
 /**
@@ -36,6 +38,10 @@ export interface TurnOutlineState {
   readonly turns: readonly TurnOutlineEntry[]
   /** Newest text-bearing assistant preview of the open turn; `''` outside one. */
   readonly draft: string
+  /** Successful file presentations awaiting turn settlement. */
+  readonly presented?: readonly string[]
+  /** Local links from the latest visible assistant message. */
+  readonly linked?: readonly string[]
 }
 
 declare module '@deepseek-ai/dsh-session-projection/types' {

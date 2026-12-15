@@ -8,6 +8,7 @@
 
 import type {} from '@deepseek-ai/dsh-session-turn-outline/client'
 import { SessionSeq } from '@deepseek-ai/dsh-session/types'
+import type { TurnFileGroup } from '../contract/slots.ts'
 import type { TurnNavigationItem } from '../contract/snapshot.ts'
 
 /** One rail mark: a loaded Turn scrolls to its row; an unloaded one pages history through its seq first. */
@@ -48,6 +49,23 @@ function outlineEntry(value: unknown): { turn: number; seq: SessionSeq; prompt: 
 /** Wire outline entries, or none when the projection is absent or malformed. */
 function outlineEntries(outline: unknown): readonly unknown[] {
   return Array.isArray(outline) ? outline : EMPTY_ITEMS
+}
+
+/**
+ * Collect one group per turn with local file links.
+ * @param outline - wire value of the full turn outline.
+ * @returns newest groups first, skipping malformed paths and turns.
+ */
+export function turnFileGroups(outline: unknown): readonly TurnFileGroup[] {
+  const groups: TurnFileGroup[] = []
+  for (const raw of outlineEntries(outline)) {
+    if (typeof raw !== 'object' || raw === null || !('files' in raw) || !Array.isArray(raw.files)) continue
+    const entry = outlineEntry(raw)
+    if (!entry) continue
+    const files = raw.files.filter((path): path is string => typeof path === 'string' && /^(?:\/(?!\/)|[a-z]:[/\\])/i.test(path))
+    if (files.length) groups.push({ turn: entry.turn, prompt: entry.prompt, files })
+  }
+  return groups.reverse()
 }
 
 /**

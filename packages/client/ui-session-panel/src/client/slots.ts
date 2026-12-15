@@ -7,7 +7,7 @@ import type { RemoteHostFacts } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
+import type { ChatAsideOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { SessionPanelActivityItem, SessionPanelActivityItemStatus } from './activities.ts'
@@ -218,7 +218,7 @@ export type SessionPanelPresentation =
   | 'overlay'
 
 /** Values every custom section receives from the panel. */
-export interface SessionPanelSectionOwnerProps {
+export interface SessionPanelSectionOwnerProps extends ChatAsideOwnerProps {
   /** Current presentation; sections may lower their density in the overlay. */
   readonly presentation: SessionPanelPresentation
   /** Close the overlay, for example after a row opened another surface; no effect while docked. */
@@ -361,6 +361,9 @@ export type SessionPanelProps =
 export type EnvironmentSectionProps =
   PropsRuntime<'conversation.session.panel.section'>
   & PropsRenderSlots<'conversation.session.panel.environment.row'>
+
+/** Session files with localized section and action labels. */
+export type TurnFilesSectionProps = PropsRuntime<'conversation.session.panel.section'> & PropsLocale<typeof NS>
 
 /** Full props of the project row. */
 export type ProjectRowProps =

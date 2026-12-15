@@ -16,6 +16,7 @@ import type {} from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { SessionPanelActivityHub, type SessionPanelActivities } from './activities.ts'
+import { TurnFilesSection } from './TurnFilesSection.tsx'
 import { EnvironmentSection } from './EnvironmentSection.tsx'
 import { islandSource } from './island.ts'
 import { PanelDetails } from './PanelDetails.tsx'
@@ -133,6 +134,14 @@ export function apply(ctx: ClientContext): void {
       'conversation.session.panel.environment.row': { kind: 'list', scope: 'session' },
     },
   }, EnvironmentSection))
+
+  ctx.slots.inject('conversation.session.panel.section', () => ctx.slots.register({
+    name: 'conversation.session.panel.section',
+    id: 'turn-files',
+    order: 11,
+    label: () => t('section.files'),
+    locale: NS,
+  }, TurnFilesSection))
 
   ctx.slots.inject('conversation.session.panel.environment.row', () => ctx.slots.register({
     name: 'conversation.session.panel.environment.row',

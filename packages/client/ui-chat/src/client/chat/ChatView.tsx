@@ -18,7 +18,7 @@ import type { ChatSnapshot } from '../contract/snapshot.ts'
 import { markdownLabels } from '../markdown-labels.ts'
 import { TurnNavigator } from './TurnNavigator.tsx'
 import { ChatAside } from './ChatAside.tsx'
-import { mergeTurnRailItems } from './turn-rail-items.ts'
+import { mergeTurnRailItems, turnFileGroups } from './turn-rail-items.ts'
 import { useTextInteraction } from './text-interaction.ts'
 import { useChatScroll } from './use-chat-scroll.ts'
 import {
@@ -472,7 +472,20 @@ export function ChatView({
     loadedTurns: turnNavigationItems,
     transcriptView,
   })
-  const { listRef } = scroll
+  const { listRef, navigateToTurn } = scroll
+  const turnFiles = useMemo(() => {
+    if (inheritedFolded) return undefined
+    const groups = turnFileGroups(turnOutline)
+    if (!groups.length) return undefined
+    return {
+      groups,
+      open: requestOpenFile,
+      navigate(turn: number) {
+        const item = renderControlState.current.railItems.find(row => row.turn === turn)
+        if (item) navigateToTurn(item)
+      },
+    }
+  }, [inheritedFolded, turnOutline, requestOpenFile, navigateToTurn])
   const focusTranscript = useCallback(() => { listRef.current?.focus({ preventScroll: true }) }, [listRef])
   const returnToBottom = useCallback(() => {
     if (savedAnchor.current?.sessionId === sessionId) savedAnchor.current = { sessionId, key: null }
@@ -548,7 +561,7 @@ export function ChatView({
           t={t}
         />
       )}
-      <ChatAside renderSlot={renderSlot} />
+      <ChatAside renderSlot={renderSlot} turnFiles={turnFiles} />
       <div className={css.root} data-chat-following-tail={scroll.followingTail ? '' : undefined}
         data-conversation-overscroll="none" data-conversation-scroll-anchor={scroll.followingTail ? 'none' : undefined}>
         <div ref={listRef} className={css.scroll} tabIndex={-1}>

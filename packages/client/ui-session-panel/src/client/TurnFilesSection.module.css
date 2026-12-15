@@ -1,0 +1,25 @@
+.turn,
+.prompt,
+.directory {
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.turn {
+  flex: none;
+  font-weight: 500;
+}
+
+.directory {
+  max-width: 44%;
+  overflow: hidden;
+  direction: rtl;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  [data-turn-files] [data-session-panel-row] > button[data-row-part='body'] {
+    min-height: 40px;
+  }
+}

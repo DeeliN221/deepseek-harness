@@ -150,18 +150,19 @@ describe('ui-session-panel browser half', () => {
     const panel = faceOf(ctx, 'conversation.chat.aside', undefined) as SessionPanelInjected
     const roster = panel.hooks.sections
     const first = roster.getSnapshot()
-    expect(first).toEqual([{ id: 'environment', label: '环境', kind: 'slot' }])
+    expect(first).toEqual([{ id: 'environment', label: '环境', kind: 'slot' }, { id: 'turn-files', label: '产物', kind: 'slot' }])
     expect(roster.getSnapshot()).toBe(first)
     const listener = vi.fn()
     const off = roster.subscribe(listener)
     ctx.locale.setLocale('en')
     expect(listener).toHaveBeenCalled()
-    expect(roster.getSnapshot()).toEqual([{ id: 'environment', label: 'Environment', kind: 'slot' }])
+    expect(roster.getSnapshot()).toEqual([{ id: 'environment', label: 'Environment', kind: 'slot' }, { id: 'turn-files', label: 'Deliverables', kind: 'slot' }])
 
     const jobs = activityFixture('jobs', { order: 300, title: () => ctx.locale.getSnapshot().active === 'en' ? 'Jobs' : '后台任务' })
     const disposeJobs = ctx.sessionPanelActivities.register(jobs.activity)
     expect(roster.getSnapshot()).toEqual([
       { id: 'environment', label: 'Environment', kind: 'slot' },
+      { id: 'turn-files', label: 'Deliverables', kind: 'slot' },
       { id: 'jobs', label: 'Jobs', kind: 'activity' },
     ])
 
@@ -169,6 +170,7 @@ describe('ui-session-panel browser half', () => {
     const dispose = ctx.slots.register({ name: 'conversation.session.panel.section', id: 'untitled', order: 5 }, () => null)
     expect(roster.getSnapshot()).toEqual([
       { id: 'environment', label: 'Environment', kind: 'slot' },
+      { id: 'turn-files', label: 'Deliverables', kind: 'slot' },
       { id: 'jobs', label: 'Jobs', kind: 'activity' },
     ])
     roster.getSnapshot()
@@ -176,6 +178,7 @@ describe('ui-session-panel browser half', () => {
     ctx.locale.setLocale('zh')
     expect(roster.getSnapshot()).toEqual([
       { id: 'environment', label: '环境', kind: 'slot' },
+      { id: 'turn-files', label: '产物', kind: 'slot' },
       { id: 'jobs', label: '后台任务', kind: 'activity' },
     ])
     expect(error).toHaveBeenCalledTimes(1)
@@ -193,11 +196,11 @@ describe('ui-session-panel browser half', () => {
       ctx.sessionPanelActivities.register(activityFixture('subagents', { order: 200 }).activity),
       ctx.sessionPanelActivities.register(activityFixture('jobs', { order: 300 }).activity),
     ]
-    expect(ids()).toEqual(['environment', 'change-requests', 'subagents', 'jobs'])
+    expect(ids()).toEqual(['environment', 'turn-files', 'change-requests', 'subagents', 'jobs'])
     panel.moveSection('jobs', 'change-requests', 'before')
-    expect(ids()).toEqual(['environment', 'jobs', 'change-requests', 'subagents'])
+    expect(ids()).toEqual(['environment', 'turn-files', 'jobs', 'change-requests', 'subagents'])
     panel.moveSection('environment', 'subagents', 'after')
-    expect(ids()).toEqual(['environment', 'jobs', 'change-requests', 'subagents'])
+    expect(ids()).toEqual(['environment', 'turn-files', 'jobs', 'change-requests', 'subagents'])
     for (const dispose of disposers) dispose()
   })
 

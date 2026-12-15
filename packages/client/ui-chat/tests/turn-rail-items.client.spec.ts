@@ -1,12 +1,24 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it } from 'vitest'
-import { mergeTurnRailItems } from '../src/client/chat/turn-rail-items.ts'
+import { mergeTurnRailItems, turnFileGroups } from '../src/client/chat/turn-rail-items.ts'
 import type { TurnNavigationItem } from '../src/client/contract/snapshot.ts'
 
 function loadedItem(turn: number, prompt = `p${String(turn)}`, response = `r${String(turn)}`): TurnNavigationItem {
   return { turn, anchorKey: `anchor-${String(turn)}`, prompt, response }
 }
+
+it('lists files across the entire outline, newest first, without web links or broken anchors', () => {
+  expect(turnFileGroups([
+    { turn: 1, seq: 0, prompt: 'first', files: ['/a.pdf', 2, 'https://example.org'] },
+    { turn: 2, files: ['/b.pdf'] },
+    { turn: 3, seq: 7, files: ['//example.org/file'] },
+    { turn: 4, seq: 10, files: ['C:/report.xlsx'] },
+  ])).toEqual([
+    { turn: 4, prompt: '', files: ['C:/report.xlsx'] },
+    { turn: 1, prompt: 'first', files: ['/a.pdf'] },
+  ])
+})
 
 describe('mergeTurnRailItems', () => {
   it('returns a stable empty array when both sides are empty', () => {

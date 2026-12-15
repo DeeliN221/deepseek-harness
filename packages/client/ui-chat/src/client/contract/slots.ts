@@ -426,6 +426,22 @@ export type ChatViewSlotProps =
 export type MessageImagesProps =
   PropsRuntime<'conversation.chat.user.images' | 'conversation.chat.message.images'> & PropsRenderFactories
 
+/** Files from one completed turn, including turns outside the loaded transcript. */
+export interface TurnFileGroup {
+  readonly turn: number
+  readonly prompt: string
+  readonly files: readonly string[]
+}
+
+/** Session files and actions bound to this Chat view. */
+export interface ChatAsideOwnerProps {
+  readonly turnFiles?: {
+    readonly groups: readonly TurnFileGroup[]
+    readonly open: (path: string) => void
+    readonly navigate: (turn: number) => void
+  } | undefined
+}
+
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SessionStandardProps {
     /** Selector hook over the current Conversation binding's Chat target. */
@@ -471,7 +487,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      * custom property; its percentage resolves in the inline sizes of an
      * element whose containing block is the layer.
      */
-    'conversation.chat.aside': { kind: 'single'; scope: 'session' }
+    'conversation.chat.aside': { kind: 'single'; scope: 'session'; owner: ChatAsideOwnerProps }
 
     /** Ordered Chat rows and local echoes with viewport-bound visibility hooks. */
     'conversation.chat.flow': {

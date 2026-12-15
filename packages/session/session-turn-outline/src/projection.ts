@@ -21,7 +21,7 @@
 
 import { z } from 'zod'
 import type { ZodType } from 'zod'
-import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { isAppendSurfaceEvent, SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import type { TurnOutlineEntry, TurnOutlineState } from './types.ts'
 
@@ -58,11 +58,71 @@ function preview(content: MessageContent, limit: number): string {
   return unread ? `${normalized}…` : normalized
 }
 
+const FILE_LIMIT = 8
+const PATH_LIMIT = 1024
+const LINK_SCAN_LIMIT = 65_536
+
+function localPath(path: string): boolean {
+  return path.length <= PATH_LIMIT && /^(?:\/(?![\\/])|[A-Za-z]:[\\/]).+/.test(path)
+    && !/[\\/]$|\p{Cc}/u.test(path)
+}
+
+const pathsSchema = z.array(z.string().refine(localPath)).min(1).max(FILE_LIMIT).refine(paths => new Set(paths).size === paths.length)
+
+// The optional present plugin records successful calls, including nested calls.
+const deliverySchema = z.object({ turn: z.number(), files: z.array(z.object({ path: z.string() })) })
+
+function collectDelivery(state: TurnOutlineState, event: { type: string; data: unknown }): TurnOutlineState {
+  if (event.type !== 'deliverables/presented' || state.presented?.length === FILE_LIMIT) return state
+  const delivery = deliverySchema.safeParse(event.data)
+  if (!delivery.success || delivery.data.turn !== state.turns.at(-1)?.turn) return state
+  const paths = new Set(state.presented)
+  for (const { path } of delivery.data.files) {
+    if (localPath(path)) paths.add(path)
+    if (paths.size === FILE_LIMIT) break
+  }
+  return paths.size === (state.presented?.length ?? 0) ? state : { ...state, presented: [...paths] }
+}
+
+/** Read inline destinations outside code, bounding input independently of the shorter response preview. */
+function answerLinks(content: MessageContent): string[] {
+  let text = ''
+  for (const block of content) {
+    if (block.type === 'tool-call') return []
+    if (block.type === 'text' && text.length < LINK_SCAN_LIMIT) text += block.text.slice(0, LINK_SCAN_LIMIT - text.length)
+  }
+  if (!text.includes('](')) return []
+  const paths = new Set<string>()
+  let fence = ''
+  let inline = ''
+  for (const line of text.split(/\r?\n/)) {
+    if (fence !== '') {
+      if (line.trim().startsWith(fence) && /^ *(?:`+|~+)\s*$/.test(line)) fence = ''
+      continue
+    }
+    fence = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1] ?? ''
+    if (fence !== '' || /^(?: {4}|\t)/.test(line)) continue
+    for (const match of line.matchAll(/\\.|`+|\[[^\[\]\n]*\]\(\s*(?:<([^<>]+)>|([^()\s<>]+))\s*\)/g)) {
+      if (match[0].startsWith('`')) {
+        if (inline === '') inline = match[0]
+        else if (inline === match[0]) inline = ''
+        continue
+      }
+      if (inline !== '' || match[0].startsWith('\\')) continue
+      const path = (match[1] ?? match[2] ?? '').replace(/#L\d+(?:-L?\d+)?$/, '')
+      if (localPath(path)) paths.add(path)
+      if (paths.size === FILE_LIMIT) return [...paths]
+    }
+  }
+  return [...paths]
+}
+
 const turnOutlineEntriesSchema: ZodType<readonly TurnOutlineEntry[]> = z.array(z.object({
   turn: z.number().int().nonnegative(),
   seq: z.number().int().nonnegative().transform(SessionSeq),
   prompt: z.string().max(PROMPT_PREVIEW_LIMIT),
   response: z.string().max(RESPONSE_PREVIEW_LIMIT),
+  files: pathsSchema.exactOptional(),
 }).strict()).superRefine((turns, context) => {
   let previous = -1
   for (const entry of turns) {
@@ -77,6 +137,8 @@ const turnOutlineEntriesSchema: ZodType<readonly TurnOutlineEntry[]> = z.array(z
 const turnOutlineStateSchema: ZodType<TurnOutlineState> = z.object({
   turns: turnOutlineEntriesSchema,
   draft: z.string().max(RESPONSE_PREVIEW_LIMIT),
+  presented: pathsSchema.exactOptional(),
+  linked: pathsSchema.exactOptional(),
 }).strict()
 
 const EMPTY_OUTLINE: TurnOutlineState = { turns: [], draft: '' }
@@ -84,7 +146,7 @@ const EMPTY_OUTLINE: TurnOutlineState = { turns: [], draft: '' }
 /** The `turnOutline` unit registered on `ctx.sessionProjections` (exported for the unit spec). */
 export const turnOutlineProjectionDefinition = {
   key: 'turnOutline',
-  stateVersion: 2,
+  stateVersion: 3,
   stateSchema: turnOutlineStateSchema,
   init: () => EMPTY_OUTLINE,
   apply: (state, event) => {
@@ -112,22 +174,33 @@ export const turnOutlineProjectionDefinition = {
         if (last === undefined || last.prompt !== '') return state
         const prompt = preview(event.data.content, PROMPT_PREVIEW_LIMIT)
         if (prompt === '') return state
-        return { turns: [...state.turns.slice(0, -1), { ...last, prompt }], draft: state.draft }
+        return { ...state, turns: [...state.turns.slice(0, -1), { ...last, prompt }] }
       }
       case 'assistant/message': {
-        // Newest text-bearing message wins; the buffer commits at turn/end.
-        const draft = preview(event.data.message.content, RESPONSE_PREVIEW_LIMIT)
-        if (draft === '' || draft === state.draft) return state
-        return { turns: state.turns, draft }
+        if (!isAppendSurfaceEvent(event)) return state
+        const draft = preview(event.data.message.content, RESPONSE_PREVIEW_LIMIT) || state.draft
+        const linked = !event.data.interrupted && event.data.turn === state.turns.at(-1)?.turn
+          ? answerLinks(event.data.message.content) : []
+        if (draft === state.draft && linked.length === (state.linked?.length ?? 0)
+          && linked.every((path, index) => path === state.linked?.[index])) return state
+        const { linked: _previous, ...rest } = state
+        return linked.length === 0 ? { ...rest, draft } : { ...rest, draft, linked }
       }
       case 'turn/end': {
-        if (state.draft === '') return state
+        if (state.draft === '' && !state.presented && !state.linked) return state
         const last = state.turns.at(-1)
-        if (last === undefined || last.response === state.draft) return { turns: state.turns, draft: '' }
-        return { turns: [...state.turns.slice(0, -1), { ...last, response: state.draft }], draft: '' }
+        const cleared = { turns: state.turns, draft: '' }
+        if (last === undefined || last.turn !== event.data.turn) return cleared
+        const linked = event.data.reason.kind === 'completed' ? state.linked : undefined
+        const files = [...new Set([...(state.presented ?? []), ...(linked ?? [])])].slice(0, FILE_LIMIT)
+        const response = state.draft || last.response
+        if (last.response === response && files.length === (last.files?.length ?? 0)
+          && files.every((path, index) => path === last.files?.[index])) return cleared
+        const entry = { turn: last.turn, seq: last.seq, prompt: last.prompt, response }
+        return { turns: [...state.turns.slice(0, -1), files.length ? { ...entry, files } : entry], draft: '' }
       }
       default:
-        return state
+        return collectDelivery(state, event)
     }
   },
   wire: {

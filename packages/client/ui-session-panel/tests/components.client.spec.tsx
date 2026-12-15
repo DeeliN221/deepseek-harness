@@ -12,6 +12,7 @@ import { EnvironmentSection } from '../src/client/EnvironmentSection.tsx'
 import { PanelDetails, type PanelDetailsRenderProps } from '../src/client/PanelDetails.tsx'
 import { PanelFold } from '../src/client/PanelFold.tsx'
 import { ProjectRow } from '../src/client/ProjectRow.tsx'
+import { TurnFilesSection } from '../src/client/TurnFilesSection.tsx'
 import { SessionPanel } from '../src/client/SessionPanel.tsx'
 import panelStyles from '../src/client/SessionPanel.module.css'
 import { SessionPanelToggle } from '../src/client/SessionPanelToggle.tsx'
@@ -19,7 +20,7 @@ import type {
   EnvironmentSectionProps, ProjectRowProps, SessionPanelActivityItemActionsOwnerProps, SessionPanelActivityItemsBySession,
   SessionIsland, SessionIslandPart,
   SessionPanelDockable, SessionPanelProbes, SessionPanelProps, SessionPanelSection, SessionPanelSectionOwnerProps,
-  SessionPanelToggleProps, SessionPanelVisibility,
+  SessionPanelToggleProps, SessionPanelVisibility, TurnFilesSectionProps,
 } from '../src/client/slots.ts'
 import {
   ActivitySection, formatActivityDuration, formatActivityRelativeTime, formatActivityTokens,
@@ -259,6 +260,29 @@ describe('SessionPanelToggle', () => {
     expect(glyphs(button)).toEqual([])
     expect(glowing(button)).toBe(true)
   })
+})
+
+it('reveals older deliveries and distinguishes files with the same name', () => {
+  const open = vi.fn()
+  const navigate = vi.fn()
+  const dismissOverlay = vi.fn()
+  const groups = [4, 3, 2, 1].map(turn => ({
+    turn, prompt: `Question ${turn}`, files: turn === 4 ? ['/a/note.md', '/b/note.md'] : [`/${turn}.md`],
+  }))
+  const props = { sessionId: SID, presentation: 'overlay', dismissOverlay, t } as TurnFilesSectionProps
+  const { container, rerender } = render(<TurnFilesSection {...props} />)
+  expect(container.firstChild).toBeNull()
+  rerender(<TurnFilesSection {...props} turnFiles={{ groups, open, navigate }} />)
+  expect(screen.getByTitle('/b/note.md').textContent).toContain('/b/')
+  fireEvent.click(screen.getByTitle('/b/note.md'))
+  expect(open).toHaveBeenCalledWith('/b/note.md')
+  expect(screen.queryByTitle('/1.md')).toBeNull()
+  fireEvent.click(screen.getByText('展开'))
+  fireEvent.click(screen.getByTitle('Question 1'))
+  expect(navigate).toHaveBeenCalledWith(1)
+  expect(dismissOverlay).toHaveBeenCalledTimes(2)
+  fireEvent.click(screen.getByText('收起'))
+  expect(screen.queryByTitle('/1.md')).toBeNull()
 })
 
 describe('SessionPanel', () => {
