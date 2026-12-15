@@ -37,16 +37,19 @@ export function owningGroupKey(
 export type SessionPendingInteractionStatus = 'approval' | 'plan-review' | 'question'
 type SessionStatuses = SessionStatusSnapshot
 
+function hiddenFromSidebar(session: SessionSummary): boolean {
+  return session.origin === 'subagent' || session.origin === 'side'
+    || (session.origin === 'task' && session.parentId !== undefined)
+}
 /**
  * Resolve the browser row that represents the main view's Session.
  * @param list - sessions list snapshot; `mainView` retention marks the viewed Session.
- * @returns the viewed Session, or, for a subagent or side Session, the first ancestor of neither origin reached
- *   through `list`; a missing parent or a lineage cycle stops at the last such Session reached.
+ * @returns the nearest ordinary ancestor, stopping at missing parents or cycles.
  */
 export function currentRowSessionId(list: SessionListState): SessionId | undefined {
   let session = Object.values(list.byId).find(row => (row.retainedBy.mainView ?? 0) > 0)
   const seen = new Set<SessionId>()
-  while ((session?.origin === 'subagent' || session?.origin === 'side') && session.parentId !== undefined && !seen.has(session.id)) {
+  while (session !== undefined && hiddenFromSidebar(session) && session.parentId !== undefined && !seen.has(session.id)) {
     seen.add(session.id)
     const parent: SessionSummary | undefined = list.byId[session.parentId]
     if (parent === undefined) break
@@ -124,12 +127,6 @@ export interface SessionNode {
   updatedAt: number
   /** Workspace root the Session works in; absent when the Host reports none or an empty path. */
   cwd?: string
-  /**
-   * Spawned task Sessions listed under this row, in derivation order. Only an
-   * `origin: 'task'` Session whose parent is itself a row of the same group
-   * nests here; every other Session keeps its own top-level row.
-   */
-  children?: readonly SessionNode[]
   /** Model for a session segment, shown only within a switch chain. */
   relayModel?: string
   relay?: {
@@ -303,10 +300,8 @@ export type ArchivedFilter = 'default' | 'show' | 'only'
 
 /**
  * Ordinary sessions are visible; blank placeholders require selection, while
- * an explicit model-switch segment remains visible until archived. Subagent children use their parent header catalog, and side
- * conversations open from their source Session's right Sidebar; archived
- * sessions follow the archived filter, while their accounting slots remain
- * either way so unarchiving restores position.
+ * an explicit model-switch segment remains visible until archived. Hidden
+ * rows keep their ordering slots.
  */
 function sessionVisible(
   session: SessionSummary,
@@ -314,7 +309,7 @@ function sessionVisible(
   archived: ReadonlySet<SessionId>,
   archivedFilter: ArchivedFilter,
 ): boolean {
-  if (session.origin === 'subagent' || session.origin === 'side') return false
+  if (hiddenFromSidebar(session)) return false
   const isRelay = session.projectionValues?.sessionListMetadata?.relayFromSessionId !== undefined
   if (session.blank && session.id !== current && !isRelay) return false
   switch (archivedFilter) {
@@ -559,66 +554,7 @@ function groupModelSwitches(
 }
 
 /**
- * Attach spawned task Sessions under the row of the conversation that spawned
- * them, one level per lineage link.
- *
- * Only `origin: 'task'` Sessions nest, and only under a parent that this same
- * derivation rendered: a spawned Session whose source is filtered out, archived
- * away, or listed under another Workspace keeps its own top-level row, so a row
- * can never disappear into a source the reader cannot see. A parent row
- * aggregates its descendants' live attention (running, unread completion, and a
- * pending interaction) because a collapsed subtree would otherwise hide the fact
- * that one of its children needs the user.
- * @param nodes - top-level row candidates in derivation order.
- * @param summaries - Session metadata authority the origin and parent come from.
- * @returns the rows that remain top-level, with their descendants attached.
- */
-function nestTaskChildren(
-  nodes: readonly SessionNode[],
-  summaries: SessionListState['byId'],
-): SessionNode[] {
-  const owner = new Map<SessionId, SessionId>()
-  for (const node of nodes) {
-    owner.set(node.id, node.id)
-    for (const segment of node.relay?.segments ?? []) owner.set(segment.id, node.id)
-  }
-  const childrenByParent = new Map<SessionId, SessionNode[]>()
-  const roots: SessionNode[] = []
-  for (const node of nodes) {
-    const summary = summaries[node.id]
-    const parentId = summary?.origin === 'task' && summary.parentId !== undefined ? owner.get(summary.parentId) : undefined
-    if (parentId === undefined || parentId === node.id) {
-      roots.push(node)
-      continue
-    }
-    const siblings = childrenByParent.get(parentId)
-    if (siblings === undefined) childrenByParent.set(parentId, [node])
-    else siblings.push(node)
-  }
-  if (childrenByParent.size === 0) return roots
-  /** Attach one row's descendants bottom-up, aggregating their live attention. */
-  const attach = (node: SessionNode, seen: ReadonlySet<SessionId>): SessionNode => {
-    const children = childrenByParent.get(node.id)
-    if (children === undefined || seen.has(node.id)) return node
-    const nextSeen = new Set(seen).add(node.id)
-    const nested = children.map(child => attach(child, nextSeen))
-    const pending = node.pendingInteraction ?? nested.find(child => child.pendingInteraction !== undefined)?.pendingInteraction
-    return {
-      ...node,
-      children: nested,
-      running: node.running || nested.some(child => child.running),
-      completed: node.completed || nested.some(child => child.completed),
-      failed: node.failed || nested.some(child => child.failed),
-      ...(pending === undefined ? {} : { pendingInteraction: pending }),
-    }
-  }
-  return roots.map(node => attach(node, new Set()))
-}
-
-/**
- * Derive the workspace browser groups. Every visible Session starts as a
- * top-level row; spawned task Sessions then nest under the row of their source
- * (see {@link nestTaskChildren}).
+ * Derive the workspace browser groups with model-switch segments grouped by conversation.
  *
  * Every group shows, except that the archived-only filter drops groups
  * without visible members; sessions populate under expanded groups with
@@ -673,11 +609,8 @@ export function deriveGroups(
       expanded,
       containsCurrent: g.key === currentGroup,
       sessions: expanded
-        ? nestTaskChildren(
-          groupModelSwitches(sectionMembers(members, pinned, archived)
-            .map(session => sessionNode(session, list, statuses, pinned, archived)), list),
-          list.byId,
-        )
+        ? groupModelSwitches(sectionMembers(members, pinned, archived)
+          .map(session => sessionNode(session, list, statuses, pinned, archived)), list)
         : [],
     })
   }
@@ -720,6 +653,8 @@ export function visibleSessionIds(
  * @param sessionIds - complete account members in the selected order, including hidden archives.
  * @param rowState - registry-global pin and archive sets plus the archived filter.
  * @param statuses - unified UI status by Session.
+ * @param workspaces - membership used to filter hidden Workspaces.
+ * @param view - hidden Workspace ids and their visibility setting.
  * @returns flat rows in sectioned order with current status indicators.
  */
 export function deriveFlat(

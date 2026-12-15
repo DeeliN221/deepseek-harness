@@ -510,9 +510,8 @@ export function SearchResultItem({
  * @param props.onReveal - scroll the given row into view after search navigation, then acknowledge it.
  * @param props.drag - optional row-drag target wiring; blank rows, and rows whose access excludes
  * `workspace/insertSessionBefore`, cannot start a drag.
- * @param props.depth - lineage depth: 0 for a conversation the user started, one more for each
- * spawned task Session listed under it.
- * @param props.expandable - disclosure facts when spawned conversations are listed under this row.
+ * @param props.depth - indentation level for model-switch segments.
+ * @param props.expandable - disclosure state for model-switch segments.
  * @param props.onToggleChildren - toggle that disclosure; required alongside `expandable`.
  * @param props.home - host account home for POSIX hover-path abbreviation.
  * @param props.useSessionAccess - the browser root's Session access Hook; the title double-click
@@ -540,10 +539,8 @@ export function SessionNodeItem({
   onReveal?: ((node: SessionNode) => void) | undefined
   /** Present on reorderable-list rows so every row can remain a drop target. */
   drag?: RowDragProps | undefined
-  /** Lineage depth: 0 for a top-level row, one more per spawned level. */
   depth?: number
-  /** Disclosure of the spawned conversations listed under this row; absent on a leaf. */
-  expandable?: { readonly expanded: boolean; readonly count: number; readonly relay?: boolean } | undefined
+  expandable?: { readonly expanded: boolean; readonly count: number } | undefined
   /** Toggle {@link expandable} for one row; stable across renders. */
   onToggleChildren?: ((node: SessionNode) => void) | undefined
   /** Host account home; POSIX home-rooted hover paths display as `~`. */
@@ -652,17 +649,12 @@ export function SessionNodeItem({
           drag.drop(rowHalf(e))
         }}
     >
-      {/* A row that lists spawned conversations carries the disclosure before
-          its status cell, so the tree reads like the Workspace folders above
-          it: closed by default, one click reveals what the source spawned. */}
       {expandable !== undefined && (
         <button
           type="button"
-          className={css.taskToggle}
+          className={css.relayToggle}
           aria-expanded={expandable.expanded}
-          aria-label={t(expandable.relay
-            ? expandable.expanded ? 'session.relay.collapse' : 'session.relay.expand'
-            : expandable.expanded ? 'session.children.collapse' : 'session.children.expand')}
+          aria-label={t(expandable.expanded ? 'session.relay.collapse' : 'session.relay.expand')}
           onClick={(e) => { e.stopPropagation(); onToggleChildren?.(node) }}
         >
           <IconTriangleRightFillRegular className={clsx(css.arrow, expandable.expanded && css.arrowOpen)} />
@@ -693,8 +685,8 @@ export function SessionNodeItem({
         <span className={css.rowResting}>
           {expandable !== undefined && !expandable.expanded && (
             <span
-              className={css.taskChildCount}
-              title={t(expandable.relay ? 'session.relay.count' : 'session.children.count', { n: expandable.count })}
+              className={css.relayCount}
+              title={t('session.relay.count', { n: expandable.count })}
               aria-hidden="true"
             >
               {expandable.count}

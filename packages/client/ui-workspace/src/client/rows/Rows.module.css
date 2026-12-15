@@ -166,10 +166,7 @@
   transition: transform 150ms var(--ds-ease-in-out);
 }
 
-/* Disclosure of the spawned task conversations listed under a Session row.
-   It sits before the row's status cell and only exists on a row that has
-   children, so a leaf row keeps the plain 16px leading cell. */
-.taskToggle {
+.relayToggle {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -186,14 +183,12 @@
 }
 
 @media (hover: hover) {
-  .taskToggle:hover {
+  .relayToggle:hover {
     color: var(--dsw-alias-label-primary);
   }
 }
 
-/* Folded-child count: how many spawned conversations this row holds while the
-   disclosure is closed (touch devices never hover for the tooltip). */
-.taskChildCount {
+.relayCount {
   flex: none;
   min-width: 18px;
   height: 18px;

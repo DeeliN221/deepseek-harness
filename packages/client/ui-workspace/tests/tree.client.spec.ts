@@ -158,7 +158,7 @@ describe('relayChainIds', () => {
     }
     const rows = deriveGroups(sessions, [workspace('project', ['root', 'next', 'fix'])], noRows, new Map(), view(['project']))[0]!.sessions
     expect(rows.map(row => row.id)).toEqual(['root'])
-    expect(rows[0]?.children ?? []).toEqual([])
+    expect(rows[0]).not.toHaveProperty('children')
     expect(currentRowSessionId(withMain(sessions, child.id))).toBe(later.id)
   })
 
@@ -1103,47 +1103,20 @@ describe('spawned task conversations', () => {
     ...summary(id, updatedAt), origin: 'task', parentId: sid(parentId),
   })
 
-  it('nests a spawned Session under its source row and leaves other rows flat', () => {
-    const sessions = list(summary('source', 4), spawned('run-1', 'source', 3), spawned('run-2', 'source', 2), summary('other', 1))
-    const [group] = deriveGroups(sessions, [workspace('ws', ['source', 'run-1', 'run-2', 'other'])], noRows, noAttention, view(['ws']))
-    expect(group?.sessions.map(session => session.id)).toEqual(['source', 'other'])
-    expect(group?.sessions[0]?.children?.map(child => child.id)).toEqual(['run-1', 'run-2'])
-    expect(group?.sessions[1]?.children).toBeUndefined()
+  it('omits spawned runs from groups and flat lists while retaining standalone tasks', () => {
+    const sessions = list(summary('source', 4), spawned('run', 'source'), spawned('missing', 'absent'),
+      { ...summary('standalone', 2), origin: 'task' })
+    const groups = deriveGroups(sessions, [workspace('ws', ['source', 'standalone']), workspace('other', ['run', 'missing'])],
+      rowState({ pinned: ['run'] }), noAttention, view(['ws', 'other']))
+    expect(groups.map(group => group.sessionCount)).toEqual([2, 0])
+    expect(groups.flatMap(group => group.sessions.map(node => node.id))).toEqual(['source', 'standalone'])
+    expect(sessionMemberIds(sessions)).toEqual(['source', 'standalone'])
+    expect(visibleSessionIds(sessions, archived('run'), 'only')).toEqual([])
+    expect(searchResults(sessions, [], 'run', noArchive, 'show', noAttention, { items: [], hasMore: false }, 10).items).toEqual([])
   })
 
-  it('keeps a spawned Session top-level when its source is not a row of the same group', () => {
-    const sessions = list(summary('source', 2), spawned('run-1', 'source'))
-    const groups = deriveGroups(
-      sessions,
-      [workspace('ws', ['run-1']), workspace('other-ws', ['source'])],
-      noRows, noAttention, view(['ws', 'other-ws']),
-    )
-    expect(groups[0]?.sessions.map(session => session.id)).toEqual(['run-1'])
-    expect(groups[1]?.sessions.map(session => session.id)).toEqual(['source'])
-  })
-
-  it('nests a chain of spawned Sessions one level per lineage link', () => {
-    const sessions = list(summary('source', 3), spawned('child', 'source', 2), spawned('grandchild', 'child', 1))
-    const [group] = deriveGroups(sessions, [workspace('ws', ['source', 'child', 'grandchild'])], noRows, noAttention, view(['ws']))
-    expect(group?.sessions[0]?.children?.[0]?.children?.map(node => node.id)).toEqual(['grandchild'])
-  })
-
-  it('carries a child run state up to the folded source row', () => {
-    const sessions = list(summary('source', 2), spawned('run-1', 'source'))
-    const statuses: SessionStatusSnapshot = new Map([[sid('run-1'), status(undefined, { running: true })]])
-    const [group] = deriveGroups(sessions, [workspace('ws', ['source', 'run-1'])], noRows, statuses, view(['ws']))
-    expect(group?.sessions[0]?.running).toBe(true)
-    expect(group?.sessions[0]?.children?.[0]?.running).toBe(true)
-  })
-
-  it('keeps a viewed spawned Session as its own row instead of resolving to its source', () => {
-    const sessions = withMain(list(summary('source', 2), spawned('run-1', 'source')), sid('run-1'))
-    expect(currentRowSessionId(sessions)).toBe('run-1')
-  })
-
-  it('hides an archived spawned Session with the default filter', () => {
-    const sessions = list(summary('source', 2), spawned('run-1', 'source'))
-    const [group] = deriveGroups(sessions, [workspace('ws', ['source', 'run-1'])], rowState({ archived: ['run-1'] }), noAttention, view(['ws']))
-    expect(group?.sessions[0]?.children).toBeUndefined()
+  it('selects the source when a nested run opens from the board', () => {
+    const sessions = withMain(list(summary('source', 2), spawned('run', 'source'), spawned('nested', 'run')), sid('nested'))
+    expect(currentRowSessionId(sessions)).toBe('source')
   })
 })
