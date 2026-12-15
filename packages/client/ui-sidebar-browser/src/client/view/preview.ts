@@ -11,6 +11,16 @@ const paint = [
   'text-align', 'text-transform', 'white-space', 'padding', 'direction',
 ]
 
+/** The flat export cannot reproduce filters, masks or clipping applied to a whole subtree. */
+function hasPaintEffect(element: Element, style: CSSStyleDeclaration, view: Window): boolean {
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    const current = node === element ? style : view.getComputedStyle(node)
+    if ([current.filter, current.clipPath, current.maskImage, current.getPropertyValue('-webkit-mask-image')]
+      .some(value => value && value !== 'none')) return true
+  }
+  return false
+}
+
 /**
  * Capture visible text controls and their computed boxes for the export canvas. All other text,
  * attributes, pseudo-elements and replaced content stay in the frame.
@@ -49,7 +59,7 @@ export function previewSource(viewportId: string, selection?: { x: number; y: nu
         if (element.namespaceURI !== 'http://www.w3.org/1999/xhtml' || element.childElementCount || element.shadowRoot
           || element.closest('[hidden],[aria-hidden="true" i]') || element.checkVisibility?.({ opacityProperty: true }) === false
           || !element.textContent?.trim() || (security !== '' && security !== 'none')
-          || (style.filter && style.filter !== 'none') || (style.clipPath && style.clipPath !== 'none')
+          || hasPaintEffect(element, style, view)
           || style.transform !== 'none' || style.backgroundImage !== 'none'
           || page.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) !== element) continue
         for (const property of paint) box.style.setProperty(property, style.getPropertyValue(property))

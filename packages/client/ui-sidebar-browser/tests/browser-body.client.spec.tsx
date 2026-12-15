@@ -318,6 +318,13 @@ it('keeps duplicate buttons in place without serializing private values, editabl
     <button data-private>private-button</button><button>Same</button><div role="button">private-role</div><button hidden>private-hidden</button>
     <button>private-disc</button><button>private-square</button><button>private-circle</button><a href="/">Link</a>`
   const controls = Array.from(fixture.children)
+  for (const effect of ['filter:blur(8px)', 'mask-image:linear-gradient(transparent,transparent)', 'clip-path:circle(1px)']) {
+    const wrapper = document.createElement('div')
+    wrapper.style.cssText = effect
+    wrapper.innerHTML = '<div><button>private-obscured</button></div>'
+    fixture.append(wrapper)
+    controls.push(wrapper.querySelector('button')!)
+  }
   for (const [index, element] of controls.entries()) {
     vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, index * 40, 100, 30))
     element.setAttribute('style', 'transform:none;background-image:none;visibility:visible')
