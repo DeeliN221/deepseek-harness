@@ -80,6 +80,9 @@
     },
     {
       "path": "../ui-context-menu"
+    },
+    {
+      "path": "../../typert/protocol"
     }
   ]
 }

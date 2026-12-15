@@ -1,11 +1,28 @@
 /** Browser-local PDF marks in page-relative coordinates. */
 import { useCallback, useRef, useState, type PointerEvent, type ReactNode } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, IconCursorOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import css from './PdfBody.module.css'
 
 const tools = ['read', 'pen', 'line', 'highlight', 'ellipse'] as const
 type Tool = typeof tools[number]
+const paths = {
+  pen: 'M2 14l1-3.5 8.5-8.4a1.7 1.7 0 0 1 2.4 2.4L5.5 13zM10 3.6 12.4 6',
+  line: 'M2.5 13.5l11-11',
+  highlight: 'M4 8l6.5-6.5 4 4L8 12 4 8ZM5 9l-2 2 2 2 2-2M1.5 14.5h8',
+  ellipse: 'M14.5 8a6.5 5 0 1 1-13 0 6.5 5 0 1 1 13 0Z',
+  undo: 'M5.5 2.5 2 6l3.5 3.5M2 6h8a3.5 3.5 0 0 1 0 7H7',
+  redo: 'M10.5 2.5 14 6l-3.5 3.5M14 6H6a3.5 3.5 0 0 0 0 7h3',
+}
+
+function inkIcon(action: Tool | 'undo' | 'redo'): ReactNode {
+  if (action === 'read') return <IconCursorOutlineRegular />
+  return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path vectorEffect="non-scaling-stroke" d={paths[action]} />
+  </svg>
+}
+
 type Mark = { page: number; tool: Exclude<Tool, 'read'>; points: number[] }
 type History = { marks: Mark[]; redo: Mark[]; saved: string | null; temporary: boolean }
 
@@ -87,12 +104,16 @@ export function AnnotatedPdf({ id, t, children }: PropsLocale<'sidebarPdf'> & {
   const byPage = Map.groupBy(marks, mark => mark.page)
   return <div className={css.reader}>
     <div role="group" aria-label={t('annotations')} className={css.tools}>
-      {tools.map(item => <Button key={item} size="sm" variant={tool === item ? 'primary' : 'ghost'}
-        aria-pressed={tool === item} value={item} onClick={choose}>{t(item)}</Button>)}
-      <Button size="sm" variant="ghost" disabled={!last}
-        onClick={undo}>{t('undo')}</Button>
-      <Button size="sm" variant="ghost" disabled={!undone}
-        onClick={redoStroke}>{t('redo')}</Button>
+      {tools.map(item => <Tooltip key={item} label={t(item)} side="bottom" portal>
+        <Button size="sm" variant={tool === item ? 'primary' : 'ghost'} aria-label={t(item)}
+          aria-pressed={tool === item} value={item} onClick={choose} icon={inkIcon(item)} />
+      </Tooltip>)}
+      <Tooltip label={t('undo')} side="bottom" portal>
+        <Button size="sm" disabled={!last} aria-label={t('undo')} onClick={undo} icon={inkIcon('undo')} />
+      </Tooltip>
+      <Tooltip label={t('redo')} side="bottom" portal>
+        <Button size="sm" disabled={!undone} aria-label={t('redo')} onClick={redoStroke} icon={inkIcon('redo')} />
+      </Tooltip>
     </div>
     {(tool !== 'read' || (temporary && last)) && <div className={css.hint} role={temporary ? 'alert' : 'status'}>
       {t(temporary ? 'temporary' : 'local')}
@@ -147,7 +168,13 @@ function Ink({ page, tool, marks, commit }: { page: number; tool: Tool; marks: M
     }} onPointerMove={draw} onPointerCancel={cancel} onLostPointerCapture={cancel} onPointerUp={(event) => {
       if (active.current?.pointer !== event.pointerId) return
       draw(event)
-      if (active.current.mark.points.length >= 4) commit(active.current.mark)
+      const { mark } = active.current
+      if (mark.points.length >= 4) {
+        commit(mark)
+        if (mark.tool === 'line' || mark.tool === 'highlight') {
+          event.currentTarget.dispatchEvent(new CustomEvent('pdf-ink-selection', { bubbles: true, detail: mark.points }))
+        }
+      }
       cancel(event)
     }}>
     {marks.map(stroke)}{draft && stroke(draft, marks.length)}

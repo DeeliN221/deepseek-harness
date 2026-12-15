@@ -40,6 +40,7 @@ import { useTextEdit } from './edit.ts'
 import type { TextEditInjected } from './edit.ts'
 import { emptyFailureRecourse, failureLine, namesDirectory } from './failure-line.ts'
 import { LoadingIndicator } from './LoadingIndicator.tsx'
+import { SelectionChat, type AskSelection } from './SelectionChat.tsx'
 import { PreviewFrame } from './PreviewFrame.tsx'
 import { selectSessionDirectory } from '@deepseek-ai/dsh-api-session-controller/client/directories'
 import { hostFileOf } from './rpc.ts'
@@ -58,6 +59,8 @@ export type { LoadedPage } from './text/lines.ts'
 
 /** Private registration inputs; the framework binds each `hooks` source to its `use<Name>` hook. */
 export interface TextPreviewInjected extends TextInjected, TextEditInjected {
+  /** Ask about the excerpt independently of the main conversation. */
+  readonly askSelection: AskSelection
   readonly hooks: {
     /** The registered document renderers, bound to `useDocumentPreviews`. */
     readonly documentPreviews: ObservableSnapshot<readonly DocumentPreviewDefinition[]>
@@ -86,7 +89,7 @@ export type TextPreviewProps =
 export function TextPreview({
   useTabInfo, useResource, useStore, actions, loadPage, reloadPages,
   loadAll, reloadAll, prepareRenderer, useDocumentPreviews, renderSlot, renderFactorySlot, t,
-  addResource, setResources, useContextMenu, sessionId, readEdit, saveEdit, useDirectoryPreviews, useSessions,
+  addResource, setResources, useContextMenu, sessionId, askSelection, readEdit, saveEdit, useDirectoryPreviews, useSessions,
 }: TextPreviewProps): ReactNode {
   const { tab, panel } = useTabInfo()
   const { getTriggerProps } = useContextMenu()
@@ -662,6 +665,7 @@ export function TextPreview({
           </button>
         )}
       </div>
+      <SelectionChat key={`${sessionId}:${tab.contentId}`} container={bodyRef} askSelection={askSelection} t={t} />
     </PreviewFrame>
   )
 }

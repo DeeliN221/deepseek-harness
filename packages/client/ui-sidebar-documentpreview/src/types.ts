@@ -1,5 +1,20 @@
-/** Document preview configuration shared by the Host and Client faces; types only. */
+/** Document preview configuration and selection questions shared by Host and Client. */
 import type { Volatile } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-typert-protocol'
+
+/** One selection and up to six preceding exchanges from its temporary conversation. */
+export interface DocumentQuestion {
+  readonly selection: string
+  readonly question: string
+  readonly history: readonly { readonly question: string; readonly answer: string }[]
+}
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    /** The selected model could not provide a complete text answer. */
+    'document-preview/unavailable': {}
+  }
+}
 
 /** Retained PDF limits; pending conversions share cancellation by reader lifetime. */
 export interface OfficeLimits {

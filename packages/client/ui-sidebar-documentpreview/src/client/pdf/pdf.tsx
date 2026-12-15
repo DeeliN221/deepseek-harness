@@ -1,6 +1,6 @@
 /** PDF page presentation; binary content and tab information come from the document owner. */
 import { useCallback, useEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, IconRefreshOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { DocumentPreviewProps } from '../document/contract.ts'
@@ -88,7 +88,9 @@ export function PdfBody(props: PdfBodyProps & { readonly loading: ReactNode }): 
   if (load.kind === 'failed') {
     return <div className={css.status} role="alert">
       <span>{failureText(load.error, t)}</span>
-      <Button size="sm" onClick={retry}>{t('retry')}</Button>
+      <Tooltip label={t('retry')} portal>
+        <Button size="sm" onClick={retry} aria-label={t('retry')} icon={<IconRefreshOutlineRegular />} />
+      </Tooltip>
     </div>
   }
   const pages = (ink: (page: number) => ReactNode): ReactNode => <section className={css.body} data-pdf-preview>
@@ -200,7 +202,9 @@ function PdfPage({ ink, document, page, requested: initiallyRequested, onVisible
       : <div className={css.placeholder} />)}
     {failure !== undefined && <div className={css.status} role="alert">
       <span>{failureText(failure.error, t)}</span>
-      <Button size="sm" onClick={retry}>{t('retry')}</Button>
+      <Tooltip label={t('retry')} portal>
+        <Button size="sm" onClick={retry} aria-label={t('retry')} icon={<IconRefreshOutlineRegular />} />
+      </Tooltip>
     </div>}
     <div className={`${css.surface} ${zoomSurfaceClass}`} data-document-zoom-surface
       style={{ '--document-zoom-width': `${width ?? 0}px` } as CSSProperties}

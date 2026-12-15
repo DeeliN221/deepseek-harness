@@ -51,6 +51,8 @@ In a Markdown file preview, choose **Export PDF**, then **Save as PDF** in the p
 
 In a PDF preview, drag with **Pen** to write or draw freely. Drag **Ellipse** around text to circle it. **Line** and **Highlight** connect the start and end of a drag. Choose **Read** to select text or scroll by touch. The browser saves strokes in local storage under a hash of the resource address and PDF contents. Reopen the same address and version to see them. Undo all strokes or clear site data to delete them. Annotations stay on this device and leave the source file unchanged.
 
+Drag to select text or long-press on a touch screen, then choose **Ask about selection**. In a PDF you can also draw a line or highlight across selectable text. Review the excerpt before sending. Scanned pages without a text layer require OCR elsewhere. Closing the dialog cancels a pending answer and clears the temporary chat. PDF annotations remain on the device. Sending a question gives the current model the excerpt, the question and up to six recent exchanges from the dialog. The assistant has no tools or main conversation history. The preview does not append these exchanges to the Session.
+
 <a id="how-it-reads"></a>
 ## How it reads
 
@@ -144,11 +146,11 @@ Document path labels expose a file [context menu](../ui-context-menu/README.md),
 <a id="model-experience"></a>
 ## Model Experience
 
-None, as the preview is a browser-only viewer that registers no tool, prompt section, or session event.
+None, as the preview does not add content to the main conversation.
 
 #### KV Cache effect
 
-No direct effect; what the user reads here never enters a model request.
+Temporary requests have their own prompt and leave the main conversation prefix unchanged.
 
 ## Known Limitations and Deferred Work
 

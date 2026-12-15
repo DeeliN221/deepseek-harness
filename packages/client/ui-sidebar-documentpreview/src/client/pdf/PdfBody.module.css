@@ -166,6 +166,11 @@
   padding: 4px 8px;
 }
 
+.tools button {
+  width: 28px;
+  padding: 0;
+}
+
 @media (pointer: coarse) {
   .tools button { min-height: 44px; min-width: 44px; }
 }

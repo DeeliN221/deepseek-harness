@@ -124,7 +124,11 @@ describe('PDF body', () => {
       if (cancel) fireEvent.pointerCancel(svg, pen)
       fireEvent.pointerUp(svg, { ...pen, clientX: 90, clientY: endY })
     }
-    expect(screen.getByRole('group', { name: en.annotations }).textContent).toMatchInlineSnapshot('"ReadPenLineHighlightEllipseUndoRedo"')
+    const toolbar = screen.getByRole('group', { name: en.annotations })
+    expect(toolbar.textContent).toBe('')
+    expect([...toolbar.querySelectorAll('button')].map(button => button.getAttribute('aria-label')))
+      .toEqual([en.read, en.pen, en.line, en.highlight, en.ellipse, en.undo, en.redo])
+    expect(screen.getByRole('button', { name: en.read }).getAttribute('aria-pressed')).toBe('true')
     click(en.pen)
     drag(true)
     expect(paths()).toEqual([])

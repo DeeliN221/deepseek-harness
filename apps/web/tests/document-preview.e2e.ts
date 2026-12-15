@@ -14,7 +14,7 @@ import { excelDrawingFixture } from '../../../packages/client/ui-sidebar-documen
 import { xlsFixture } from '../../../packages/client/ui-sidebar-documentpreview/tests/xls-fixture.ts'
 import { pdfFixture, selectionPdfFixture } from '../../../packages/client/ui-sidebar-documentpreview/tests/pdf-fixture.ts'
 import { assertFixtureInventory, compareOrRefreshGolden, launchWebScaffold, seedSession, watchConsole, webSnapshotMode, type WebScaffold } from './scaffold.ts'
-import { openSettings, connectFreshWorkspace, connectFreshWorkspaceZh, newEnglishPage, saveFailureShot, scrollIntoView } from './support.ts'
+import { connectFreshWorkspace, connectFreshWorkspaceZh, newEnglishPage, saveFailureShot, scrollIntoView } from './support.ts'
 
 const FIXTURE = fileURLToPath(new URL('../../../snapshots/web/lifecycle-chrome/session.v3.jsonl', import.meta.url))
 const SNAPSHOT_DIR = fileURLToPath(new URL('../../../snapshots/web/document-preview', import.meta.url))
@@ -618,10 +618,10 @@ else process.exit(1);
     const settled = scaffold.whenTurnSettled()
     const input = page.locator('[data-composer-input]').first()
     await input.fill(PROMPT)
-    await input.press('Enter')
+    await page.getByRole('button', { name: 'Send message', exact: true }).click()
     const sessionId = await settled
     await page.getByText('LIGHTHOUSE', { exact: true }).waitFor({ timeout: 15_000 })
-    expect(await page.getByRole('tablist').count()).toBe(0)
+    expect(await page.locator('[data-rightbar-col]').getByRole('tablist').count()).toBe(0)
     const cwd = scaffold.ctx.agents.get(sessionId)?.session.header.cwd
     if (cwd === undefined) throw new Error('settled Session has no workspace cwd')
     if (outsideRoot === undefined) throw new Error('outside fixture directory is unavailable')
@@ -829,8 +829,9 @@ else process.exit(1);
       `- Local script: ${await basicHtml.locator('#local-result').innerText()}`,
       `- Network requests: ${previewNetworkRequests}`,
     ].join('\n'))
-    await openSettings(page, 'en')
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
     const settings = page.getByRole('dialog', { name: 'Settings' })
+    await settings.getByText('General', { exact: true }).click()
     await settings.getByRole('switch', { name: 'Show coding view' }).click()
     await expect.poll(() => settings.getByRole('switch', { name: 'Show coding view' }).getAttribute('aria-checked')).toBe('true')
     await successShot(page, 'developer-tools-setting')
@@ -951,6 +952,31 @@ else process.exit(1);
       await expect.poll(() => page.locator('body').getAttribute('data-ds-dark-theme')).toBe(colorScheme === 'dark' ? '' : null)
       await expectPdfPageSpacing(preview)
       await copyPdfText(page, preview, 'Selectable PDF text')
+      await page.getByRole('button', { name: 'Ask about selection' }).click()
+      const temporary = page.getByRole('dialog', { name: 'Temporary chat' })
+      await temporary.getByText('Selectable PDF text').waitFor({ state: 'visible' })
+      const viewport = page.viewportSize()
+      if (colorScheme === 'light') await page.setViewportSize({ width: 390, height: 844 })
+      expect(await temporary.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+      const original = scaffold.ctx.llm.prepareCall.bind(scaffold.ctx.llm)
+      const prepare = vi.spyOn(scaffold.ctx.llm, 'prepareCall').mockImplementationOnce(async (...args) => ({
+        ...await original(...args),
+        async *stream() {
+          yield { type: 'text-delta', index: 0, text: 'Only in the dialog' } as const
+          yield { type: 'finish', reason: { kind: 'stop' } } as const
+        },
+      }))
+      try {
+        await temporary.getByRole('textbox').fill('Explain this excerpt')
+        await temporary.getByRole('button', { name: 'Send', exact: true }).click()
+        await temporary.getByText('Only in the dialog').waitFor({ timeout: 5000 })
+      } finally {
+        prepare.mockRestore()
+      }
+      await temporary.getByRole('button', { name: 'Close and clear chat' }).click()
+      expect(await page.getByText('Only in the dialog').count()).toBe(0)
+      await temporary.waitFor({ state: 'hidden' })
+      if (viewport && colorScheme === 'light') await page.setViewportSize(viewport)
       await successShot(page, `pdf-spacing-${colorScheme}`)
     }
     expect(await body.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)

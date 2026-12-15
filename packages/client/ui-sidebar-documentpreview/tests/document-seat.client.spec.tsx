@@ -64,6 +64,7 @@ async function boot() {
     value: { absolutePath: '/host/notes', version: 'v1', bytes: 18, offset: range.offset ?? 1, text: range.offset === 3 ? 'third' : 'first\nsecond', lines: range.offset === 3 ? 1 : 2, eof: range.offset === 3 },
   }))
   const bytes = vi.fn(async () => byteResult(new TextEncoder().encode('all')))
+  vi.spyOn(rt.remote, '$mount').mockResolvedValue(async () => {})
   rt.remote.provideNamespaces({ workspaceFiles: { read, readBytes: bytes } })
   rt.ctx.effect(() => rt.ctx.resources.register({
     protocol: 'file',

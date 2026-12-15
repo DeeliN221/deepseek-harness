@@ -13,6 +13,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
+import documentPreviewRemote from '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/remote'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -95,9 +96,12 @@ export const inject = ['slots', 'locale', 'sidebarRightTabs', 'remote', 'remote.
 /**
  * Client plugin body: register the type, its dictionaries, its body, and its chip title.
  * @param ctx - client root context carrying the registry, slots, copy, and file readers.
+ * @returns resolves once the selection Remote and preview controls are registered.
  * @param config - Host-synced Office and Excel limits, read once here; an absent value uses the schema defaults.
  */
-export function apply(ctx: ClientContext, config: SyncedConfig<DocumentPreviewConfig>): void {
+export async function apply(ctx: ClientContext, config: SyncedConfig<DocumentPreviewConfig>): Promise<void> {
+  const unmount = await ctx.remote.$mount(documentPreviewRemote)
+  ctx.effect(() => unmount)
   const previews = new DocumentPreviewRegistry()
   const disposePreviews = ctx.reflect.provide('documentPreviews', previews)
   ctx.effect(() => disposePreviews)
@@ -127,6 +131,11 @@ export function apply(ctx: ClientContext, config: SyncedConfig<DocumentPreviewCo
       },
       inject: (sessionId, actions): TextPreviewInjected => ({
         ...face(sessionId, actions),
+        askSelection: (input, signal) => {
+          const service = ctx.get('remote.documentPreview') as typeof ctx.remote.documentPreview | undefined
+          if (!service) throw new Error('Document questions are unavailable.')
+          return service.askSelection(sessionId, input, signal)
+        },
         readEdit: (path, signal) => ctx.remote.workspaceFiles.ownerRead(path, signal),
         saveEdit: (path, value, signal) => ctx.remote.workspaceFiles.saveText(path, value, signal),
         hooks,
