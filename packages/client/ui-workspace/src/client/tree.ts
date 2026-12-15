@@ -6,7 +6,7 @@
 import {
   type SessionListState, type SessionSearchResultItem, type SessionSummary,
 } from '@deepseek-ai/dsh-api-session-controller/client'
-import { selectSessionDirectory } from '@deepseek-ai/dsh-api-session-controller/client/directories'
+import { selectChildSessionDetails, selectSessionDirectory } from '@deepseek-ai/dsh-api-session-controller/client/directories'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {
   SessionStatusSnapshot,
@@ -126,8 +126,9 @@ export interface SessionNode {
   cwd?: string
   /** Pending decisions across this row, its model segments and descendants. */
   pendingCount?: number
-  /** Directory of a catalog child, read from its own Session. */
-  childDirectory?: string
+  /** Latest model and recorded checkout for a nested conversation. */
+  childModel?: string
+  worktreeBranch?: string
   /** Task and subagent Sessions belonging to this conversation. */
   children?: readonly SessionNode[]
   /** Model for a session segment, shown only within a switch chain. */
@@ -496,6 +497,12 @@ function sessionNode(
   }
 }
 
+/** Add details only to visible children, using the Session that opens on click. */
+function childDetails(node: SessionNode, list: SessionListState): SessionNode {
+  const id = node.relay?.currentId ?? node.id
+  return { ...node, ...selectChildSessionDetails(list, id) }
+}
+
 /** Group explicit model-switch links within one visible Workspace section. */
 function groupModelSwitches(
   nodes: readonly SessionNode[], list: SessionListState, owners?: ReadonlyMap<SessionId, string>,
@@ -599,8 +606,9 @@ function nestTaskChildren(
       continue
     }
     const siblings = childrenByParent.get(parentId)
-    if (siblings === undefined) childrenByParent.set(parentId, [node])
-    else siblings.push(node)
+    const child = childDetails(node, list)
+    if (siblings === undefined) childrenByParent.set(parentId, [child])
+    else siblings.push(child)
   }
   const unpinned = new Set<SessionId>()
   for (const [parentId, rootId] of owner) {
@@ -614,10 +622,7 @@ function nestTaskChildren(
         || archived.has(entry.id) || seen.has(entry.id)) continue
       seen.add(entry.id)
       const row = sessionNode(child, list, statuses, unpinned, archived)
-      children.push({
-        ...row, title: entry.label || row.title || entry.id, blank: false,
-        ...(row.cwd === undefined ? {} : { childDirectory: row.cwd }),
-      })
+      children.push(childDetails({ ...row, title: entry.label?.trim() || row.title || entry.id, blank: false }, list))
     }
     if (children.length > 0) childrenByParent.set(rootId, children)
   }

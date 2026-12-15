@@ -13,7 +13,7 @@ import { useCallback, useEffect, useId, useRef, type CSSProperties, type MouseEv
 import clsx from 'clsx'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
-  HoverCard, IconArchiveOutlineRegular, MarqueeText,
+  HoverCard, IconArchiveOutlineRegular, IconBranchOutlineRegular, MarqueeText,
   IconFolderCloseRegular, IconFolderOpenRegular,
   IconNewChatOutlineRegular, IconPinFillRegular,
   IconTriangleRightFillRegular, IconUnarchiveOutlineRegular, relativeTime, StateDot, Tooltip, useHoverMarquee, useRowDragPreview,
@@ -558,6 +558,8 @@ export function SessionNodeItem({
   const { getTriggerProps } = useContextMenu()
   const row = node
   const title = titleOverride ?? displayTitle(node, t)
+  const model = node.childModel
+  const detailed = !!(model || node.worktreeBranch)
   const selected = node.id === currentId
   const statuses = sessionStatuses(node, t)
   const primaryStatus = statuses[0]
@@ -605,7 +607,8 @@ export function SessionNodeItem({
       data-row-key={rowKey ?? `session:${node.id}`}
       style={{ '--dsh-session-indent': `${depth * 12}px` } as CSSProperties}
       className={clsx(
-        css.sessionRow, selected && css.selected, menuOpen && css.menuOpen,
+        css.sessionRow, detailed && css.detailed, depth > 0 && !expandable && css.nestedLeaf,
+        selected && css.selected, menuOpen && css.menuOpen,
         row.archived && css.archived,
         drag?.marker === 'before' && css.dropBefore, drag?.marker === 'after' && css.dropAfter,
       )}
@@ -686,7 +689,18 @@ export function SessionNodeItem({
       >
         {title}
       </MarqueeText>
-      {modelLabel !== undefined && <span className={css.relayModel} title={modelLabel}>{modelLabel}</span>}
+      {detailed && (
+        <span className={css.details}>
+          {model && <span className={css.detailText} title={model}>{model}</span>}
+          {node.worktreeBranch && (
+            <span className={css.branch} title={t('session.worktree', { branch: node.worktreeBranch })}>
+              <IconBranchOutlineRegular size={13} />
+              <span className={css.detailText}>{node.worktreeBranch}</span>
+            </span>
+          )}
+        </span>
+      )}
+      {!detailed && modelLabel !== undefined && <span className={css.relayModel} title={modelLabel}>{modelLabel}</span>}
       {/* Blank rows have no first prompt, so neither trailing details nor
           actions for existing content are available. */}
       {!row.blank && (

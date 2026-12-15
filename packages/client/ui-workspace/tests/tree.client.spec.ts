@@ -161,7 +161,37 @@ describe('relayChainIds', () => {
     const rows = deriveGroups(sessions, [workspace('project', ['root', 'next'])], noRows, attention, view(['project']))[0]!.sessions
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ id: 'root', pendingCount: 1, pendingInteraction: 'question',
-      children: [{ id: 'check' }, { id: 'fix', childDirectory: '/project/fix' }] })
+      children: [{ id: 'check' }, { id: 'fix', cwd: '/project/fix' }] })
+  })
+
+  it('uses each child’s model and the closest recorded checkout that contains its directory', () => {
+    const root = { ...summary('root', 1), projectionValues: projectionValues({
+      forgeWorktree: { path: '/repo/fix', branch: 'fix/retry' },
+      modelSelection: { lastUsed: { model: 'parent' } },
+    }) }
+    const child = (id: string, cwd: string) => ({ ...summary(id, 2, cwd), origin: 'subagent' as const, parentId: root.id })
+    const first = { ...child('first', '/repo/fix/src'), projectionValues: projectionValues({
+      modelSelection: { next: { model: 'old' } },
+    }) }
+    const second = { ...child('second', '/repo/fix/jobs'), projectionValues: projectionValues({
+      modelSelection: { next: { model: 'provider/b' }, lastUsed: null },
+    }) }
+    const sessions = {
+      ...list(root, first, second, child('third', '/repo/fix-other')),
+      projectionsBySession: {
+        root: catalog('first', 'second', 'third'),
+        first: { ...catalog(), values: projectionValues({
+          modelSelection: { lastUsed: { model: 'a', displayName: 'Model A' }, next: { model: 'next' } },
+        }) },
+        second: { ...catalog(), values: projectionValues({
+          worktree: [{ worktree: { path: '/repo/fix/jobs', branch: 'jobs' }, owned: true }],
+        }) },
+      },
+    }
+    const rows = deriveGroups(sessions, [workspace('project', ['root'])], noRows, new Map(), view(['project']))[0]!.sessions
+    expect(rows[0]?.children?.map(row => [row.childModel, row.worktreeBranch])).toEqual([
+      ['Model A', 'fix/retry'], ['b', 'jobs'], [undefined, undefined],
+    ])
   })
 
   it('returns the root and every later segment whatever member is named', () => {

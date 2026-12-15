@@ -8,7 +8,7 @@
   background-clip: padding-box;
   box-sizing: border-box;
   padding: 0 8px;
-  padding-inline-start: calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset) + var(--dsh-workspace-indent, 0px) + var(--dsh-session-indent, 0px));
+  padding-inline-start: calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset) + var(--dsh-workspace-indent, 0px) + var(--dsh-session-indent, 0px) + var(--dsh-session-disclosure, 0px));
   cursor: pointer;
   -webkit-user-select: none;
   user-select: none;
@@ -166,9 +166,10 @@
   transition: transform 150ms var(--ds-ease-in-out);
 }
 
-/* Disclosure of the spawned task conversations listed under a Session row.
-   It sits before the row's status cell and only exists on a row that has
-   children, so a leaf row keeps the plain 16px leading cell. */
+/* Reserve the same disclosure space on nested leaves as on their parent. */
+.nestedLeaf {
+  --dsh-session-disclosure: 18px;
+}
 .taskToggle {
   flex: none;
   display: inline-flex;
@@ -246,6 +247,52 @@
    text, and returns it to the start in one step when the pointer leaves. */
 .sessionRow .title {
   flex: 1;
+}
+
+/* Keep the metadata under the title across both the resting and action strips. */
+.sessionRow.detailed {
+  display: grid;
+  grid-template-columns: auto 16px minmax(0, 1fr) auto auto;
+  grid-template-rows: 20px 16px;
+  align-content: center;
+  height: 44px;
+}
+
+.detailed .slot {
+  grid-column: 2;
+}
+
+.details {
+  grid-area: 2 / 3 / 3 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-inline-start: var(--dsh-sidebar-label-gap);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 16px;
+  min-width: 0;
+}
+
+.detailText + .branch {
+  max-width: 47%;
+}
+
+.branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.branch > svg {
+  flex: none;
+}
+
+.detailText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .relayModel {

@@ -666,13 +666,12 @@ function SessionTree({
         : undefined
       const children = node.children ?? []
       const expanded = taskExpanded.has(node.id)
-      const count = children.length + (node.relay?.segments.length ?? 0)
+      const count = children.length || (node.relay?.segments.length ?? 0)
       return (
         <Fragment key={node.id}>
           <ConversationRows
             node={node}
             currentId={current}
-            {...(node.childDirectory === undefined ? {} : { modelLabel: node.childDirectory })}
             now={now}
             onOpen={open}
             onRenameRequest={onSessionRenameRequest}
@@ -824,7 +823,7 @@ function ConversationRows({ revealId, onReveal, ...props }: Parameters<typeof Se
         {...(!expanded && model !== undefined ? { modelLabel: model } : {})}
         onOpen={openCurrent}
         onReveal={!expanded && belongs(revealId) && onReveal !== undefined ? revealCurrent : undefined}
-        expandable={expandable === undefined ? undefined : { ...expandable, relay: true }}
+        expandable={expandable === undefined ? undefined : { ...expandable, relay: !node.children?.length }}
       />
       {expanded && relay.segments.map(segment => (
         <SessionNodeItem
