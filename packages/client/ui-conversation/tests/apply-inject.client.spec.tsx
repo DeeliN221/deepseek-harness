@@ -325,11 +325,19 @@ describe('Conversation inject API', () => {
     const keyboard = b.composerApi(ROOT).keyboard!
     const open = vi.fn()
     let available = true
-    const unbind = keyboard.bindFilePicker({ open, available: () => available })
+    const attach = vi.fn(() => true)
+    const unbind = keyboard.bindFilePicker({ open, attach, available: () => available })
+    const input = b.runtime.ctx.conversation.input
+    const crop = new File(['png'], 'selection.png', { type: 'image/png' })
+    expect(input.attachImage('missing' as SessionId, crop)).toBe(false)
+    expect(input.attachImage(ROOT, crop)).toBe(true)
+    expect(attach).toHaveBeenCalledWith(crop)
     expect(file.available(target)).toBe(true)
     file.ui.run(target)
     expect(open).toHaveBeenCalledOnce()
     available = false
+    expect(input.attachImage(ROOT, crop)).toBe(false)
+    expect(attach).toHaveBeenCalledOnce()
     expect(file.available(target)).toBe(false)
     file.ui.run(target)
     expect(open).toHaveBeenCalledOnce()

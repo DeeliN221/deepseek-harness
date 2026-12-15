@@ -4,6 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import { BrowserBody, type BrowserBodyProps } from './view/BrowserBody.tsx'
@@ -87,8 +88,13 @@ export function apply(ctx: Context): void {
           existing.rebind(actions)
           return existing
         }
-        const controller = createBrowserControllers(actions, factory(sessionId), tabId =>
-          openTabs.getSnapshot().some(tab => tab.sessionId === sessionId && tab.tabId === tabId))
+        const isOpen = (tabId: Parameters<BrowserInjected['reload']>[0]): boolean =>
+          openTabs.getSnapshot().some(tab => tab.sessionId === sessionId && tab.tabId === tabId)
+        const controller = {
+          ...createBrowserControllers(actions, factory(sessionId), isOpen),
+          attachCrop: (tabId: Parameters<BrowserInjected['reload']>[0], file: File) =>
+            isOpen(tabId) && scope.get('conversation')?.input.attachImage(sessionId, file) === true,
+        }
         controllers.set(sessionId, controller)
         return controller
       },

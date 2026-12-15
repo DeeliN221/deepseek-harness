@@ -672,6 +672,7 @@ function SessionTree({
           <ConversationRows
             node={node}
             currentId={current}
+            {...(node.childDirectory === undefined ? {} : { modelLabel: node.childDirectory })}
             now={now}
             onOpen={open}
             onRenameRequest={onSessionRenameRequest}

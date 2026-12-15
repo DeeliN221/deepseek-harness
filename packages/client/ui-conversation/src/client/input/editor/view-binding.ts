@@ -35,7 +35,7 @@ interface DraftViewGate {
   running: boolean
   steeringAvailable: boolean
   busyEnter: BusyEnterBehavior
-  intakeFiles: (files: readonly File[], directories?: ReadonlySet<File>) => void
+  intakeFiles: (files: readonly File[], directories?: ReadonlySet<File>) => boolean | void
   uploadsPending: boolean
   /** Toast text explaining why pending uploads hold the send. */
   uploadsHeldText: string
@@ -110,12 +110,13 @@ export function installDraftWheel(scrollRef: RefObject<HTMLDivElement | null>): 
  */
 export function installDraftFilePicker(
   keyboard: ComposerKeyboard,
-  gate: RefObject<Pick<DraftViewGate, 'canAcceptDrop'>>,
+  gate: RefObject<Pick<DraftViewGate, 'canAcceptDrop' | 'intakeFiles'>>,
   fileInputRef: RefObject<HTMLInputElement | null>,
 ): () => void {
   return keyboard.bindFilePicker({
     available: () => gate.current.canAcceptDrop && fileInputRef.current !== null && !fileInputRef.current.disabled,
     open: () => { fileInputRef.current?.click() },
+    attach: file => gate.current.intakeFiles([file]) === true,
   })
 }
 

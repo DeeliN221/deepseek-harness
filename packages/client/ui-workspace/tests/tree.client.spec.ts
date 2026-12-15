@@ -148,6 +148,22 @@ describe('relayChainIds', () => {
     },
   })
 
+  it('keeps catalog children on one row across model switches and counts only pending decisions', () => {
+    const root = summary('root', 1)
+    const later = segment('next', 2, 'root')
+    const check = { ...summary('check', 3), origin: 'subagent' as const, parentId: root.id }
+    const fix = { ...summary('fix', 4, '/project/fix'), origin: 'subagent' as const, parentId: later.id }
+    const sessions = {
+      ...list(root, later, check, fix),
+      projectionsBySession: { root: catalog('check', 'fix'), next: catalog('fix', 'fix', 'missing') },
+    }
+    const attention = new Map([[fix.id, status({ kind: 'question', key: 'q', sessionId: fix.id } as SessionPendingInteraction)]])
+    const rows = deriveGroups(sessions, [workspace('project', ['root', 'next'])], noRows, attention, view(['project']))[0]!.sessions
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ id: 'root', pendingCount: 1, pendingInteraction: 'question',
+      children: [{ id: 'check' }, { id: 'fix', childDirectory: '/project/fix' }] })
+  })
+
   it('returns the root and every later segment whatever member is named', () => {
     const sessions = list(summary('root', 1), segment('acp', 2, 'root'), segment('native', 3, 'acp'))
     expect(relayChainIds(sessions, sid('root'))).toEqual(['root', 'acp', 'native'])

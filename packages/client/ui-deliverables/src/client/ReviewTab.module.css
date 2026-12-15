@@ -25,3 +25,6 @@
 .tool[aria-pressed='true'] .compareIcon { transform: rotate(90deg); }
 .tool:disabled { cursor: progress; }
 .tool[data-error] { color: var(--dsw-alias-state-error-primary); }
+.record { flex: none; max-height: 40%; overflow: auto; padding: 6px 12px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.record summary { cursor: pointer; }
+.record blockquote { margin: 6px 0; padding-inline-start: 8px; border-inline-start: 2px solid var(--dsw-alias-border-l2); white-space: pre-wrap; }

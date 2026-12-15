@@ -117,7 +117,7 @@ export interface ComposerKeyboard {
    * @param picker - availability query and native file-dialog opener.
    * @returns the unbind disposer.
    */
-  bindFilePicker(picker: { available(): boolean; open(): void }): () => void
+  bindFilePicker(picker: { available(): boolean; open(): void; attach?(file: File): boolean }): () => void
 }
 
 /** Half-open [start, end) range/selection in detect-projection coordinates. */

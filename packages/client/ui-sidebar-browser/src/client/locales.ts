@@ -1,5 +1,11 @@
 /** Locale-owned Browser tab copy. */
 export const zh = {
+  'crop': '裁剪截图',
+  'crop.pick': '选择本地截图，拖动框选控件',
+  'crop.review': '请确认选区内没有私人信息。',
+  'crop.error': '请检查图片和当前会话的附件权限。',
+  'crop.cancel': '取消',
+  'crop.add': '加入草稿',
   'type.label': '浏览器',
   'guide.title': '浏览器',
   'guide.description': '浏览网页',
@@ -33,6 +39,12 @@ export type SidebarBrowserKey = keyof typeof zh
 
 /** English dictionary with the same keys. */
 export const en = {
+  'crop': 'Crop screenshot',
+  'crop.pick': 'Choose a local screenshot and drag over the control',
+  'crop.review': 'Check the selection for private information.',
+  'crop.error': 'Check the image and this chat’s attachment permissions.',
+  'crop.cancel': 'Cancel',
+  'crop.add': 'Add to draft',
   'type.label': 'Browser',
   'guide.title': 'Browser',
   'guide.description': 'Browse web pages',
@@ -70,6 +82,12 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  'crop': 'スクリーンショットを切り抜く',
+  'crop.pick': '画像を選び、対象をドラッグで囲みます',
+  'crop.review': '個人情報が含まれていないか確認してください。',
+  'crop.error': '画像と添付権限を確認してください。',
+  'crop.cancel': 'キャンセル',
+  'crop.add': '下書きに追加',
   'type.label': 'ブラウザ',
   'guide.title': 'ブラウザ',
   'guide.description': 'Webページを閲覧',
@@ -100,6 +118,12 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  'crop': 'Recortar captura',
+  'crop.pick': 'Elige una captura local y arrastra para seleccionar',
+  'crop.review': 'Comprueba que no haya datos privados.',
+  'crop.error': 'Revisa la imagen y los permisos para adjuntar archivos.',
+  'crop.cancel': 'Cancelar',
+  'crop.add': 'Añadir al borrador',
   'type.label': 'Navegador',
   'guide.title': 'Navegador',
   'guide.description': 'Navegar por páginas web',
@@ -130,6 +154,12 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  'crop': 'Recadrer une capture',
+  'crop.pick': 'Choisissez une capture et faites glisser pour sélectionner',
+  'crop.review': 'Vérifiez l’absence de données privées.',
+  'crop.error': 'Vérifiez l’image et les droits de joindre un fichier.',
+  'crop.cancel': 'Annuler',
+  'crop.add': 'Ajouter au brouillon',
   'type.label': 'Navigateur',
   'guide.title': 'Navigateur',
   'guide.description': 'Parcourir les pages Web',
@@ -160,6 +190,12 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  'crop': 'Screenshot zuschneiden',
+  'crop.pick': 'Lokales Bild wählen und Bereich aufziehen',
+  'crop.review': 'Auswahl auf private Daten prüfen.',
+  'crop.error': 'Bild und Berechtigungen für Anhänge prüfen.',
+  'crop.cancel': 'Abbrechen',
+  'crop.add': 'Zum Entwurf hinzufügen',
   'type.label': 'Browser',
   'guide.title': 'Browser',
   'guide.description': 'Durchsuchen Sie Webseiten',
@@ -190,6 +226,12 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  'crop': 'Обрезать снимок',
+  'crop.pick': 'Выберите снимок и выделите область',
+  'crop.review': 'Убедитесь, что нет личных данных.',
+  'crop.error': 'Проверьте изображение и права на вложения.',
+  'crop.cancel': 'Отмена',
+  'crop.add': 'В черновик',
   'type.label': 'Браузер',
   'guide.title': 'Браузер',
   'guide.description': 'Просмотр веб-страниц',
@@ -220,6 +262,12 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  'crop': 'Recortar captura',
+  'crop.pick': 'Escolha uma captura local e arraste para selecionar',
+  'crop.review': 'Confira se há dados privados na seleção.',
+  'crop.error': 'Verifique a imagem e a permissão para anexar arquivos.',
+  'crop.cancel': 'Cancelar',
+  'crop.add': 'Adicionar ao rascunho',
   'type.label': 'Navegador',
   'guide.title': 'Navegador',
   'guide.description': 'Navegar em páginas da web',

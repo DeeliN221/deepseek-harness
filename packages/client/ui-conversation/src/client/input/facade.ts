@@ -762,6 +762,11 @@ export class SessionInputShell implements SessionInput {
     return true
   }
 
+  /** Offer a file to the mounted picker while it still accepts files. */
+  attachImage(file: File): boolean {
+    return this.canPickFiles() && this.filePicker?.attach?.(file) === true
+  }
+
   // ---- effect executor ----
 
   /** Dispatch one machine event and execute its effects. */

@@ -7,6 +7,7 @@ import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import { createBrowserControllers, type BrowserControllerState, type BrowserInjected } from '../src/client/browser/BrowserController.ts'
 import { createBrowserStore } from '../src/client/browser/store.ts'
 import type { BrowserBodyProps } from '../src/client/view/BrowserBody.tsx'
+import { cropBounds } from '../src/client/view/Crop.tsx'
 import { BrowserBody } from '../src/client/view/BrowserBody.tsx'
 import { WEB_BROWSER_SANDBOX } from '../src/client/view/IframePresentation.ts'
 import { createIframePage } from '../src/client/pages.ts'
@@ -280,4 +281,13 @@ describe('BrowserBody', () => {
     expect(mounted.store.getSnapshot().byTab[TAB]?.entries.at(-1)?.url).toBe('https://latest.example/path')
   })
 
+})
+
+it('keeps only whole selected pixels even when dragging from the second button backwards', () => {
+  const source = { width: 400, height: 300 }
+  const start = { x: 0.901, y: 0.601 }
+  const end = { x: 0.501, y: 0.301 }
+  expect(cropBounds(start, end, source)).toEqual({ x: 201, y: 91, width: 159, height: 89 })
+  expect(cropBounds(end, start, source)).toEqual(cropBounds(start, end, source))
+  expect(cropBounds(start, start, source)).toBeUndefined()
 })

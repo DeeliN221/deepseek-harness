@@ -247,3 +247,44 @@
   flex: 0 0 auto;
   margin-right: 4px;
 }
+
+.crop {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  overflow: auto;
+  padding: 12px;
+  background: var(--dsw-alias-bg-base);
+}
+
+.crop input,
+.crop canvas {
+  max-width: 100%;
+  margin-block: 8px;
+}
+
+.sheet {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.sheet canvas {
+  display: block;
+  margin: 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.sheet span {
+  position: absolute;
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  pointer-events: none;
+}
+
+.cropActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}

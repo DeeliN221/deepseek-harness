@@ -333,6 +333,11 @@ export class InputHub implements SessionInputResolver {
     return binding !== undefined && this.shells.get(binding)?.canPickFiles() === true
   }
 
+  attachImage(id: SessionId, file: File): boolean {
+    const binding = this.sessions().binding(id)
+    return binding !== undefined && this.shells.get(binding)?.attachImage(file) === true
+  }
+
   /**
    * Open the target composer's file dialog under its live intake policy.
    * @param id - target Session.

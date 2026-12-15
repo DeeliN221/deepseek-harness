@@ -4,7 +4,7 @@
  * side, wrapped or scrolling, and controls to open the file itself.
  */
 import { selectSessionDirectory } from '@deepseek-ai/dsh-api-session-controller/client/directories'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import {
   IconChevronDownOutlineRegular, IconCompareSplitOutlineRegular, IconInspectOutlineRegular,
@@ -67,7 +67,7 @@ function Counts({ file, t }: { file: WorkspaceChangedFile } & PropsLocale<typeof
  * @returns the selected file's comparison behind the file selector, or the state that stands in for it.
  */
 export function ReviewTab({
-  useTabInfo, sessionId, useSessions, useStore, actions, useChangesSummary, useChangesDiff, usePresentedOpen, usePresentedHost,
+  useTabInfo, sessionId, useSessions, useChat, useStore, actions, useChangesSummary, useChangesDiff, usePresentedOpen, usePresentedHost,
   loadChangesSummary, loadChangesDiff, reloadPresentedHost, openChanged, t, renderSlot,
 }: ReviewTabProps): ReactNode {
   const { tab } = useTabInfo()
@@ -76,7 +76,12 @@ export function ReviewTab({
   if (coordinates === undefined) throw new Error(`ui-deliverables: not a review address "${tab.contentId}"`)
   const { seq } = coordinates
   const cwd = useSessions(sessions => selectSessionDirectory(sessions, sessionId))
-  const summary = useChangesSummary(value => value[changesSummaryUrl(sessionId, seq)])
+  const prompts = useChat(chat => chat.nodes.turnDataSource(coordinates.turn, 'user'))
+  const subscribe = useCallback((notify: () => void) => prompts.subscribe(notify), [prompts])
+  const requests = useSyncExternalStore(subscribe, () => prompts.getSnapshot())
+  const recorded = useChangesSummary(value => value[changesSummaryUrl(sessionId, seq)])
+  const summary = coordinates.sessionId !== sessionId || (typeof recorded === 'object' && recorded.turn !== coordinates.turn)
+    ? 'missing' : recorded
   const state = useStore(store => store.byTab[tab.id])
   const host = usePresentedHost(value => value)
   // Every navigation to this tab applies its file index once; the first one seeds the tab's choices.
@@ -162,6 +167,15 @@ export function ReviewTab({
           })}
         </span>
       </div>
+      {file !== undefined && <details className={css.record}>
+        <summary>{t('review.record', { cwd: turnCwd ?? '—' })}</summary>
+        <div>{sessionId}</div>
+        {turnCwd !== cwd && <div role="status">{t('review.moved', { cwd: cwd ?? '—' })}</div>}
+        {requests.filter(request => request.seq < seq).map(request => <blockquote key={request.seq}>
+          {request.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')}
+        </blockquote>)}
+        <div>{t('review.scope')}</div>
+      </details>}
       {summaryState === 'loading' && <p className={diffCss.status} role="status">{t('diff.loading')}</p>}
       {summaryState === 'missing' && <p className={diffCss.status}>{t('diff.missing')}</p>}
       {file !== undefined && <FileDiff state={diffState} split={split} wrap={wrap} t={t}

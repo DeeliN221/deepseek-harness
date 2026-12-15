@@ -181,6 +181,8 @@ export interface BrowserMountRequest {
 
 /** Plain Slot callbacks and a framework-bound state source, not a desktop protocol. */
 export interface BrowserInjected {
+  /** Add the confirmed local crop to the open tab's Session draft. */
+  readonly attachCrop?: (tabId: TabId, file: File) => boolean
   readonly keyedHooks: {
     readonly browserState: (key: string) => HostObservable<BrowserControllerState> | undefined
   }

@@ -170,6 +170,8 @@ describe('ReviewTab', () => {
       phase: 'ready', projectionsBySession: {},
     }
     const navigation = { address: options.address ?? ADDRESS, params: options.params, revision: options.revision ?? 1 }
+    const prompts = [{ seq: 1, content: [{ type: 'text', text: 'Fix the layout' }] },
+      { seq: 9, content: [{ type: 'text', text: 'Later request' }] }]
     const runtime = {
       renderSlot: renderFileActions,
       useTabInfo: () => ({
@@ -177,6 +179,7 @@ describe('ReviewTab', () => {
         tab: { id: TAB, kind: 'changes-review', contentId: options.address ?? ADDRESS, title: 'Review', visible: true, navigation, signal: aborter.signal, actions: tabActions },
       }),
       sessionId: SESSION,
+      useChat: () => ({ subscribe: () => () => {}, getSnapshot: () => prompts }),
       useSessions: <T,>(select: (state: SessionListState) => T): T => select(sessions),
       useStore: hookOf(store),
       actions: store.actions,
@@ -339,6 +342,9 @@ describe('ReviewTab', () => {
     ] } })
     const moved = '/work/app/.agents/worktrees/topic'
     const outside = mount({ summaries, cwd: moved, params: { index: 0 } })
+    expect(outside.view.getByText('Fix the layout')).toBeTruthy()
+    expect(outside.view.queryByText('Later request')).toBeNull()
+    expect(outside.view.getByText(/The current directory/).textContent).toContain(moved)
     fireEvent.click(outside.view.getByRole('button', { name: 'Open notes.txt in sidebar' }))
     // The Session's directory no longer contains the file, so its address carries the absolute path.
     expect(outside.tabActions.openResource).toHaveBeenCalledWith(fileAddressFor(SESSION, moved, '/work/app/notes.txt'))

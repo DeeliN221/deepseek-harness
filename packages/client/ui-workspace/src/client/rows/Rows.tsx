@@ -691,7 +691,10 @@ export function SessionNodeItem({
           actions for existing content are available. */}
       {!row.blank && (
         <span className={css.rowResting}>
-          {expandable !== undefined && !expandable.expanded && (
+          {expandable !== undefined && !expandable.expanded && (node.pendingCount ?? 0) > 0 && (
+            <span className={css.taskChildCount}>{t('session.children.pending', { n: node.pendingCount ?? 0 })}</span>
+          )}
+          {expandable !== undefined && !expandable.expanded && !node.pendingCount && (
             <span
               className={css.taskChildCount}
               title={t(expandable.relay ? 'session.relay.count' : 'session.children.count', { n: expandable.count })}

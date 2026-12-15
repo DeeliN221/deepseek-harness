@@ -239,6 +239,13 @@ export interface SessionInput extends InputTarget {
 
 /** Session-addressed access to the per-session input facade. */
 export interface SessionInputResolver {
+  /**
+   * Offer an image to the mounted composer under its live file intake policy.
+   * @param id - target Session.
+   * @param file - local image selected for the draft.
+   * @returns whether the image joined the draft.
+   */
+  attachImage(id: import('@deepseek-ai/dsh-session/types').SessionId, file: File): boolean
   /** Resolve the facade for one session-scope ctx. */
   for(actx: Context): SessionInput
   /**

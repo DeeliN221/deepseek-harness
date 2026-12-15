@@ -124,11 +124,11 @@ export interface SessionNode {
   updatedAt: number
   /** Workspace root the Session works in; absent when the Host reports none or an empty path. */
   cwd?: string
-  /**
-   * Spawned task Sessions listed under this row, in derivation order. Only an
-   * `origin: 'task'` Session whose parent is itself a row of the same group
-   * nests here; every other Session keeps its own top-level row.
-   */
+  /** Pending decisions across this row, its model segments and descendants. */
+  pendingCount?: number
+  /** Directory of a catalog child, read from its own Session. */
+  childDirectory?: string
+  /** Task and subagent Sessions belonging to this conversation. */
   children?: readonly SessionNode[]
   /** Model for a session segment, shown only within a switch chain. */
   relayModel?: string
@@ -546,6 +546,8 @@ function groupModelSwitches(
       blank: false,
       title: root.title || segments.find(segment => segment.title !== '')?.title || '',
       updatedAt: segments.reduce((time, segment) => Math.max(time, segment.updatedAt), root.updatedAt),
+      runningSubagentCount: segments.reduce((sum, segment) => sum + segment.runningSubagentCount, 0),
+      pendingCount: segments.filter(segment => segment.pendingInteraction !== undefined).length,
       running: segments.some(segment => segment.running),
       completed: segments.some(segment => segment.completed),
       failed: segments.some(segment => segment.failed),
@@ -562,7 +564,7 @@ function groupModelSwitches(
  * Attach spawned task Sessions under the row of the conversation that spawned
  * them, one level per lineage link.
  *
- * Only `origin: 'task'` Sessions nest, and only under a parent that this same
+ * Tasks and catalog children nest only under a parent that this same
  * derivation rendered: a spawned Session whose source is filtered out, archived
  * away, or listed under another Workspace keeps its own top-level row, so a row
  * can never disappear into a source the reader cannot see. A parent row
@@ -570,13 +572,18 @@ function groupModelSwitches(
  * pending interaction) because a collapsed subtree would otherwise hide the fact
  * that one of its children needs the user.
  * @param nodes - top-level row candidates in derivation order.
- * @param summaries - Session metadata authority the origin and parent come from.
+ * @param list - Current catalog and parent links.
+ * @param statuses - Live attention by Session.
+ * @param archived - Sessions hidden from child navigation.
  * @returns the rows that remain top-level, with their descendants attached.
  */
 function nestTaskChildren(
   nodes: readonly SessionNode[],
-  summaries: SessionListState['byId'],
+  list: SessionListState,
+  statuses: SessionStatuses,
+  archived: ReadonlySet<SessionId>,
 ): SessionNode[] {
+  const summaries = list.byId
   const owner = new Map<SessionId, SessionId>()
   for (const node of nodes) {
     owner.set(node.id, node.id)
@@ -595,6 +602,25 @@ function nestTaskChildren(
     if (siblings === undefined) childrenByParent.set(parentId, [node])
     else siblings.push(node)
   }
+  const unpinned = new Set<SessionId>()
+  for (const [parentId, rootId] of owner) {
+    const catalog = list.projectionsBySession[parentId]?.values.subagentCatalog
+    if (catalog === undefined) continue
+    const children = childrenByParent.get(rootId) ?? []
+    const seen = new Set(children.map(child => child.id))
+    for (const entry of catalog) {
+      const child = summaries[entry.id]
+      if (entry.mode === 'external' || child?.origin !== 'subagent' || child.parentId !== parentId
+        || archived.has(entry.id) || seen.has(entry.id)) continue
+      seen.add(entry.id)
+      const row = sessionNode(child, list, statuses, unpinned, archived)
+      children.push({
+        ...row, title: entry.label || row.title || entry.id, blank: false,
+        ...(row.cwd === undefined ? {} : { childDirectory: row.cwd }),
+      })
+    }
+    if (children.length > 0) childrenByParent.set(rootId, children)
+  }
   if (childrenByParent.size === 0) return roots
   /** Attach one row's descendants bottom-up, aggregating their live attention. */
   const attach = (node: SessionNode, seen: ReadonlySet<SessionId>): SessionNode => {
@@ -606,7 +632,9 @@ function nestTaskChildren(
     return {
       ...node,
       children: nested,
-      running: node.running || nested.some(child => child.running),
+      pendingCount: nested.reduce((total, child) => total + (child.pendingCount ?? Number(child.pendingInteraction !== undefined)),
+        node.pendingCount ?? Number(node.pendingInteraction !== undefined)),
+      running: node.running || nested.some(child => summaries[child.id]?.origin === 'task' && child.running),
       completed: node.completed || nested.some(child => child.completed),
       failed: node.failed || nested.some(child => child.failed),
       ...(pending === undefined ? {} : { pendingInteraction: pending }),
@@ -676,7 +704,7 @@ export function deriveGroups(
         ? nestTaskChildren(
           groupModelSwitches(sectionMembers(members, pinned, archived)
             .map(session => sessionNode(session, list, statuses, pinned, archived)), list),
-          list.byId,
+          list, statuses, archived,
         )
         : [],
     })
