@@ -8,7 +8,7 @@ Status: implemented
 
 右侧栏终端此前只启动执行环境的默认 shell。WSL Host 会挂载 Windows 盘，因此 Session 目录可能位于其中——例如 `C:` 上的 Obsidian 笔记库——而这个人日常使用的工具、别名与函数都在 Windows 一侧。在那里启动 WSL shell 运行不了 Windows PowerShell 的 profile，而 Windows shell 根本没有被提供。把目录交给实际启动的那个 shell，也意味着这个选择无法跟着目录走。
 
-[Web 侧栏终端决定](2026-09-09-web-sidebar-terminal.zh.md)曾经有开始页 shell 菜单，把一条路径记在 `dsh.terminal.shell` 里；[移除它的修复](../../../../packages/api/terminal-controller/README.zh.md)把新终端固定为 Host 默认值。单一记忆路径无法同时适配 Windows 盘上的笔记库和 `/home` 下的代码仓库，它也不携带 shell 运行在哪个平台这一信息。
+[Web 侧栏终端决定](../../archived/feature/2026-09-09-web-sidebar-terminal.md)曾经有开始页 shell 菜单，把一条路径记在 `dsh.terminal.shell` 里；[移除它的修复](../../../../packages/api/terminal-controller/README.zh.md)把新终端固定为 Host 默认值。单一记忆路径无法同时适配 Windows 盘上的笔记库和 `/home` 下的代码仓库，它也不携带 shell 运行在哪个平台这一信息。
 
 ## 决定
 

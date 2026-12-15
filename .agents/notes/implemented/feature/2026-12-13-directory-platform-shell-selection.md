@@ -8,7 +8,7 @@ English | [中文](2026-12-13-directory-platform-shell-selection.zh.md)
 
 The right sidebar terminal started the execution environment's default shell, and nothing else. A WSL Host mounts Windows drives, so a Session directory can sit on one — an Obsidian vault on `C:`, for example — where the person's daily tools, aliases and functions live on the Windows side. A WSL shell there cannot run the Windows PowerShell profile, and a Windows shell was not offered at all. Passing the directory through to whichever shell did start also meant the choice could not follow the directory.
 
-The [web sidebar terminal decision](2026-09-09-web-sidebar-terminal.md) once had a guide-card shell menu that remembered one path in `dsh.terminal.shell`; [the fix that removed it](../../../../packages/api/terminal-controller/README.md) fixed new terminals to the Host default. One remembered path cannot be right for both a vault on a Windows drive and a checkout under `/home`, and it carried no notion of the platform a shell runs on.
+The [web sidebar terminal decision](../../archived/feature/2026-09-09-web-sidebar-terminal.md) once had a guide-card shell menu that remembered one path in `dsh.terminal.shell`; [the fix that removed it](../../../../packages/api/terminal-controller/README.md) fixed new terminals to the Host default. One remembered path cannot be right for both a vault on a Windows drive and a checkout under `/home`, and it carried no notion of the platform a shell runs on.
 
 ## Decision
 
