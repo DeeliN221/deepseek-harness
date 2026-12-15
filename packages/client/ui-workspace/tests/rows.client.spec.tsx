@@ -366,21 +366,6 @@ describe('workspace browser rows', () => {
     expect(onToggle).toHaveBeenCalledOnce()
   })
 
-  it('shows the child model and worktree without repeating the directory in the row', () => {
-    const node: SessionNode = {
-      id: sid('child'), title: 'Check retry', blank: false, running: true,
-      runningSubagentCount: 0, completed: false, failed: false, updatedAt: 0, pinned: false, archived: false,
-      cwd: '/project/check', childModel: 'Model A', worktreeBranch: 'fix/retry',
-    }
-    const onOpen = vi.fn()
-    render(<SessionNodeItem node={node} depth={1} currentId={node.id} now={0} onOpen={onOpen} t={t} />)
-    const row = screen.getByRole('treeitem')
-    expect(row.textContent).toContain('Model A')
-    expect(row.textContent).not.toContain('/project')
-    fireEvent.click(screen.getByTitle('工作树 fix/retry'))
-    expect(onOpen).toHaveBeenCalledWith(node.id)
-  })
-
   it('renders and opens a selected running Session row', () => {
     const node: SessionNode = {
       id: sid('session'), title: 'Session', blank: false, running: true,

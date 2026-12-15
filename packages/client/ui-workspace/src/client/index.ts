@@ -207,16 +207,6 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
   const pickerFlowSource = flowSource('conversation.hero.workspace.directoryFlow')
   const factoryFlowSource = flowSource('workspace.picker.directoryFlow')
   const openSession: WorkspaceBrowserInjected['open'] = (sessionId) => {
-    const list = sessions.list.getSnapshot()
-    const child = list.byId[sessionId]
-    if (child?.origin === 'subagent') {
-      const parentSessionId = child.parentId
-      if (parentSessionId === undefined) return
-      const entry = list.projectionsBySession[parentSessionId]?.values.subagentCatalog?.find(item => item.id === sessionId)
-      if (entry === undefined || entry.mode === 'external') return
-      uiWorkspace.openSession({ parentSessionId, childSessionId: sessionId, mode: entry.mode })
-      return
-    }
     uiWorkspace.openSession(sessionId)
   }
   // Registry-global sets as Sets, rebuilt only when the Workspace snapshot changes.

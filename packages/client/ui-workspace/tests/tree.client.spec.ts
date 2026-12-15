@@ -148,50 +148,18 @@ describe('relayChainIds', () => {
     },
   })
 
-  it('keeps catalog children on one row across model switches and counts only pending decisions', () => {
+  it('keeps catalog children out of the sidebar across model switches', () => {
     const root = summary('root', 1)
     const later = segment('next', 2, 'root')
-    const check = { ...summary('check', 3), origin: 'subagent' as const, parentId: root.id }
-    const fix = { ...summary('fix', 4, '/project/fix'), origin: 'subagent' as const, parentId: later.id }
+    const child = { ...summary('fix', 3), origin: 'subagent' as const, parentId: later.id }
     const sessions = {
-      ...list(root, later, check, fix),
-      projectionsBySession: { root: catalog('check', 'fix'), next: catalog('fix', 'fix', 'missing') },
+      ...list(root, later, child),
+      projectionsBySession: { next: catalog('fix') },
     }
-    const attention = new Map([[fix.id, status({ kind: 'question', key: 'q', sessionId: fix.id } as SessionPendingInteraction)]])
-    const rows = deriveGroups(sessions, [workspace('project', ['root', 'next'])], noRows, attention, view(['project']))[0]!.sessions
-    expect(rows).toHaveLength(1)
-    expect(rows[0]).toMatchObject({ id: 'root', pendingCount: 1, pendingInteraction: 'question',
-      children: [{ id: 'check' }, { id: 'fix', cwd: '/project/fix' }] })
-  })
-
-  it('uses each child’s model and the closest recorded checkout that contains its directory', () => {
-    const root = { ...summary('root', 1), projectionValues: projectionValues({
-      forgeWorktree: { path: '/repo/fix', branch: 'fix/retry' },
-      modelSelection: { lastUsed: { model: 'parent' } },
-    }) }
-    const child = (id: string, cwd: string) => ({ ...summary(id, 2, cwd), origin: 'subagent' as const, parentId: root.id })
-    const first = { ...child('first', '/repo/fix/src'), projectionValues: projectionValues({
-      modelSelection: { next: { model: 'old' } },
-    }) }
-    const second = { ...child('second', '/repo/fix/jobs'), projectionValues: projectionValues({
-      modelSelection: { next: { model: 'provider/b' }, lastUsed: null },
-    }) }
-    const sessions = {
-      ...list(root, first, second, child('third', '/repo/fix-other')),
-      projectionsBySession: {
-        root: catalog('first', 'second', 'third'),
-        first: { ...catalog(), values: projectionValues({
-          modelSelection: { lastUsed: { model: 'a', displayName: 'Model A' }, next: { model: 'next' } },
-        }) },
-        second: { ...catalog(), values: projectionValues({
-          worktree: [{ worktree: { path: '/repo/fix/jobs', branch: 'jobs' }, owned: true }],
-        }) },
-      },
-    }
-    const rows = deriveGroups(sessions, [workspace('project', ['root'])], noRows, new Map(), view(['project']))[0]!.sessions
-    expect(rows[0]?.children?.map(row => [row.childModel, row.worktreeBranch])).toEqual([
-      ['Model A', 'fix/retry'], ['b', 'jobs'], [undefined, undefined],
-    ])
+    const rows = deriveGroups(sessions, [workspace('project', ['root', 'next', 'fix'])], noRows, new Map(), view(['project']))[0]!.sessions
+    expect(rows.map(row => row.id)).toEqual(['root'])
+    expect(rows[0]?.children ?? []).toEqual([])
+    expect(currentRowSessionId(withMain(sessions, child.id))).toBe(later.id)
   })
 
   it('returns the root and every later segment whatever member is named', () => {
