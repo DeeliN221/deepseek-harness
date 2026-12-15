@@ -1,4 +1,4 @@
-/** The plugin records each top-level turn's file changes from real git snapshots and whole-file captures, and serves their comparisons. */
+/** The plugin records each top-level turn's file changes from tool-call windows and whole-file captures, and serves their comparisons. */
 import { mkdir, mkdtemp, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,7 +11,7 @@ import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-ag
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import * as WorkspaceChanges from '../src/index.ts'
-import { changes, endTurn, git, mutate, scratchDir, settle, startTurn, toolCall } from './support.ts'
+import { beginToolCall, changes, endToolCall, endTurn, git, mutate, scratchDir, settle, shell, startTurn, toolCall } from './support.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 const cleanups: Array<() => Promise<unknown>> = []
@@ -71,11 +71,12 @@ describe('workspace-changes in a repository', { timeout: 30_000 }, () => {
 
     await mutate(ctx, session, 1, 'edit', { file_path: 'a.txt', old_string: 'l2', new_string: 'l2 model' },
       'a.txt', () => writeFile(join(cwd, 'a.txt'), 'l1\nl2 model\nl3\nl4\n'), { meta: { diffs: [{ path: 'a.txt', oldText: 'l2', newText: 'l2 model' }] } })
-    await mkdir(join(cwd, 'sub', 'dir'), { recursive: true })
-    await writeFile(join(cwd, 'sub', 'dir', 'c.txt'), 'c\n')
-    await writeFile(join(cwd, 'new.txt'), 'n1\nn2\n')
-    await writeFile(join(cwd, 'bin.dat'), Uint8Array.of(0, 1, 2, 255))
-    toolCall(session, 1, 'bash', { command: 'printf > files' })
+    await shell(ctx, session, 1, async () => {
+      await mkdir(join(cwd, 'sub', 'dir'), { recursive: true })
+      await writeFile(join(cwd, 'sub', 'dir', 'c.txt'), 'c\n')
+      await writeFile(join(cwd, 'new.txt'), 'n1\nn2\n')
+      await writeFile(join(cwd, 'bin.dat'), Uint8Array.of(0, 1, 2, 255))
+    }, 'bash', { command: 'printf > files' })
     // An ignored file is captured before its first edit and read again at turn end; repeated edits count once.
     await mutate(ctx, session, 1, 'write', { file_path: '.env', content: 'A=1\n' }, '.env', () => writeFile(join(cwd, '.env'), 'A=1\n'))
     await mutate(ctx, session, 1, 'edit', { file_path: '.env', old_string: 'A=1', new_string: 'A=1\nB=2' }, '.env', () => writeFile(join(cwd, '.env'), 'A=1\nB=2\n'))
@@ -128,13 +129,14 @@ describe('workspace-changes in a repository', { timeout: 30_000 }, () => {
     const session = await createLiveSession(ctx, { id: brandString<SessionId>('compare'), meta: { cwd } })
     startTurn(session, 1)
     await settle(ctx, session)
-    await writeFile(join(cwd, 'a.txt'), 'l1\nl2 model\nl3\n')
-    await writeFile(join(cwd, 'new.txt'), 'n1\n')
-    await rm(join(cwd, 'b.txt'))
-    await rename(join(cwd, 'same.txt'), join(cwd, 'moved.txt'))
-    await writeFile(join(cwd, 'long.txt'), `${'0123456789'.repeat(10)}\nmore\n`)
-    await writeFile(join(cwd, 'bin.dat'), Uint8Array.of(0, 1, 2, 255))
-    toolCall(session, 1, 'bash', { command: 'x' })
+    await shell(ctx, session, 1, async () => {
+      await writeFile(join(cwd, 'a.txt'), 'l1\nl2 model\nl3\n')
+      await writeFile(join(cwd, 'new.txt'), 'n1\n')
+      await rm(join(cwd, 'b.txt'))
+      await rename(join(cwd, 'same.txt'), join(cwd, 'moved.txt'))
+      await writeFile(join(cwd, 'long.txt'), `${'0123456789'.repeat(10)}\nmore\n`)
+      await writeFile(join(cwd, 'bin.dat'), Uint8Array.of(0, 1, 2, 255))
+    })
     await mutate(ctx, session, 1, 'write', { file_path: '.env', content: 'A=1\nB=2\n' }, '.env', () => writeFile(join(cwd, '.env'), 'A=1\nB=2\n'))
     endTurn(session, 1)
     await settle(ctx, session)
@@ -216,8 +218,10 @@ describe('workspace-changes in a repository', { timeout: 30_000 }, () => {
     const session = await createLiveSession(ctx, { id: brandString<SessionId>('nested'), meta: { cwd } })
     startTurn(session, 1)
     await settle(ctx, session)
-    await writeFile(join(root, 'a.txt'), 'changed\n')
-    await writeFile(join(cwd, 'inner.txt'), 'inner\n')
+    await shell(ctx, session, 1, async () => {
+      await writeFile(join(root, 'a.txt'), 'changed\n')
+      await writeFile(join(cwd, 'inner.txt'), 'inner\n')
+    })
     await mutate(ctx, session, 1, 'str_replace_editor', { command: 'insert', path: join(outside, 'note.txt'), insert_line: 0, new_str: 'one\ntwo\nthree\n' },
       join(outside, 'note.txt'), () => writeFile(join(outside, 'note.txt'), 'one\ntwo\nthree\n'))
     endTurn(session, 1, 'blocked')
@@ -239,8 +243,7 @@ describe('workspace-changes in a repository', { timeout: 30_000 }, () => {
     startTurn(session, 1)
     await ctx.serial('agent/turn-stopping', { agent, turn: 1, signal })
     expect(changes(ctx, session)).toEqual([])
-    await writeFile(join(cwd, 'one.txt'), '1\n')
-    toolCall(session, 1, 'bash', { command: 'x' })
+    await shell(ctx, session, 1, () => writeFile(join(cwd, 'one.txt'), '1\n'))
     await ctx.serial('agent/turn-stopping', { agent, turn: 7, signal })
     await ctx.serial('agent/turn-stopping', { agent, turn: 1, signal })
     const inTurn = session.snapshotEvents().find(event => event.type === 'workspace/changes')
@@ -252,11 +255,9 @@ describe('workspace-changes in a repository', { timeout: 30_000 }, () => {
 
     startTurn(session, 2)
     await settle(ctx, session)
-    await writeFile(join(cwd, 'two.txt'), '2\n')
-    toolCall(session, 2, 'bash', { command: 'x' })
+    await shell(ctx, session, 2, () => writeFile(join(cwd, 'two.txt'), '2\n'))
     await ctx.serial('agent/turn-stopping', { agent, turn: 2, signal })
-    await rm(join(cwd, 'two.txt'))
-    toolCall(session, 2, 'bash', { command: 'steered' })
+    await shell(ctx, session, 2, () => rm(join(cwd, 'two.txt')), 'bash', { command: 'steered' })
     endTurn(session, 2)
     await settle(ctx, session)
     const second = changes(ctx, session).filter(data => data.turn === 2)
@@ -277,13 +278,18 @@ describe('workspace-changes in a repository', { timeout: 30_000 }, () => {
     const session = await createLiveSession(ctx, { id: brandString<SessionId>('interleaved'), meta: { cwd } })
     startTurn(session, 1)
     await settle(ctx, session)
+    const first = beginToolCall(session, 1, 'bash', { command: 'x' })
+    await settle(ctx, session)
     await writeFile(join(cwd, 'one.txt'), '1\n')
-    toolCall(session, 1, 'bash', { command: 'x' })
+    endToolCall(session, 1, first)
     endTurn(session, 1, 'blocked')
+    // The next turn opens before the first turn's record and window settle.
     startTurn(session, 2)
     await settle(ctx, session)
+    const second = beginToolCall(session, 2, 'bash', { command: 'x' })
+    await settle(ctx, session)
     await writeFile(join(cwd, 'two.txt'), '2\n')
-    toolCall(session, 2, 'bash', { command: 'x' })
+    endToolCall(session, 2, second)
     endTurn(session, 2)
     await settle(ctx, session)
     expect(changes(ctx, session).map(data => [data.turn, data.files.map(file => file.display)])).toEqual([[1, ['one.txt']], [2, ['two.txt']]])
@@ -295,8 +301,9 @@ describe('workspace-changes in a repository', { timeout: 30_000 }, () => {
     const session = await createLiveSession(ctx, { id: brandString<SessionId>('capped'), meta: { cwd } })
     startTurn(session, 1)
     await settle(ctx, session)
-    for (const name of ['c.txt', 'd.txt', 'e.txt']) await writeFile(join(cwd, name), `${name}\n`)
-    toolCall(session, 1, 'bash', { command: 'x' })
+    await shell(ctx, session, 1, async () => {
+      for (const name of ['c.txt', 'd.txt', 'e.txt']) await writeFile(join(cwd, name), `${name}\n`)
+    })
     await mutate(ctx, session, 1, 'edit', { file_path: 'a.txt', old_string: 'l1', new_string: 'l1' }, 'a.txt', () => Promise.resolve())
     endTurn(session, 1)
     await settle(ctx, session)
@@ -314,8 +321,7 @@ describe('workspace-changes in a repository', { timeout: 30_000 }, () => {
     const session = await createLiveSession(ctx, { id: brandString<SessionId>('warn'), meta: { cwd } })
     startTurn(session, 1)
     await settle(ctx, session)
-    await writeFile(join(cwd, 'x.txt'), 'x\n')
-    toolCall(session, 1, 'bash', { command: 'x' })
+    await shell(ctx, session, 1, () => writeFile(join(cwd, 'x.txt'), 'x\n'))
     // A repository whose snapshot failed is not summarized from captures as if it had no repository.
     await mutate(ctx, session, 1, 'write', { file_path: 'y.txt', content: 'y\n' }, 'y.txt', () => writeFile(join(cwd, 'y.txt'), 'y\n'))
     endTurn(session, 1)
@@ -347,6 +353,71 @@ describe('workspace-changes in a repository', { timeout: 30_000 }, () => {
     expect(changes(ctx, session).map(summary => summary.files.map(file => file.display))).toEqual([['top.txt']])
   })
 
+  it('leaves edits made by another writer while the Session is idle out of the turn', async () => {
+    const cwd = await repository()
+    const { ctx } = await boot()
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('idle-writer'), meta: { cwd } })
+    startTurn(session, 1)
+    await settle(ctx, session)
+    await shell(ctx, session, 1, () => writeFile(join(cwd, 'a.txt'), 'l1\nl2 model\nl3\n'))
+    // Another writer changes the shared checkout while the Session thinks between tool calls.
+    await writeFile(join(cwd, 'b.txt'), 'x other\n')
+    endTurn(session, 1)
+    await settle(ctx, session)
+    expect(changes(ctx, session).map(summary => summary.files)).toEqual([
+      [{ path: 'a.txt', display: 'a.txt', added: 1, deleted: 1 }],
+    ])
+  })
+
+  it('leaves files an external checkout update moved inside a tool window out, keeping the tool’s own edit', async () => {
+    const cwd = await repository()
+    await writeFile(join(cwd, 'c.txt'), 'c\n')
+    git(cwd, 'add', '-A')
+    git(cwd, 'commit', '-q', '-m', 'base')
+    git(cwd, 'branch', 'other')
+    await writeFile(join(cwd, 'b.txt'), 'x other branch\n')
+    await writeFile(join(cwd, 'c.txt'), 'c other branch\n')
+    git(cwd, 'add', '-A')
+    git(cwd, 'commit', '-q', '-m', 'other')
+    git(cwd, 'checkout', '-q', 'main')
+    const { ctx } = await boot()
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('head-move'), meta: { cwd } })
+    startTurn(session, 1)
+    await settle(ctx, session)
+    await shell(ctx, session, 1, async () => {
+      // Another process switches the checkout while this Session's tool also edits a file.
+      git(cwd, 'checkout', '-q', 'other')
+      await writeFile(join(cwd, 'a.txt'), 'l1\nl2 model\nl3\n')
+    })
+    endTurn(session, 1)
+    await settle(ctx, session)
+    expect(changes(ctx, session).map(summary => summary.files)).toEqual([
+      [{ path: 'a.txt', display: 'a.txt', added: 1, deleted: 1 }],
+    ])
+  })
+
+  it('keeps a file-tool edit as a modification when its directory is removed after the edit', async () => {
+    const cwd = await repository()
+    const outside = await mkdtemp(join(homedir(), '.dsh-workspace-changes-purge-'))
+    cleanups.push(() => rm(outside, { recursive: true, force: true }))
+    await writeFile(join(outside, 'note.txt'), 'old\n')
+    const real = await realpath(outside)
+    const note = join(real, 'note.txt')
+    const { ctx } = await boot()
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('purged-worktree'), meta: { cwd } })
+    startTurn(session, 1)
+    await settle(ctx, session)
+    await mutate(ctx, session, 1, 'edit', { file_path: note, old_string: 'old', new_string: 'old\nnew' },
+      note, () => writeFile(note, 'old\nnew\n'))
+    // The branch is merged elsewhere and the worktree directory is purged in a later tool call.
+    await shell(ctx, session, 1, () => rm(real, { recursive: true, force: true }))
+    endTurn(session, 1)
+    await settle(ctx, session)
+    expect(changes(ctx, session).map(summary => summary.files)).toEqual([
+      [{ path: note, display: `~/${real.slice(homedir().length + 1)}/note.txt`, added: 1, deleted: 0 }],
+    ])
+  })
+
   it('rejects non-positive bounds at load', async () => {
     const ctx = new Context()
     cleanups.push(() => ctx.fiber.dispose())
@@ -373,15 +444,13 @@ describe('workspace-changes without a repository', { timeout: 30_000 }, () => {
     await mutate(ctx, session, 1, 'write', { file_path: 'existing.txt', content: 'after\nmore\n' }, 'existing.txt', () => writeFile(join(cwd, 'existing.txt'), 'after\nmore\n'))
     await mutate(ctx, session, 1, 'edit', { file_path: 'existing.txt', old_string: 'more', new_string: 'more\nagain' }, 'existing.txt', () => writeFile(join(cwd, 'existing.txt'), 'after\nmore\nagain\n'))
     // Shell edits and scratch files under a temporary root stay out; a file elsewhere outside the workspace counts.
-    await writeFile(join(cwd, 'shell.txt'), 'shell\nedited\n')
-    toolCall(session, 1, 'bash', { command: 'x' })
+    await shell(ctx, session, 1, () => writeFile(join(cwd, 'shell.txt'), 'shell\nedited\n'))
     await mutate(ctx, session, 1, 'write', { file_path: join(tmpdir(), 'scratch.txt'), content: 'scratch\n' }, join(tmpdir(), 'scratch.txt'), () => Promise.resolve())
     await mutate(ctx, session, 1, 'str_replace_editor', { command: 'create', path: join(outside, 'note.txt'), file_text: 'one\ntwo\n' },
       join(outside, 'note.txt'), () => writeFile(join(outside, 'note.txt'), 'one\ntwo\n'))
     // A file the shell edits after a file tool touched it is compared by its final content.
     await mutate(ctx, session, 1, 'write', { file_path: 'mixed.txt', content: 'tool\n' }, 'mixed.txt', () => writeFile(join(cwd, 'mixed.txt'), 'tool\n'))
-    await writeFile(join(cwd, 'mixed.txt'), 'tool\nshell\n')
-    toolCall(session, 1, 'bash', { command: 'x' })
+    await shell(ctx, session, 1, () => writeFile(join(cwd, 'mixed.txt'), 'tool\nshell\n'))
     endTurn(session, 1)
     await settle(ctx, session)
     expect(changes(ctx, session)).toEqual([{
@@ -465,15 +534,13 @@ describe('workspace-changes without a repository', { timeout: 30_000 }, () => {
     startTurn(session, 1)
     await settle(ctx, session)
     ctx.emit('session/disposed', session)
-    await writeFile(join(cwd, 'one.txt'), '1\n')
-    toolCall(session, 1, 'bash', { command: 'x' })
+    await shell(ctx, session, 1, () => writeFile(join(cwd, 'one.txt'), '1\n'))
     endTurn(session, 1)
     await settle(ctx, session)
     expect(changes(ctx, session)).toEqual([])
     startTurn(session, 2)
     await settle(ctx, session)
-    await writeFile(join(cwd, 'two.txt'), '2\n')
-    toolCall(session, 2, 'bash', { command: 'x' })
+    await shell(ctx, session, 2, () => writeFile(join(cwd, 'two.txt'), '2\n'))
     endTurn(session, 2)
     await settle(ctx, session)
     expect(changes(ctx, session).map(data => data.files.map(file => file.display))).toEqual([['two.txt']])

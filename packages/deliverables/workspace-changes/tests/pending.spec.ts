@@ -12,7 +12,7 @@ import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type {} from '@deepseek-ai/dsh-fs'
 import * as WorkspaceChanges from '../src/index.ts'
-import { endTurn, git, scratchDir, settle, startTurn, toolCall } from './support.ts'
+import { endTurn, git, scratchDir, settle, shell, startTurn } from './support.ts'
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -43,12 +43,11 @@ async function repository(): Promise<string> {
   return cwd
 }
 
-/** Record one top-level turn whose change the given callback applies after the turn's baseline exists. */
+/** Record one top-level turn whose change the callback applies inside its tool call. */
 async function record(ctx: Context, session: Session, turn: number, change: () => Promise<void>): Promise<void> {
   startTurn(session, turn)
   await settle(ctx, session)
-  await change()
-  toolCall(session, turn, 'bash', { command: 'change' })
+  await shell(ctx, session, turn, change, 'bash', { command: 'change' })
   endTurn(session, turn)
   await settle(ctx, session)
 }

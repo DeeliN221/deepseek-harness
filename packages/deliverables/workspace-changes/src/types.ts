@@ -35,7 +35,10 @@ export interface WorkspaceChangesSummary {
   added: number
   /** Lines deleted over every changed file, including files omitted by the cap. */
   deleted: number
-  /** Git tree ids of the turn-start and turn-end snapshots; absent when no snapshot was taken. */
+  /**
+   * Git tree ids of the before and after content trees of the turn's recorded changes;
+   * absent when no repository-covered change was recorded.
+   */
   snapshot?: { before: string; after: string }
 }
 

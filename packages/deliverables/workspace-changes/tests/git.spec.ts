@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
-import { GitRunner, blobText, diffTrees, ignoredPaths, locateGitWorkspace, snapshotTree, treeBlob } from '../src/git.ts'
+import { GitRunner, blobText, diffTrees, headTree, ignoredPaths, locateGitWorkspace, snapshotTree, treeBlob, treeEntries, writeEntryTree } from '../src/git.ts'
 import { TurnRecorder } from '../src/recorder.ts'
 import { type SessionId } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
@@ -170,6 +170,32 @@ describe('treeBlob and blobText', { timeout: 30_000 }, () => {
   })
 })
 
+describe('treeEntries, headTree, and writeEntryTree', { timeout: 30_000 }, () => {
+  it('reads literal tree entries and the HEAD tree, and writes only the given entries through a private index', async () => {
+    const cwd = await scratchDir('dsh-git-entries-', cleanups)
+    git(cwd, 'init', '-q', '-b', 'main')
+    await mkdir(join(cwd, 'dir'))
+    await writeFile(join(cwd, 'dir', 'inner.txt'), 'inner\n')
+    await writeFile(join(cwd, 'a[1].txt'), 'bracket\n')
+    git(cwd, 'add', '-A')
+    git(cwd, 'commit', '-q', '-m', 'init')
+    const { git: runnerGit } = await runner()
+    const workspace = await locateGitWorkspace(runnerGit, cwd, objectsIn(await scratchDir('dsh-git-entries-store-', cleanups)), signal)
+    if (workspace === null) throw new Error('repository not located')
+    const tree = await snapshotTree(runnerGit, workspace, signal)
+    expect(await headTree(runnerGit, workspace, signal)).toBe(tree)
+    const entries = await treeEntries(runnerGit, workspace, tree, ['dir/inner.txt', 'a[1].txt', 'missing.txt'], signal)
+    expect([...entries.keys()].sort()).toEqual(['a[1].txt', 'dir/inner.txt'])
+    expect(entries.get('a[1].txt')?.mode).toBe('100644')
+    const index = join(await scratchDir('dsh-git-entries-index-', cleanups), 'index')
+    const written = await writeEntryTree(runnerGit, workspace, [{
+      mode: '100644', type: 'blob', oid: git(cwd, 'hash-object', 'a[1].txt').trim(), path: 'renamed.txt',
+    }], index, signal)
+    expect(await treeBlob(runnerGit, workspace, written, 'renamed.txt', signal)).toMatchObject({ size: 8 })
+    expect(await treeBlob(runnerGit, workspace, written, 'a[1].txt', signal)).toBeNull()
+  })
+})
+
 describe('TurnRecorder', { timeout: 30_000 }, () => {
   it('stays silent when disposed while git work is pending, and warns on failures otherwise', async () => {
     const cwd = await scratchDir('dsh-recorder-', cleanups)
@@ -239,8 +265,11 @@ describe('TurnRecorder', { timeout: 30_000 }, () => {
     startTurn(session, 1)
     recorder.start(1)
     await recorder.settled()
+    recorder.toolStart(1, 'call-1')
+    await recorder.settled()
     await writeFile(join(cwd, 'tracked.txt'), 'one\ntwo\n')
     recorder.observe(toolCall(session, 1, 'bash', { command: 'x' }))
+    recorder.toolEnd(1, 'call-1')
     await recorder.stopping(1)
     const announced = session.snapshotEvents().find(event => event.type === 'workspace/changes')
     expect(recorder.summary(announced!.seq)?.files.map(file => file.display)).toEqual(['tracked.txt'])

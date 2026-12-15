@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-15-tool-call-change-windows.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-15-tool-call-change-windows.md
+/agent-note-tool-call-change-windows:
+  en: f29aad4416af3dba
+  zh: 44145bedc79ea7b4
+/agent-note-tool-call-change-windows/problem:
+  en: d3b1017d18c7b4dd
+  zh: 6f5e4a5f5537ca78
+/agent-note-tool-call-change-windows/decision:
+  en: 54ca11c41dd25435
+  zh: 64fd63e30cafb261
+/agent-note-tool-call-change-windows/alternatives-considered:
+  en: e29acfa81e37aad8
+  zh: ee1b09a4e7e65219
+/agent-note-tool-call-change-windows/consequences:
+  en: f54bc33265adf0b8
+  zh: 587ae65300f61d89
+/agent-note-tool-call-change-windows/verification:
+  en: b4e196b3748640f3
+  zh: 402c75e6a888a1a9

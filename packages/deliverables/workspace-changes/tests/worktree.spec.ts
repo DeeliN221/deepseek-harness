@@ -16,7 +16,7 @@ import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import WorkingDirectoryService from '@deepseek-ai/dsh-working-directory'
 import * as WorkspaceChanges from '../src/index.ts'
-import { changes, endTurn, git, mutate, scratchDir, settle, startTurn, toolCall } from './support.ts'
+import { changes, endTurn, git, mutate, scratchDir, settle, shell, startTurn } from './support.ts'
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -63,10 +63,9 @@ it('snapshots the worktree the Session entered, lists paths relative to it, and 
   // A shell-only edit inside the worktree is a change of the worktree's repository.
   startTurn(session, 1)
   await settle(ctx, session)
-  await writeFile(join(worktree, 'a.txt'), 'edited in the worktree\n')
-  // Someone else edits the original checkout meanwhile; it is not this turn's work.
+  await shell(ctx, session, 1, () => writeFile(join(worktree, 'a.txt'), 'edited in the worktree\n'), 'bash', { command: 'edit' })
+  // Someone else edits the original checkout while this Session is idle; it is not this turn's work.
   await writeFile(join(main, 'a.txt'), 'edited in the original checkout\n')
-  toolCall(session, 1, 'bash', { command: 'edit' })
   endTurn(session, 1)
   await settle(ctx, session)
 
@@ -81,8 +80,7 @@ it('snapshots the worktree the Session entered, lists paths relative to it, and 
   await ctx.workingDirectory.set(agent, main)
   startTurn(session, 3)
   await settle(ctx, session)
-  await writeFile(join(main, 'a.txt'), 'edited again in the original checkout\n')
-  toolCall(session, 3, 'bash', { command: 'edit' })
+  await shell(ctx, session, 3, () => writeFile(join(main, 'a.txt'), 'edited again in the original checkout\n'), 'bash', { command: 'edit' })
   endTurn(session, 3)
   await settle(ctx, session)
 

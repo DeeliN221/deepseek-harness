@@ -1,12 +1,14 @@
 /**
- * Summarizes the files each top-level turn changed from git working-tree
- * snapshots taken at turn start and turn end, plus whole-file captures taken
+ * Summarizes the files each top-level turn's own tool calls changed from the
+ * working-tree snapshots bracketing each call, plus whole-file captures taken
  * around each file-tool edit for paths git does not cover, and serves each
- * listed file's before-and-after comparison on demand. Each summary is
- * announced by a `workspace/changes` Session event that carries only the turn
- * number; summaries and comparisons are served through the `workspaceChanges`
- * service until the Session is disposed. Outside a git repository, or without
- * git, the summary lists file-tool edits only.
+ * listed file's before-and-after comparison on demand. Changes another process
+ * makes while the Session is idle are not attributed to the turn, and paths a
+ * checkout update moved inside a window are excluded unless local work remains.
+ * Each summary is announced by a `workspace/changes` Session event carrying the
+ * summary itself; summaries and comparisons are served through the
+ * `workspaceChanges` service until the Session is disposed. Outside a git
+ * repository, or without git, the summary lists file-tool edits only.
  */
 import { homedir, tmpdir } from 'node:os'
 import type { Context } from '@deepseek-ai/cordis'
@@ -161,20 +163,34 @@ export function apply(ctx: Context, config: Config): void {
       if (original !== undefined) recorderFor(session, original).start(event.data.turn)
       return
     }
-    if (event.type === 'workspace-root/change') recorders.get(session)?.moveTo(event.data.cwd)
-    else if (event.type === 'tool/result') recorders.get(session)?.observe(event)
-    else if (event.type === 'turn/end') recorders.get(session)?.end(event.data.turn)
+    const recorder = recorders.get(session)
+    if (recorder === undefined) return
+    if (event.type === 'workspace-root/change') recorder.moveTo(event.data.cwd)
+    else if (event.type === 'tool/call') recorder.toolStart(event.data.turn, String(event.data.callId))
+    else if (event.type === 'tool/result') {
+      recorder.observe(event)
+      recorder.toolEnd(event.data.turn, String(event.data.message.source.callId))
+    } else if (event.type === 'turn/end') recorder.end(event.data.turn)
   })
   ctx.on('session/disposed', (session) => { void forget(session) })
   ctx.on('agent/turn-stopping', async ({ agent, turn }) => {
     await recorders.get(agent.session)?.stopping(turn)
   })
+  const mutationActors = new WeakSet<object>()
   const capture = async (target: FsTarget, actor: object | undefined): Promise<void> => {
-    const recorder = actor === undefined ? undefined : mutations.get(actor)
+    if (actor === undefined) return
+    const recorder = mutations.get(actor)
     if (recorder === undefined) return
+    mutationActors.add(actor)
     recorder.capture(ctx.fs.processPath(target))
     await recorder.settled()
   }
+  ctx.on('fs/observed', (target, observation, actor) => {
+    if (actor === undefined || !mutationActors.has(actor)) return
+    const recorder = mutations.get(actor)
+    if (recorder === undefined) return
+    recorder.observed(ctx.fs.processPath(target), observation.kind === 'present')
+  })
   ctx.on('fs/write-intent', async (target, actor, next) => {
     const intent = await next()
     await capture(target, actor)

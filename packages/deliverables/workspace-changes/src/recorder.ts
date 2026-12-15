@@ -1,4 +1,5 @@
-/** Per-Session turn recorder: snapshots, captures around file-tool edits, the turn-end diff, and the records kept until disposal. */
+/** Per-Session turn recorder: tool-call windows, captures around file-tool edits, the changed-file record,
+ * and the records kept until disposal. */
 import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
@@ -6,9 +7,10 @@ import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { captureFile, sameCapture, type Capture } from './capture.ts'
 import { compareText } from './compare.ts'
 import {
-  blobText, diffChanges, diffTrees, gitlinkPaths, ignoredPaths, locateGitWorkspace, snapshotTree, treeBlob,
-  type GitRunner, type GitWorkspace,
+  blobText, diffChanges, diffTrees, gitlinkPaths, headTree, ignoredPaths, locateGitWorkspace, snapshotTree, treeBlob,
+  treeEntries, writeEntryTree, type GitRunner, type GitWorkspace, type IndexEntry,
 } from './git.ts'
+import type { NumstatEntry, TreeChange } from './numstat.ts'
 import { canonicalPath, compareDisplay, displayPathOf, durablePathOf, isInside, isTemporaryPath, temporaryRoots, toPosix } from './paths.ts'
 import type {
   WorkspaceChangedFile, WorkspaceChangesSummary, WorkspaceFileDiff, WorkspacePendingChanges, WorkspacePendingFile, WorkspaceRestoreResult,
@@ -46,8 +48,32 @@ interface Repository {
   workspace: GitWorkspace
 }
 
-/** The turn-start snapshot of a located repository. */
-interface Baseline extends Repository { tree: string }
+/** One open tool call's pre-change working-tree snapshot and HEAD tree. */
+interface ToolWindow {
+  /** Private snapshot tree taken before the call ran. */
+  before: string
+  /** HEAD tree of the checkout before the call ran, when it had one. */
+  headBefore: string | undefined
+}
+
+/**
+ * One repository-covered path this turn's tool calls changed, from the earliest
+ * content before the first change to the latest content after the last one.
+ */
+interface TrackedChange {
+  /** Repository-relative path holding the content before the first change. */
+  firstPath: string
+  /** Snapshot tree holding the content before the first change. */
+  firstTree: string
+  /** Whether the path held a file before the first change. */
+  firstPresent: boolean
+  /** Repository-relative path the lineage holds after the latest change. */
+  path: string
+  /** Snapshot tree holding the content after the latest change. */
+  lastTree: string
+  /** Whether the path holds a file after the latest change. */
+  lastPresent: boolean
+}
 
 /** Where one readable side of a listed file's content lives. */
 type ContentSource =
@@ -144,12 +170,18 @@ interface TurnState {
   /** Canonical paths of that directory, resolved by the turn's baseline; undefined until then. */
   paths: Paths | undefined
   /**
-   * The turn-start snapshot once it exists. `null` means no repository or no git, so the turn summarizes file-tool
-   * captures only; `'failed'` means the repository exists but its snapshot failed, so the turn records nothing.
+   * The located repository enclosing the turn's directory; `null` means none or no git, so the turn summarizes file-tool
+   * captures only; `'failed'` means locating it failed, so the turn records nothing.
    */
-  baseline: Baseline | null | 'failed'
+  repository: Repository | null | 'failed'
   /** Content of each file-tool-mutated path before the turn's first mutation of it, by canonical absolute path. */
   readonly captures: Map<string, Capture>
+  /** Content last observed after a file-tool mutation of each captured path, by canonical absolute path. */
+  readonly observed: Map<string, Capture>
+  /** Pre-change snapshot and HEAD tree of each tool call whose window is still open, by tool call id. */
+  readonly open: Map<string, ToolWindow>
+  /** Repository-covered changes accumulated from completed tool calls, keyed by the path holding them now. */
+  readonly tracked: Map<string, TrackedChange>
   lastToolResultSeq: number
   /** Log length when the latest record attempt started; `end()` skips a turn already attempted after its last tool result. */
   attemptedAfterSeq: number
@@ -159,7 +191,8 @@ interface TurnState {
 
 function freshState(turn: number, cwd: string): TurnState {
   return {
-    turn, cwd, paths: undefined, baseline: null, captures: new Map(), lastToolResultSeq: -1, attemptedAfterSeq: -1, recordedAfterSeq: -1,
+    turn, cwd, paths: undefined, repository: null, captures: new Map(), observed: new Map(), open: new Map(), tracked: new Map(),
+    lastToolResultSeq: -1, attemptedAfterSeq: -1, recordedAfterSeq: -1,
   }
 }
 
@@ -175,16 +208,20 @@ interface Listed {
 const OVERSIZED = Symbol('oversized')
 
 /**
- * Serializes one Session's recording work: the turn-start snapshot, the
- * whole-file capture before each file-tool mutation, the turn-end snapshot
- * with its diff, and the appended `workspace/changes` event whose summary and
- * comparisons this recorder keeps. Snapshot objects and captured copies live in
- * a temporary directory owned by the recorder; disposal removes it together
+ * Serializes one Session's recording work: the working-tree snapshots bracketing
+ * each tool call, the whole-file capture before each file-tool mutation and the
+ * content observed after it, and the appended `workspace/changes` event whose
+ * summary and comparisons this recorder keeps. A tool call's window attributes
+ * only the changes present between its own pre- and post-call snapshots, so
+ * another process's edits while this Session is merely thinking or waiting stay
+ * out of the turn's summary; paths a checkout update moved (HEAD moved during
+ * the window) are likewise left out. Snapshot objects and captured copies live
+ * in a temporary directory owned by the recorder; disposal removes it together
  * with the summaries. Tool execution waits for pending work so a snapshot or
  * capture never races a mutation. A working directory outside any repository,
  * or a Host without git, gets no snapshot; its summary lists the files the file
  * tools changed. {@link moveTo} tells the recorder that the Session works in
- * another directory: turns that start afterwards are snapshotted there and
+ * another directory: tool calls that run afterwards are snapshotted there and
  * list paths relative to it, while the open turn keeps the directory it
  * started in.
  */
@@ -217,9 +254,8 @@ export class TurnRecorder {
   ) {}
 
   /**
-   * Record that the Session works in another directory from now on. Turns that
-   * start afterwards use it; the open turn keeps the directory it started in,
-   * where its baseline snapshot was taken.
+   * Record that the Session works in another directory from now on. Tool calls
+   * that run afterwards use it; the open turn keeps the directory it started in.
    * @param cwd - the Session's directory after the move.
    */
   moveTo(cwd: string): void {
@@ -227,7 +263,7 @@ export class TurnRecorder {
   }
 
   /**
-   * Open a turn with fresh per-turn state and queue its baseline snapshot.
+   * Open a turn with fresh per-turn state and queue locating its repository.
    * @param turn - the turn number from `turn/start`.
    */
   start(turn: number): void {
@@ -238,15 +274,73 @@ export class TurnRecorder {
       try {
         this.host ??= { home: await canonicalPath(homedir()), temporaryRoots: await temporaryRoots() }
         state.paths = { cwd: await realpath(cwd), ...this.host }
-        const repository = await this.locate(state.paths.cwd, signal)
-        if (repository === null) return
-        const tree = await snapshotTree(repository.git, repository.workspace, signal)
-        state.baseline = { ...repository, tree }
+        state.repository = await this.locate(state.paths.cwd, signal)
       } catch (error: unknown) {
-        // A repository whose snapshot failed must not be summarized as if it had none.
-        state.baseline = 'failed'
+        // A repository that cannot be located must not be summarized as if the directory had none.
+        state.repository = 'failed'
         throw error
       }
+    })
+  }
+
+  /**
+   * Queue the working-tree snapshot before one tool call runs. Tool execution
+   * waits for {@link settled}, so the snapshot precedes the call's mutations
+   * while changes made before the call stay outside its window.
+   * @param turn - the call's turn.
+   * @param callId - the tool call id.
+   */
+  toolStart(turn: number, callId: string): void {
+    const state = this.state
+    if (turn !== state.turn) return
+    void this.enqueue(async (signal) => {
+      const repository = state.repository
+      if (repository === null || repository === 'failed') return
+      const before = await snapshotTree(repository.git, repository.workspace, signal)
+      const head = await headTree(repository.git, repository.workspace, signal)
+      state.open.set(callId, { before, headBefore: head })
+    })
+  }
+
+  /**
+   * Close one tool call's window: snapshot the working tree again, diff the two
+   * snapshots, and keep the changed paths as this turn's own changes.
+   * @param turn - the call's turn.
+   * @param callId - the tool call id.
+   */
+  toolEnd(turn: number, callId: string): void {
+    const state = this.state
+    if (turn !== state.turn) return
+    void this.enqueue(async (signal) => {
+      const open = state.open.get(callId)
+      if (open === undefined) return
+      state.open.delete(callId)
+      const repository = state.repository
+      if (repository === null || repository === 'failed') return
+      const after = await snapshotTree(repository.git, repository.workspace, signal)
+      const headAfter = await headTree(repository.git, repository.workspace, signal)
+      await this.collectWindow(state, repository, open, after, headAfter, signal)
+    })
+  }
+
+  /**
+   * Remember the content a file-tool mutation left at a captured path, so a
+   * later cleanup of the path does not turn the edit into a deletion.
+   * @param path - absolute process path of the observed target.
+   * @param present - whether the observation found a file at the path.
+   */
+  observed(path: string, present: boolean): void {
+    const state = this.state
+    void this.enqueue(async () => {
+      if (state.paths === undefined) return
+      const absolute = await canonicalPath(path)
+      if (!state.captures.has(absolute)) return
+      if (!present) {
+        state.observed.set(absolute, { kind: 'absent' })
+        return
+      }
+      const capture = await captureFile(absolute, join(await this.scratchDir(), 'captures'), this.env.maxFileBytes)
+      if (capture !== undefined) state.observed.set(absolute, capture)
     })
   }
 
@@ -731,46 +825,55 @@ export class TurnRecorder {
 
   private async record(state: TurnState, signal: AbortSignal): Promise<void> {
     const { paths } = state
-    const { baseline } = state
-    if (paths === undefined || baseline === 'failed' || state.lastToolResultSeq < 0) return
+    const repository = state.repository
+    if (paths === undefined || repository === 'failed' || state.lastToolResultSeq < 0) return
     state.attemptedAfterSeq = state.lastToolResultSeq
+    if (repository !== null && state.open.size > 0) {
+      const after = await snapshotTree(repository.git, repository.workspace, signal)
+      const headAfter = await headTree(repository.git, repository.workspace, signal)
+      for (const [callId, open] of [...state.open]) {
+        state.open.delete(callId)
+        await this.collectWindow(state, repository, open, after, headAfter, signal)
+      }
+    }
     // Without a snapshot the working directory itself bounds the workspace.
-    const root = baseline?.workspace.root ?? paths.cwd
+    const root = repository !== null ? repository.workspace.root : paths.cwd
     const listed = new Map<string, Listed>()
     let snapshot: WorkspaceChangesSummary['snapshot']
-    if (baseline !== null) {
-      const after = await snapshotTree(baseline.git, baseline.workspace, signal)
-      snapshot = { before: baseline.tree, after }
-      const repository: Repository = { git: baseline.git, workspace: baseline.workspace }
-      const changes = await diffChanges(baseline.git, baseline.workspace, baseline.tree, after, signal)
-      for (const entry of await diffTrees(baseline.git, baseline.workspace, baseline.tree, after, signal)) {
-        const absolute = resolve(root, entry.path)
-        // A rename's baseline lives at its old path, which is where a restore puts it back.
-        const restorePath = entry.oldPath === undefined ? absolute : resolve(root, entry.oldPath)
-        listed.set(absolute, {
-          revert: { current: absolute, baseline: restorePath },
-          status: entry.oldPath === undefined ? changes.get(entry.path) ?? 'modified' : 'moved',
-          file: changedFile(paths, root, absolute, entry),
-          sources: entry.binary ? { refusal: 'binary' } : {
-            before: { kind: 'snapshot', repository, tree: baseline.tree, path: entry.oldPath ?? entry.path },
-            after: { kind: 'snapshot', repository, tree: after, path: entry.path },
-          },
-        })
+    if (repository !== null && state.tracked.size > 0) {
+      const trees = await this.buildTrees(state, repository, signal)
+      if (trees !== undefined) {
+        snapshot = trees
+        const changes = await diffChanges(repository.git, repository.workspace, trees.before, trees.after, signal)
+        for (const entry of await diffTrees(repository.git, repository.workspace, trees.before, trees.after, signal)) {
+          const absolute = resolve(root, entry.path)
+          // A rename's baseline lives at its old path, which is where a restore puts it back.
+          const restorePath = entry.oldPath === undefined ? absolute : resolve(root, entry.oldPath)
+          listed.set(absolute, {
+            revert: { current: absolute, baseline: restorePath },
+            status: entry.oldPath === undefined ? changes.get(entry.path) ?? 'modified' : 'moved',
+            file: changedFile(paths, root, absolute, entry),
+            sources: entry.binary ? { refusal: 'binary' } : {
+              before: { kind: 'snapshot', repository, tree: trees.before, path: entry.oldPath ?? entry.path },
+              after: { kind: 'snapshot', repository, tree: trees.after, path: entry.path },
+            },
+          })
+        }
       }
     }
     // Captured paths the snapshots do not cover are compared from their copies.
     const captured = [...state.captures.keys()].filter(absolute => !listed.has(absolute))
     const workTreePath = (absolute: string): string => toPosix(relative(root, absolute))
     let inWorkspace = captured.filter(absolute => isInside(root, absolute))
-    if (baseline !== null && inWorkspace.length > 0) {
+    if (repository !== null && inWorkspace.length > 0) {
       // Nested repositories and submodules are gitlinks: their contents never enter the summary.
-      const gitlinks = await gitlinkPaths(baseline.git, baseline.workspace, signal)
+      const gitlinks = await gitlinkPaths(repository.git, repository.workspace, signal)
       inWorkspace = inWorkspace.filter(absolute => ![...gitlinks].some(link => isInside(resolve(root, link), absolute)))
     }
     // A snapshot covers every workspace file except the ignored ones; without one, every file-tool edit counts.
-    const uncoveredInWorkspace = baseline === null
+    const uncoveredInWorkspace = repository === null
       ? new Set(inWorkspace.map(workTreePath))
-      : await ignoredPaths(baseline.git, baseline.workspace, inWorkspace.map(workTreePath), signal)
+      : await ignoredPaths(repository.git, repository.workspace, inWorkspace.map(workTreePath), signal)
     for (const absolute of captured) {
       // Outside the workspace, scratch files under a temporary root stay out.
       const uncovered = isInside(root, absolute)
@@ -778,8 +881,12 @@ export class TurnRecorder {
         : !isTemporaryPath(absolute, paths.temporaryRoots)
       if (!uncovered) continue
       const before = state.captures.get(absolute) as Capture
-      const after = await captureFile(absolute, join(await this.scratchDir(), 'captures'), this.env.maxFileBytes)
-      if (after === undefined || sameCapture(before, after)) continue
+      const current = await captureFile(absolute, join(await this.scratchDir(), 'captures'), this.env.maxFileBytes)
+      if (current === undefined) continue
+      // A path gone at record time keeps the content the turn's last file-tool mutation left, so a later
+      // cleanup of a worktree or branch does not turn this turn's edit into a deletion.
+      const after = current.kind === 'absent' ? state.observed.get(absolute) ?? current : current
+      if (sameCapture(before, after)) continue
       listed.set(absolute, await this.compared(paths, root, absolute, before, after))
     }
     const sorted = [...listed.values()].sort((a, b) => compareDisplay(a.file, b.file))
@@ -806,6 +913,139 @@ export class TurnRecorder {
       status: kept.map(entry => entry.status),
     })
     state.recordedAfterSeq = event.seq
+  }
+
+  /**
+   * Fold one tool call's working-tree diff into the turn's tracked changes. A
+   * path whose window change only reflects HEAD moving (a pull, merge, or
+   * checkout another process ran) stays out unless it also holds local work
+   * before or after the window.
+   */
+  private async collectWindow(
+    state: TurnState, repository: Repository, open: ToolWindow, after: string, headAfter: string | undefined, signal: AbortSignal,
+  ): Promise<void> {
+    if (open.before === after) return
+    const entries = await diffTrees(repository.git, repository.workspace, open.before, after, signal)
+    if (entries.length === 0) return
+    const changes = await diffChanges(repository.git, repository.workspace, open.before, after, signal)
+    const updates = await this.repositoryUpdatePaths(repository, open, after, headAfter, signal)
+    for (const entry of entries) {
+      const from = entry.oldPath ?? entry.path
+      if (updates !== undefined && (updates.has(from) || updates.has(entry.path))) continue
+      const status: TreeChange | 'modified' = entry.oldPath === undefined ? changes.get(entry.path) ?? 'modified' : 'moved'
+      this.trackEntry(state, entry, open.before, after, status, from)
+    }
+  }
+
+  /** Record or extend one path lineage from a tool-call window's change entry. */
+  private trackEntry(
+    state: TurnState, entry: NumstatEntry, before: string, after: string, status: TreeChange | 'modified', from: string,
+  ): void {
+    const firstPresent = status !== 'added'
+    const lastPresent = status !== 'deleted'
+    if (entry.oldPath !== undefined) {
+      const existing = state.tracked.get(from)
+      const target = state.tracked.get(entry.path)
+      if (existing !== undefined) state.tracked.delete(from)
+      if (target !== undefined && target !== existing) state.tracked.delete(entry.path)
+      const origin = existing ?? target
+      state.tracked.set(entry.path, origin === undefined
+        ? { firstPath: from, firstTree: before, firstPresent, path: entry.path, lastTree: after, lastPresent }
+        : {
+          firstPath: origin.firstPath, firstTree: origin.firstTree, firstPresent: origin.firstPresent,
+          path: entry.path, lastTree: after, lastPresent,
+        })
+      return
+    }
+    const existing = state.tracked.get(entry.path)
+    state.tracked.set(entry.path, existing === undefined
+      ? { firstPath: entry.path, firstTree: before, firstPresent, path: entry.path, lastTree: after, lastPresent }
+      : { ...existing, lastTree: after, lastPresent })
+  }
+
+  /**
+   * Paths changed between a window's two snapshots whose whole change is the
+   * checkout's HEAD moving: repository updates rather than this turn's edits.
+   * A path also modified locally before or after the window stays attributed.
+   */
+  private async repositoryUpdatePaths(
+    repository: Repository, open: ToolWindow, after: string, headAfter: string | undefined, signal: AbortSignal,
+  ): Promise<Set<string> | undefined> {
+    if (open.headBefore === undefined || headAfter === undefined || open.headBefore === headAfter) return undefined
+    const moved = await diffTrees(repository.git, repository.workspace, open.headBefore, headAfter, signal)
+    const paths = new Set<string>()
+    for (const entry of moved) {
+      paths.add(entry.path)
+      if (entry.oldPath !== undefined) paths.add(entry.oldPath)
+    }
+    if (paths.size === 0) return undefined
+    const [localBefore, localAfter] = await Promise.all([
+      diffTrees(repository.git, repository.workspace, open.headBefore, open.before, signal),
+      diffTrees(repository.git, repository.workspace, headAfter, after, signal),
+    ])
+    const local = new Set<string>()
+    for (const entry of [...localBefore, ...localAfter]) {
+      local.add(entry.path)
+      if (entry.oldPath !== undefined) local.add(entry.oldPath)
+    }
+    for (const path of local) paths.delete(path)
+    return paths
+  }
+
+  /**
+   * Write the synthetic before and after trees holding exactly the tracked
+   * lineages' first and latest contents, so one diff reports the net turn
+   * changes with git's own rename detection and line counts.
+   */
+  private async buildTrees(
+    state: TurnState, repository: Repository, signal: AbortSignal,
+  ): Promise<{ before: string; after: string } | undefined> {
+    if (state.tracked.size === 0) return undefined
+    const beforeNeeds = new Map<string, string[]>()
+    const afterNeeds = new Map<string, string[]>()
+    const addNeed = (needs: Map<string, string[]>, tree: string, path: string): void => {
+      const paths = needs.get(tree)
+      if (paths === undefined) needs.set(tree, [path])
+      else paths.push(path)
+    }
+    for (const lineage of state.tracked.values()) {
+      if (lineage.firstPresent) addNeed(beforeNeeds, lineage.firstTree, lineage.firstPath)
+      if (lineage.lastPresent) addNeed(afterNeeds, lineage.lastTree, lineage.path)
+    }
+    const beforeEntries = await this.entriesFor(repository, beforeNeeds, signal)
+    const afterEntries = await this.entriesFor(repository, afterNeeds, signal)
+    const before: IndexEntry[] = []
+    const after: IndexEntry[] = []
+    for (const lineage of state.tracked.values()) {
+      if (lineage.firstPresent) {
+        const entry = beforeEntries.get(`${lineage.firstTree}:${lineage.firstPath}`)
+        if (entry !== undefined) before.push({ ...entry, path: lineage.firstPath })
+      }
+      if (lineage.lastPresent) {
+        const entry = afterEntries.get(`${lineage.lastTree}:${lineage.path}`)
+        if (entry !== undefined) after.push({ ...entry, path: lineage.path })
+      }
+    }
+    const directory = await mkdtemp(join(await this.scratchDir(), 'trees-'))
+    try {
+      const beforeTree = await writeEntryTree(repository.git, repository.workspace, before, join(directory, 'before'), signal)
+      const afterTree = await writeEntryTree(repository.git, repository.workspace, after, join(directory, 'after'), signal)
+      return { before: beforeTree, after: afterTree }
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  }
+
+  /** Read the tree entries needed for the synthetic trees, grouped by source tree. */
+  private async entriesFor(
+    repository: Repository, needs: Map<string, string[]>, signal: AbortSignal,
+  ): Promise<Map<string, { mode: string; type: string; oid: string }>> {
+    const found = new Map<string, { mode: string; type: string; oid: string }>()
+    for (const [tree, paths] of needs) {
+      const entries = await treeEntries(repository.git, repository.workspace, tree, paths, signal)
+      for (const [path, entry] of entries) found.set(`${tree}:${path}`, entry)
+    }
+    return found
   }
 
   /**

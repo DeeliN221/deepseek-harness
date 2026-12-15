@@ -17,7 +17,7 @@ import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import * as WorkspaceChangesPlugin from '@deepseek-ai/dsh-workspace-changes'
 import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { changes, endTurn, git, startTurn, toolCall } from './support.ts'
+import { changes, endTurn, git, shell, startTurn } from './support.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 let root: string | undefined
@@ -74,8 +74,7 @@ describe('real Loader composition', { timeout: 30_000 }, () => {
     const session = await createLiveSession(context, { id: brandString<SessionId>('composed'), meta: { cwd } })
     startTurn(session, 1)
     await context.waterfall('tools/pre-execute', { agent: { session } } as never, () => Promise.resolve(undefined as never))
-    await writeFile(join(cwd, 'tracked.txt'), 'one\ntwo\n')
-    toolCall(session, 1, 'bash', { command: 'x' })
+    await shell(context, session, 1, () => writeFile(join(cwd, 'tracked.txt'), 'one\ntwo\n'))
     endTurn(session, 1)
     await context.waterfall('tools/pre-execute', { agent: { session } } as never, () => Promise.resolve(undefined as never))
     const [recorded, ...rest] = changes(context, session)

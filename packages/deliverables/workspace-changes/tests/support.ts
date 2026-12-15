@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { type ToolCallId, createAssistantMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
-import type { Session } from '@deepseek-ai/dsh-session'
+import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-fs'
 import type { WorkspaceChangesSummary } from '../src/types.ts'
@@ -33,8 +33,19 @@ export function startTurn(session: Session, turn: number): void {
   session.append('step/start', { turn, step: 1 })
 }
 
-/** Log one settled tool call with an optional result `meta`. */
-export function toolCall(session: Session, turn: number, name: string, args: unknown, result: { meta?: unknown; isError?: boolean } = {}) {
+/** One logged tool call whose result has not been appended yet. */
+export interface PendingToolCall {
+  callId: ToolCallId
+  /** Sequence of the `tool/call` event, which the result cites. */
+  seq: SessionSeq
+}
+
+/**
+ * Log the assistant tool-call message and the `tool/call` event around a call
+ * whose effect runs before {@link endToolCall}. The recorder starts its
+ * pre-change snapshot from this event.
+ */
+export function beginToolCall(session: Session, turn: number, name: string, args: unknown): PendingToolCall {
   const callId = brandString<ToolCallId>(`call-${++callNumber}`)
   const serialized = JSON.stringify(args)
   session.append('assistant/message', {
@@ -45,27 +56,71 @@ export function toolCall(session: Session, turn: number, name: string, args: unk
     }),
   }, { surfaceOp: 'append' })
   const source = session.append('tool/call', { turn, step: 1, callId, name, arguments: serialized })
+  return { callId, seq: source.seq }
+}
+
+/** Log the `tool/result` matching a started call with an optional result `meta`. */
+export function endToolCall(session: Session, turn: number, call: PendingToolCall, result: { meta?: unknown; isError?: boolean } = {}) {
   return session.append('tool/result', {
     turn, step: 1,
-    message: createToolResultMessage({ callId, content: [{ type: 'text', text: 'ok' }], isError: result.isError ?? false }),
+    message: createToolResultMessage({ callId: call.callId, content: [{ type: 'text', text: 'ok' }], isError: result.isError ?? false }),
     ...result.meta === undefined ? {} : { meta: result.meta as never },
-  }, { surfaceOp: 'append', sourceEventSeqs: [source.seq] })
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+}
+
+/** Log one settled tool call whose effect happened before it was logged. */
+export function toolCall(session: Session, turn: number, name: string, args: unknown, result: { meta?: unknown; isError?: boolean } = {}) {
+  return endToolCall(session, turn, beginToolCall(session, turn, name, args), result)
 }
 
 /**
- * Apply a fixture mutation with an explicit filesystem intent target.
+ * Run one tool call's effect between its `tool/call` and `tool/result` events,
+ * after the recorder has taken its pre-change snapshot and before its
+ * post-change snapshot is taken.
+ */
+export async function runTool(
+  ctx: Context, session: Session, turn: number, name: string, args: unknown, apply: () => Promise<void> | void,
+  result: { meta?: unknown; isError?: boolean } = {},
+): Promise<void> {
+  const call = beginToolCall(session, turn, name, args)
+  await settle(ctx, session)
+  try {
+    await apply()
+  } finally {
+    endToolCall(session, turn, call, result)
+  }
+  await settle(ctx, session)
+}
+
+/**
+ * Run one shell-style tool call's effect: changes applied inside the callback
+ * bracket the call's snapshots, so the turn attributes them to its own tool.
+ */
+export async function shell(ctx: Context, session: Session, turn: number, apply: () => Promise<void> | void, name = 'bash', args: unknown = { command: 'x' }): Promise<void> {
+  await runTool(ctx, session, turn, name, args, apply)
+}
+
+/**
+ * Apply one fixture file-tool mutation with its call/result events and its
+ * filesystem intent and observation around the effect.
  */
 export async function mutate(
   ctx: Context, session: Session, turn: number, name: string, args: unknown, path: string, apply: () => Promise<void>,
   result: { meta?: unknown; isError?: boolean } = {},
 ) {
-  const actor = { agent: { session }, name, arguments: args }
+  const call = beginToolCall(session, turn, name, args)
+  const actor = { agent: { session }, name, arguments: args, callId: call.callId }
   await ctx.waterfall('tools/pre-execute', actor as never, () => Promise.resolve(undefined as never))
   const target = await ctx.fs.resolve(path, session.header.cwd === undefined ? {} : { cwd: session.header.cwd })
   const event = name === 'edit' ? 'fs/edit-intent' : 'fs/write-intent'
   await ctx.waterfall(event, target, actor, () => undefined)
-  await apply()
-  return toolCall(session, turn, name, args, result)
+  try {
+    await apply()
+  } finally {
+    const info = await ctx.fs.stat(target).catch(() => undefined)
+    ctx.emit('fs/observed', target, info === undefined ? { kind: 'absent' } : { kind: 'present', version: info.version }, actor)
+  }
+  return endToolCall(session, turn, call, result)
 }
 
 /** Close the step and the turn. */

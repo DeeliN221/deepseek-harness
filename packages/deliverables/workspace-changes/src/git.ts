@@ -171,6 +171,92 @@ export async function snapshotTree(git: GitRunner, workspace: GitWorkspace, sign
   }
 }
 
+/** One tree entry of a snapshot tree: a file, symlink, tree, or gitlink at a path. */
+export interface TreeEntry {
+  /** Git mode bits, such as `100644` for a file or `160000` for a gitlink. */
+  mode: string
+  /** Git object type: `blob`, `tree`, or `commit` for a gitlink. */
+  type: string
+  /** Object id recorded at the path. */
+  oid: string
+}
+
+/**
+ * Read the tree entries recorded at the named paths, using literal matching so
+ * a path's own `*`, `?`, or `[` selects only that path. Paths the tree does not
+ * hold are absent from the result.
+ * @param git - command runner.
+ * @param workspace - addressed repository.
+ * @param tree - snapshot tree id.
+ * @param paths - slash-separated paths relative to the repository root.
+ * @param signal - cancellation.
+ * @returns the entries keyed by the path git reports.
+ */
+export async function treeEntries(
+  git: GitRunner, workspace: GitWorkspace, tree: string, paths: readonly string[], signal: AbortSignal,
+): Promise<Map<string, TreeEntry>> {
+  const entries = new Map<string, TreeEntry>()
+  if (paths.length === 0) return entries
+  const result = ok(await git.run(['ls-tree', '-r', '-z', tree, '--', ...paths], {
+    cwd: workspace.root, env: { ...workspace.env, GIT_LITERAL_PATHSPECS: '1' }, signal,
+  }), 'git ls-tree')
+  for (const record of result.stdout.split('\0')) {
+    if (record === '') continue
+    const tab = record.indexOf('\t')
+    if (tab < 0) continue
+    const [mode, type, oid] = record.slice(0, tab).split(' ')
+    const path = record.slice(tab + 1)
+    if (mode !== undefined && type !== undefined && oid !== undefined) entries.set(path, { mode, type, oid })
+  }
+  return entries
+}
+
+/**
+ * The tree id of the checkout's current HEAD commit, or undefined when HEAD has
+ * no commit yet.
+ * @param git - command runner.
+ * @param workspace - addressed repository.
+ * @param signal - cancellation.
+ * @returns the HEAD tree id, or undefined for an unborn HEAD.
+ */
+export async function headTree(git: GitRunner, workspace: GitWorkspace, signal: AbortSignal): Promise<string | undefined> {
+  const result = await git.run(['rev-parse', '--verify', '--quiet', 'HEAD^{tree}'], {
+    cwd: workspace.root, env: workspace.env, signal,
+  })
+  if (result.exitCode !== 0) return undefined
+  return result.stdout.trim()
+}
+
+/** One entry written into a private index for {@link writeEntryTree}. */
+export interface IndexEntry extends TreeEntry {
+  /** Slash-separated path relative to the repository root. */
+  path: string
+}
+
+/**
+ * Write a tree holding exactly the given entries through a private index,
+ * leaving the repository's own index and object store untouched. New tree
+ * objects land in the private object directory the workspace's environment
+ * addresses.
+ * @param git - command runner.
+ * @param workspace - addressed repository.
+ * @param entries - entries the tree holds; no others.
+ * @param index - private index path that is replaced with the written entries.
+ * @param signal - cancellation.
+ * @returns the written tree id.
+ */
+export async function writeEntryTree(
+  git: GitRunner, workspace: GitWorkspace, entries: readonly IndexEntry[], index: string, signal: AbortSignal,
+): Promise<string> {
+  const env = { ...workspace.env, GIT_INDEX_FILE: index }
+  ok(await git.run(['read-tree', '--empty'], { cwd: workspace.root, env, signal }), 'git read-tree')
+  if (entries.length > 0) {
+    const input = entries.map(entry => `${entry.mode} ${entry.type} ${entry.oid}\t${entry.path}\n`).join('')
+    ok(await git.run(['update-index', '--add', '--index-info'], { cwd: workspace.root, env, stdin: input, signal }), 'git update-index')
+  }
+  return ok(await git.run(['write-tree'], { cwd: workspace.root, env, signal }), 'git write-tree').stdout.trim()
+}
+
 /** A blob one snapshot tree holds at a path. */
 export interface TreeBlob {
   oid: string

@@ -12,7 +12,7 @@ import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type {} from '@deepseek-ai/dsh-fs'
 import * as WorkspaceChanges from '../src/index.ts'
-import { endTurn, git, scratchDir, settle, startTurn, toolCall } from './support.ts'
+import { endTurn, git, scratchDir, settle, shell, startTurn } from './support.ts'
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -50,27 +50,27 @@ function announcedSeq(session: Session): number {
   return event.seq
 }
 
-/** Open a turn whose baseline is recorded, change three paths, and record the turn. */
+/** Open a turn whose tool call changes three paths, and record the turn. */
 async function recordedTurn(ctx: Context, cwd: string): Promise<{ session: Session; seq: number }> {
   const session = await createLiveSession(ctx, { id: brandString<SessionId>('restore'), meta: { cwd } })
   startTurn(session, 1)
   await settle(ctx, session)
-  await writeFile(join(cwd, 'a.txt'), 'l1\nl2 model\nl3\n')
-  await writeFile(join(cwd, 'new.txt'), 'n1\n')
-  await rm(join(cwd, 'b.txt'))
-  toolCall(session, 1, 'bash', { command: 'change three paths' })
+  await shell(ctx, session, 1, async () => {
+    await writeFile(join(cwd, 'a.txt'), 'l1\nl2 model\nl3\n')
+    await writeFile(join(cwd, 'new.txt'), 'n1\n')
+    await rm(join(cwd, 'b.txt'))
+  }, 'bash', { command: 'change three paths' })
   endTurn(session, 1)
   await settle(ctx, session)
   return { session, seq: announcedSeq(session) }
 }
 
-/** Open a turn whose baseline is recorded, rename one tracked file inside it, and record the turn. */
+/** Open a turn whose tool call renames one tracked file, and record the turn. */
 async function renamedTurn(ctx: Context, cwd: string, from: string, to: string): Promise<{ session: Session; seq: number }> {
   const session = await createLiveSession(ctx, { id: brandString<SessionId>('rename'), meta: { cwd } })
   startTurn(session, 1)
   await settle(ctx, session)
-  git(cwd, 'mv', from, to)
-  toolCall(session, 1, 'bash', { command: 'rename' })
+  await shell(ctx, session, 1, () => { git(cwd, 'mv', from, to) }, 'bash', { command: 'rename' })
   endTurn(session, 1)
   await settle(ctx, session)
   return { session, seq: announcedSeq(session) }
@@ -139,9 +139,10 @@ describe('workspace-changes restore', { timeout: 30_000 }, () => {
     const session = await createLiveSession(ctx, { id: brandString<SessionId>('rename-edit'), meta: { cwd } })
     startTurn(session, 1)
     await settle(ctx, session)
-    await rename(join(cwd, 'big.txt'), join(cwd, 'moved.txt'))
-    await writeFile(join(cwd, 'moved.txt'), lines.replace('line 7\n', 'line 7 model\n'))
-    toolCall(session, 1, 'bash', { command: 'rename and edit' })
+    await shell(ctx, session, 1, async () => {
+      await rename(join(cwd, 'big.txt'), join(cwd, 'moved.txt'))
+      await writeFile(join(cwd, 'moved.txt'), lines.replace('line 7\n', 'line 7 model\n'))
+    }, 'bash', { command: 'rename and edit' })
     endTurn(session, 1)
     await settle(ctx, session)
 
