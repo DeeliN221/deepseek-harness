@@ -155,13 +155,12 @@ The result text is stdout, then a marked `[stderr]` section, then conditional ma
 <a id="further-exploration"></a>
 ## Further Exploration
 
-Read these pages when the package-level contract is not enough. They move from the shell family to the executor seam, the job runtime, and the decision notes behind the behavior.
+Read these pages when the package-level contract is not enough. They move from the shell family to the executor seam, the job runtime, and the generated catalogs.
 
 - [shell package map](../README.md) — the bash capability family and its roles.
 - [Bash executor subsystem](../../../docs/subsystems/shell.md) — request/spec vocabulary, results, and background processes.
 - [shell-env](../shell-env/README.md) — the managed `DSH_*` environment every call receives.
 - [tool-jobs](../../jobs/tool-jobs/README.md) — `job_output`, `job_list`, and `job_kill` controls for background runs.
-- [historical sandbox Agent Note](../../../.agents/notes/archived/feature/2026-07-06-sandbox.md) — escalation and mode-switching rationale.
 - [Generated tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-tool-bash) — the exact `bash` argument schema.
 - [Generated configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-bash) — every accepted config field and its source declaration.
 
@@ -255,7 +254,7 @@ These limits define when the tool is a poor fit or needs special care. They are 
 
 - **Unconfirmed resource release blocks more Bash work** — a live timed-out job retains its capacity and recovery lease. New user input resets counts without proving release. Failed range observation or a lost remote connection can leave the lease held for the service lifetime; independent non-Bash work can continue.
 - **Replay exit pills parse from result text** — output whose final line happens to be exactly `[exit code: N]` / `[killed by signal: …]` shows a wrong pill on session replay and loses that line from the card body, because the parse treats it as the marker it consumes; a display-only known residual.
-- **The `bash` tool opts out of `timeout-policy` budgets** — it keeps the executor-owned `BASH_TIMEOUT` path, per [the tool-call timeout-policy Agent Note](../../../.agents/notes/implemented/architecture/2026-07-07-tool-call-timeout-policy.md).
+- **The `bash` tool opts out of `timeout-policy` budgets** — it keeps the executor-owned `BASH_TIMEOUT` path; see [`dsh-tool-call-timeout-policy`](../../guard/timeout-policy/README.md).
 - **Long-running commands need deployment budgeting** — builds, installs, migrations, downloads, and watcher/server processes can exceed the default 600-second total limit. Configure `executionTimeoutMs` deliberately or split finite work; a larger model `timeoutMs` cannot bypass it. Termination and release confirmation can outlast the deadline.
 - **Remote commands return output only after they exit** — the exec host's `exec` has no output stream, so a remote background job shows no output until its command exits, and a remote foreground call reports no output from a timed-out command and never moves it to a job; see [Running on a remote execution host](#running-on-a-remote-execution-host).
 - **A remote job's stop needs its connection** — `killed` is reported only once the exec host confirms that the command's processes ended; a connection lost first keeps the job `stopping` with resource release unknown, and nothing on this host retries the stop or checks that host again.

@@ -155,13 +155,12 @@ kind: "package-reference"
 <a id="further-exploration"></a>
 ## 进一步探索
 
-当包级约定不够用时阅读以下页面。它们从 shell 家族逐步进入执行器 seam、任务运行时，以及行为背后的决策笔记。
+当包级约定不够用时阅读以下页面。它们从 shell 家族逐步进入执行器 seam、任务运行时与生成的目录。
 
 - [shell 包映射](../README.zh.md)——bash 能力家族及其角色。
 - [Bash 执行器子系统](../../../docs/subsystems/shell.zh.md)——请求／spec 词汇、结果与后台进程。
 - [shell-env](../shell-env/README.zh.md)——每次调用都会收到的受管 `DSH_*` 环境。
 - [tool-jobs](../../jobs/tool-jobs/README.zh.md)——后台运行的 `job_output`、`job_list` 与 `job_kill` 控制。
-- [历史沙箱 Agent Note](../../../.agents/notes/archived/feature/2026-07-06-sandbox.md)——升权与模式切换的理由。
 - [生成的工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-bash)——`bash` 参数 schema 的确切内容。
 - [生成的配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-bash)——每个受支持配置字段及其源声明。
 
@@ -255,7 +254,7 @@ renderer 输出依数据而定的 stdout 尾部，再输出可选的 `[stderr]` 
 
 - **未确认的资源释放阻塞更多 Bash 工作**——存活的已超时任务保留容量与恢复租约。新用户输入重置计数，不证明释放。范围观察失败或远程断线可能让租约在服务生命周期内一直保留；独立的非 Bash 工作可以继续。
 - **回放的退出 pill 从结果文本解析**——输出最后一行恰好是 `[exit code: N]` / `[killed by signal: …]` 时，会话回放会显示错误的 pill 并从卡片正文丢失该行，因为解析把它当作要消费的标记；这是仅影响显示的已知残留。
-- **`bash` 工具不参与 `timeout-policy` 预算**——它保留执行器自有的 `BASH_TIMEOUT` 路径，见[工具调用超时策略 Agent Note](../../../.agents/notes/implemented/architecture/2026-07-07-tool-call-timeout-policy.zh.md)。
+- **`bash` 工具不参与 `timeout-policy` 预算**——它保留执行器自有的 `BASH_TIMEOUT` 路径；参见 [`dsh-tool-call-timeout-policy`](../../guard/timeout-policy/README.zh.md)。
 - **长时间命令需要部署预算**——构建、安装、迁移、下载及 watcher/server 进程可能超过默认 600 秒总期限。请有意配置 `executionTimeoutMs` 或拆分有限工作；模型提高 `timeoutMs` 无法绕过。终止与释放确认可能晚于期限完成。
 - **远程约束由目标机器负责**——本工具只发送策略并报告目标机器观察到的事实；在那台机器上施加约束的机制属于环境 daemon（本版本在 Linux 上是 bubblewrap）。无法施加受限模式的目标机器以 `SANDBOX_UNAVAILABLE` 使调用失败，因此任何模式都不会以更弱的形态被执行。
 - **远程约束只授予远程工作区**——远程调用不会携带显式的 `additionalWritableRoots`：它们是本机授予的目录，施加策略的那台机器没有对应目录。远程 `workspace-write` 调用只能写目标目录与目标机器自己的临时区域。
