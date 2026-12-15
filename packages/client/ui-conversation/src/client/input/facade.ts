@@ -762,7 +762,11 @@ export class SessionInputShell implements SessionInput {
     return true
   }
 
-  /** Offer a file to the mounted picker while it still accepts files. */
+  /**
+   * Offer a file while the mounted picker accepts attachments.
+   * @param file - local image for this draft.
+   * @returns whether the picker accepted the image.
+   */
   attachImage(file: File): boolean {
     return this.canPickFiles() && this.filePicker?.attach?.(file) === true
   }
