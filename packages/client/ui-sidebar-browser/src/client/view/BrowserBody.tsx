@@ -16,6 +16,7 @@ import type { BrowserInjected } from '../browser/BrowserController.ts'
 import { emptyBrowserFrame } from '../browser/BrowserFrame.ts'
 import { currentBrowserTarget } from '../browser/BrowserPersistence.ts'
 import type { BrowserStore } from '../browser/store.ts'
+import { previewSource } from './preview.ts'
 import { Crop } from './Crop.tsx'
 import css from './Browser.module.css'
 
@@ -46,11 +47,16 @@ function useBrowserDraft(url: string | undefined, revision: number): readonly [s
 
 /** Render provider-neutral navigation state and optional controls. */
 export function BrowserBody(props: BrowserBodyProps): ReactNode {
-  const [cropping, setCropping] = useState(false)
   const { mount, loadUrl, restore, goBack, goForward, reload, setSandbox, useBrowserState, useStore, useTabInfo, t } = props
   const { tab } = useTabInfo()
+  const [crop, setCrop] = useState<{
+    source: string | undefined
+    tab: typeof tab.id
+    session: BrowserBodyProps['sessionId']
+    revision: number | undefined
+  }>()
   const { attachCrop } = props
-  const closeCrop = useCallback(() => { setCropping(false) }, [])
+  const closeCrop = useCallback(() => { setCrop(undefined) }, [])
   const attachSelection = useCallback((file: File) => attachCrop?.(tab.id, file) === true, [attachCrop, tab.id])
   useEffect(() => tab.actions.bindCommands({ refresh: () => { reload(tab.id) } }), [tab.actions, tab.id, reload])
   const saved = useStore(state => state.byTab[tab.id])
@@ -60,6 +66,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   const [mountEpoch, setMountEpoch] = useState(0)
   const state = useBrowserState(tab.id)
   const frame = state?.frame ?? EMPTY_FRAME
+  const cropping = crop !== undefined && crop.tab === tab.id && crop.session === props.sessionId && crop.revision === state?.addressRevision
   const restoreTarget = state === undefined ? currentBrowserTarget(initial.current) : state.restoreTarget
   const target = frame.target ?? restoreTarget
   const [draft, setDraft] = useBrowserDraft(target?.url ?? initialUrl.current, state?.addressRevision ?? 0)
@@ -107,7 +114,10 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
           onClick={externalUrl === undefined ? undefined : () => { window.open(externalUrl, '_blank', 'noopener,noreferrer') }}
         ><IconRightUpOutlineRegular size={14} /></button>
         {props.attachCrop && <button type="button" className={css.tool} aria-label={t('crop')} title={t('crop')}
-          aria-pressed={cropping} onClick={() => { setCropping(!cropping) }}>
+          aria-pressed={cropping} onClick={() => {
+            if (cropping) closeCrop()
+            else setCrop({ source: previewSource(viewportId), tab: tab.id, session: props.sessionId, revision: state?.addressRevision })
+          }}>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden>
             <path d="M4 1v11h11M1 4h11v11" stroke="currentColor" strokeWidth={ICON_REGULAR_STROKE} />
           </svg>
@@ -127,7 +137,8 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
         : t('load.failed')}</div>}
       {failure !== undefined && <div className={css.failure} role="alert">{t(`error.${failure}`)}</div>}
       <div className={css.content} aria-busy={frame.loading}>
-        {cropping && <Crop key={JSON.stringify([props.sessionId, tab.id])} t={t} close={closeCrop} attach={attachSelection} />}
+        {cropping && <Crop key={JSON.stringify([props.sessionId, tab.id])} sourceUrl={crop.source} viewportId={viewportId}
+          t={t} close={closeCrop} attach={attachSelection} />}
         <div inert={cropping} id={viewportId} className={css.viewport} aria-label={t('type.label')} />
         {restoreTarget !== undefined && <section className={css.restore} aria-label={t('restore.previous')}>
           <p className={css.restoreLabel}>{t('restore.previous')}</p>

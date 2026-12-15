@@ -7,6 +7,7 @@ import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import { createBrowserControllers, type BrowserControllerState, type BrowserInjected } from '../src/client/browser/BrowserController.ts'
 import { createBrowserStore } from '../src/client/browser/store.ts'
 import type { BrowserBodyProps } from '../src/client/view/BrowserBody.tsx'
+import { previewSource } from '../src/client/view/preview.ts'
 import { cropBounds } from '../src/client/view/Crop.tsx'
 import { BrowserBody } from '../src/client/view/BrowserBody.tsx'
 import { WEB_BROWSER_SANDBOX } from '../src/client/view/IframePresentation.ts'
@@ -39,7 +40,7 @@ const absentState = {
 }
 
 function mountBrowser(navigation?: { readonly url?: string },
-  options: { initial?: BrowserTabState; createPage?: BrowserPageFactory; refreshShortcut?: ReturnType<BrowserBodyProps['useTabInfo']>['tab']['refreshShortcut'] } = {}) {
+  options: { attachCrop?: BrowserInjected['attachCrop']; initial?: BrowserTabState; createPage?: BrowserPageFactory; refreshShortcut?: ReturnType<BrowserBodyProps['useTabInfo']>['tab']['refreshShortcut'] } = {}) {
   const store = createBrowserStore().create(`browser-body-test-${String(++mountSequence)}`)
   if (options.initial !== undefined) store.actions.replace(TAB, options.initial)
   const lifetime = new AbortController()
@@ -67,6 +68,7 @@ function mountBrowser(navigation?: { readonly url?: string },
         return params === undefined ? template : template.replace(/\{(\w+)\}/g, (_match, name: string) => String(params[name]))
       },
       ...commands,
+      ...options.attachCrop && { attachCrop: options.attachCrop },
       useBrowserState: (key: string) => {
         const state = keyedHooks.browserState(key) ?? absentState
         return useSyncExternalStore(state.subscribe, state.getSnapshot)
@@ -290,4 +292,59 @@ it('keeps only whole selected pixels even when dragging from the second button b
   expect(cropBounds(start, end, source)).toEqual({ x: 201, y: 91, width: 159, height: 89 })
   expect(cropBounds(end, start, source)).toEqual(cropBounds(start, end, source))
   expect(cropBounds(start, start, source)).toBeUndefined()
+})
+
+it('offers only manual selection if the current frame cannot be read', () => {
+  const attachCrop = vi.fn(() => true)
+  const { view } = mountBrowser({ url: 'https://remote.example/' }, { attachCrop })
+  const frame = view.container.querySelector('iframe')!
+  vi.spyOn(frame, 'contentDocument', 'get').mockReturnValue(null)
+  fireEvent.click(view.getByRole('button', { name: zh.crop }))
+  expect(view.getByText(zh['crop.manual'])).toBeDefined()
+  expect(view.getByLabelText(zh['crop.pick'], { selector: 'input' })).toBeDefined()
+  expect(view.getByRole('button', { name: zh['crop.add'] })).toHaveProperty('disabled', true)
+  fireEvent.click(view.getByRole('button', { name: zh['crop.cancel'] }))
+  expect(attachCrop).not.toHaveBeenCalled()
+})
+
+it('keeps duplicate buttons in place without serializing private values, editable text or attributes', () => {
+  const { view } = mountBrowser({ url: 'https://remote.example/' })
+  const frame = view.container.querySelector('iframe')!
+  vi.spyOn(frame, 'contentDocument', 'get').mockReturnValue(document)
+  const fixture = document.createElement('div')
+  view.container.append(fixture)
+  fixture.innerHTML = `<button title="private-note">Same</button><input value="private-input">
+    <textarea>private-text</textarea><div contenteditable><button>private-edit</button></div>
+    <button data-private>private-button</button><button>Same</button><div role="button">private-role</div><button hidden>private-hidden</button>
+    <button>private-disc</button><button>private-square</button><button>private-circle</button><a href="/">Link</a>`
+  const controls = Array.from(fixture.children)
+  for (const [index, element] of controls.entries()) {
+    vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, index * 40, 100, 30))
+    element.setAttribute('style', 'transform:none;background-image:none;visibility:visible')
+  }
+  const computedStyle = window.getComputedStyle.bind(window)
+  const styles = vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
+    const style = computedStyle(element)
+    const security = ['disc', 'square', 'circle'][controls.indexOf(element) - 8]
+    if (security) {
+      const value = style.getPropertyValue.bind(style)
+      vi.spyOn(style, 'getPropertyValue').mockImplementation(key => key === '-webkit-text-security' ? security : value(key))
+    }
+    return style
+  })
+  const hit = vi.fn((_x: number, y: number) => controls[Math.floor(y / 40)])
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: hit })
+  try {
+    const source = previewSource(frame.parentElement!.id)
+    const markup = decodeURIComponent(source ?? '')
+    expect(markup.match(/>Same</gu)).toHaveLength(2)
+    expect(markup).toContain('top: 200px')
+    expect(markup).toContain('background-color: gray')
+    expect(markup).not.toContain('private-')
+    expect(markup).toContain('>Link<')
+    expect(previewSource(frame.parentElement!.id, { x: 0, y: 40, width: 90, height: 20 })).toBeUndefined()
+  } finally {
+    styles.mockRestore()
+    Reflect.deleteProperty(document, 'elementFromPoint')
+  }
 })

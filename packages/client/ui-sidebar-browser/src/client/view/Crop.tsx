@@ -1,8 +1,9 @@
-/** Local screenshot selection. Only the confirmed PNG leaves this view. */
+/** Preview and local screenshot selection. Only the confirmed PNG leaves this view. */
 import { useCallback, useRef, useState } from 'react'
 import type { PointerEvent, ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { BrowserBodyProps } from './BrowserBody.tsx'
+import { previewSource } from './preview.ts'
 import css from './Browser.module.css'
 
 type Point = { x: number; y: number }
@@ -31,21 +32,54 @@ export function cropBounds(a: Point, b: Point, image: Pick<HTMLCanvasElement, 'w
   return width > 0 && height > 0 ? { x, y, width, height } : undefined
 }
 
-/** Select a rectangle on a local image and review it before adding it to the draft. */
-export function Crop({ t, attach, close }: Pick<BrowserBodyProps, 't'> & {
+/** Mask private areas and review a single crop before attaching it. */
+export function Crop({ t, attach, close, sourceUrl, viewportId }: Pick<BrowserBodyProps, 't'> & {
+  viewportId: string
+  sourceUrl: string | undefined
   attach: (file: File) => boolean
   close: () => void
 }): ReactNode {
-  const source = useRef<HTMLCanvasElement>(null)
+  const generation = useRef(0)
+  const source = useRef<HTMLCanvasElement | null>(null)
   const preview = useRef<HTMLCanvasElement>(null)
-  const [ready, setReady] = useState(false)
+  const [mode, setMode] = useState(sourceUrl ? 'loading' : 'manual')
+  const ready = mode === 'preview' || mode === 'local'
+  const mountSource = useCallback((canvas: HTMLCanvasElement | null) => {
+    source.current = canvas
+    if (!canvas || !sourceUrl) return
+    const token = ++generation.current
+    const image = new Image()
+    image.onload = () => {
+      if (token !== generation.current || canvas !== source.current) return
+      try {
+        canvas.width = image.naturalWidth
+        canvas.height = image.naturalHeight
+        const context = canvas.getContext('2d')
+        if (context) {
+          context.drawImage(image, 0, 0)
+          context.getImageData(0, 0, 1, 1)
+          setMode('preview')
+          return
+        }
+      } catch {
+        // Some engines disallow reading a canvas containing an SVG foreignObject.
+        canvas.width = 0
+      }
+      setMode('manual')
+    }
+    image.onerror = () => {
+      if (token === generation.current && canvas === source.current) setMode('manual')
+    }
+    image.src = sourceUrl
+  }, [sourceUrl])
+  const [masking, setMasking] = useState(false)
   const [error, setError] = useState(false)
   const [file, setFile] = useState<File>()
   const [drag, setDrag] = useState<{ id: number; a: Point; b: Point }>()
-  const generation = useRef(0)
   const load = async (image: File): Promise<void> => {
     const token = ++generation.current
-    setReady(false)
+    setMode('loading')
+    setMasking(false)
     setFile(undefined)
     setDrag(undefined)
     setError(false)
@@ -57,21 +91,39 @@ export function Crop({ t, attach, close }: Pick<BrowserBodyProps, 't'> & {
         canvas.width = bitmap.width
         canvas.height = bitmap.height
         const context = canvas.getContext('2d')
-        if (!context) { setError(true); return }
+        if (!context) { setMode('manual'); setError(true); return }
         context.drawImage(bitmap, 0, 0)
-        setReady(true)
+        setMode('local')
       } finally { bitmap.close() }
     } catch {
-      if (token === generation.current) setError(true)
+      if (token === generation.current) { setMode('manual'); setError(true) }
     }
   }
   const finish = (event: PointerEvent<HTMLCanvasElement>): void => {
     if (drag?.id !== event.pointerId) return
     setDrag(undefined)
     const canvas = event.currentTarget
-    const bounds = cropBounds(drag.a, point(event), canvas)
+    const end = point(event)
+    if (masking) {
+      const context = canvas.getContext('2d')
+      if (!context) { setError(true); return }
+      // Cover every touched pixel, including both fractional edges.
+      const left = Math.floor(Math.min(drag.a.x, end.x) * canvas.width)
+      const top = Math.floor(Math.min(drag.a.y, end.y) * canvas.height)
+      context.fillStyle = 'gray'
+      context.fillRect(left, top, Math.ceil(Math.max(drag.a.x, end.x) * canvas.width) - left,
+        Math.ceil(Math.max(drag.a.y, end.y) * canvas.height) - top)
+      setMasking(false)
+      return
+    }
+    const bounds = cropBounds(drag.a, end, canvas)
     const out = preview.current
     if (!bounds || !out) return
+    if (mode === 'preview' && previewSource(viewportId, bounds) !== sourceUrl) {
+      // Navigation, scrolling and layout changes invalidate the original coordinate map.
+      setMode('manual')
+      return
+    }
     const { x, y, width, height } = bounds
     out.width = width
     out.height = height
@@ -89,15 +141,26 @@ export function Crop({ t, attach, close }: Pick<BrowserBodyProps, 't'> & {
     if (file && attach(file)) close()
     else setError(true)
   }, [file, attach, close])
-  return <section className={css.crop} aria-label={t('crop')}>
-    <label>{t('crop.pick')}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => {
+  const reselect = useCallback(() => { setFile(undefined) }, [])
+  const live = mode === 'preview' && !file
+  return <section className={live ? css.liveCrop : css.crop} aria-label={t('crop')}>
+    {mode === 'loading' && <p role="status">{t('loading')}</p>}
+    {mode === 'manual' && <p role="status">{t('crop.manual')}</p>}
+    {live && <p className={css.hint}>{t('crop.preview')}</p>}
+    <label hidden={live}>{t('crop.pick')}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => {
       const image = event.currentTarget.files?.[0]
       event.currentTarget.value = ''
       if (image) void load(image)
     }} /></label>
-    <div className={css.sheet} hidden={!ready}>
-      <canvas ref={source} aria-label={t('crop.pick')} onPointerDown={(event) => {
-        if (!event.isPrimary || event.button !== 0) return
+    {mode === 'local' && <div><label><input type="checkbox" checked={masking} onChange={(event) => {
+      generation.current++
+      setFile(undefined)
+      setDrag(undefined)
+      setMasking(event.currentTarget.checked)
+    }} />{t('crop.mask')}</label></div>}
+    <div className={css.sheet} hidden={!ready || (mode === 'preview' && !!file)}>
+      <canvas ref={mountSource} aria-label={t(mode === 'preview' ? 'crop.preview' : 'crop.pick')} onPointerDown={(event) => {
+        if (!ready || !event.isPrimary || event.button !== 0) return
         generation.current++
         setFile(undefined)
         setError(false)
@@ -112,7 +175,8 @@ export function Crop({ t, attach, close }: Pick<BrowserBodyProps, 't'> & {
     <canvas hidden={!file} ref={preview} aria-label={t('crop.review')} />
     {file && <p>{t('crop.review')}</p>}
     {error && <p role="alert">{t('crop.error')}</p>}
-    <div className={css.cropActions}>
+    <div className={css.cropActions} hidden={live}>
+      {mode === 'preview' && file && <Button size="sm" onClick={reselect}>{t('crop')}</Button>}
       <Button size="sm" onClick={close}>{t('crop.cancel')}</Button>
       <Button size="sm" variant="primary" disabled={!file} onClick={confirm}>{t('crop.add')}</Button>
     </div>

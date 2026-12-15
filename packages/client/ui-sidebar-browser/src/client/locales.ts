@@ -1,6 +1,9 @@
 /** Locale-owned Browser tab copy. */
 export const zh = {
   'crop': '裁剪截图',
+  'crop.preview': '在当前页框选文字按钮或链接。导出时仅保留支持的控件并遮住输入框。再次点击裁剪可退出。',
+  'crop.mask': '拖动遮住一处私人信息，随后继续框选',
+  'crop.manual': '无法安全读取当前预览。请手动选择已遮住私人信息的截图。',
   'crop.pick': '选择本地截图，拖动框选控件',
   'crop.review': '请确认选区内没有私人信息。',
   'crop.error': '请检查图片和当前会话的附件权限。',
@@ -40,6 +43,9 @@ export type SidebarBrowserKey = keyof typeof zh
 /** English dictionary with the same keys. */
 export const en = {
   'crop': 'Crop screenshot',
+  'crop.preview': 'Drag over a text button or link on the page. Only supported controls and masked fields appear in the crop. Click Crop again to exit.',
+  'crop.mask': 'Drag to hide one private area, then resume cropping',
+  'crop.manual': 'Cannot read this preview safely. Choose a screenshot with private information hidden.',
   'crop.pick': 'Choose a local screenshot and drag over the control',
   'crop.review': 'Check the selection for private information.',
   'crop.error': 'Check the image and this chat’s attachment permissions.',
@@ -83,6 +89,9 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 /** Japanese copy, checked against the English keys. */
 export const ja = {
   'crop': 'スクリーンショットを切り抜く',
+  'crop.preview': 'ページ上のボタンやリンクを囲みます。対応する項目だけを残し、入力欄を隠します。',
+  'crop.mask': 'ドラッグで1か所を隠して切り抜きに戻る',
+  'crop.manual': '安全に読み取れません。個人情報を隠した画像を選択してください。',
   'crop.pick': '画像を選び、対象をドラッグで囲みます',
   'crop.review': '個人情報が含まれていないか確認してください。',
   'crop.error': '画像と添付権限を確認してください。',
@@ -119,6 +128,9 @@ export const ja = {
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
   'crop': 'Recortar captura',
+  'crop.preview': 'Marca un botón o enlace. Solo se incluyen controles compatibles y campos ocultos.',
+  'crop.mask': 'Arrastra para ocultar una zona y volver a recortar',
+  'crop.manual': 'No se puede leer la vista de forma segura. Elige una captura sin datos privados.',
   'crop.pick': 'Elige una captura local y arrastra para seleccionar',
   'crop.review': 'Comprueba que no haya datos privados.',
   'crop.error': 'Revisa la imagen y los permisos para adjuntar archivos.',
@@ -155,6 +167,9 @@ export const es = {
 /** French dictionary, checked against the English keys. */
 export const fr = {
   'crop': 'Recadrer une capture',
+  'crop.preview': 'Encadrez un bouton ou un lien. Seuls les contrôles compatibles et les champs masqués apparaîtront.',
+  'crop.mask': 'Masquez une zone par glissement puis reprenez le recadrage',
+  'crop.manual': 'Lecture sécurisée impossible. Choisissez une capture sans données privées.',
   'crop.pick': 'Choisissez une capture et faites glisser pour sélectionner',
   'crop.review': 'Vérifiez l’absence de données privées.',
   'crop.error': 'Vérifiez l’image et les droits de joindre un fichier.',
@@ -191,6 +206,9 @@ export const fr = {
 /** German dictionary, checked against the English keys. */
 export const de = {
   'crop': 'Screenshot zuschneiden',
+  'crop.preview': 'Schaltfläche oder Link markieren. Nur unterstützte Elemente und verdeckte Eingaben werden übernommen.',
+  'crop.mask': 'Einen Bereich durch Ziehen verdecken, dann weiter zuschneiden',
+  'crop.manual': 'Keine sichere Vorschau möglich. Wähle ein Bild ohne private Daten.',
   'crop.pick': 'Lokales Bild wählen und Bereich aufziehen',
   'crop.review': 'Auswahl auf private Daten prüfen.',
   'crop.error': 'Bild und Berechtigungen für Anhänge prüfen.',
@@ -227,6 +245,9 @@ export const de = {
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
   'crop': 'Обрезать снимок',
+  'crop.preview': 'Выделите кнопку или ссылку. На снимке останутся поддерживаемые элементы и скрытые поля.',
+  'crop.mask': 'Закройте один участок мышью и продолжите обрезку',
+  'crop.manual': 'Безопасное чтение недоступно. Выберите снимок без личных данных.',
   'crop.pick': 'Выберите снимок и выделите область',
   'crop.review': 'Убедитесь, что нет личных данных.',
   'crop.error': 'Проверьте изображение и права на вложения.',
@@ -263,6 +284,9 @@ export const ru = {
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
   'crop': 'Recortar captura',
+  'crop.preview': 'Marque um botão ou link. Só aparecem controles compatíveis e campos ocultos.',
+  'crop.mask': 'Arraste para ocultar uma área e volte a recortar',
+  'crop.manual': 'Não foi possível ler a prévia com segurança. Escolha uma captura sem dados privados.',
   'crop.pick': 'Escolha uma captura local e arraste para selecionar',
   'crop.review': 'Confira se há dados privados na seleção.',
   'crop.error': 'Verifique a imagem e a permissão para anexar arquivos.',
