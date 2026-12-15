@@ -202,7 +202,7 @@ export function harness(
       },
     }),
     sessionId: SESSION,
-    askSelection: vi.fn(async () => ({ ok: true as const, value: 'Example answer' })),
+    askSelection: vi.fn(async () => 'Example answer'),
     readEdit: vi.fn(async () => ({ ok: true, value: { absolutePath: ABSOLUTE_PATH, version: 'v1', text: 'source\n' } })),
     saveEdit: vi.fn(async () => ({ ok: true, value: { absolutePath: ABSOLUTE_PATH, version: 'v2' } })),
     useResource,

@@ -131,10 +131,14 @@ export async function apply(ctx: ClientContext, config: SyncedConfig<DocumentPre
       },
       inject: (sessionId, actions): TextPreviewInjected => ({
         ...face(sessionId, actions),
-        askSelection: (input, signal) => {
+        askSelection: async (input, signal, onDelta) => {
           const service = ctx.get('remote.documentPreview') as typeof ctx.remote.documentPreview | undefined
-          if (!service) throw new Error('Document questions are unavailable.')
-          return service.askSelection(sessionId, input, signal)
+          if (!service) return
+          for await (const frame of service.streamSelection(sessionId, input, signal)) {
+            if ('answer' in frame) return frame.answer
+            onDelta(frame.delta)
+          }
+          return undefined
         },
         readEdit: (path, signal) => ctx.remote.workspaceFiles.ownerRead(path, signal),
         saveEdit: (path, value, signal) => ctx.remote.workspaceFiles.saveText(path, value, signal),

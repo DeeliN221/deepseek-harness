@@ -1,18 +1,61 @@
-.dialog.dialog {
-  width: min(540px, 100%);
-  max-height: 100%;
-  color: var(--dsw-alias-label-primary);
-}
-
-.content {
+.panel {
+  display: flex;
+  flex-direction: column;
+  flex: none;
   min-height: 0;
+  min-width: 0;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+  box-sizing: border-box;
   overflow: auto;
-  overscroll-behavior: contain;
 }
-
+.panel[data-expanded=true] { flex-basis: 50%; }
+.header, .toggle, .scope { display: flex; align-items: center; gap: 6px; }
+.header { padding: 4px 10px; }
+.toggle {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  flex: 1;
+  cursor: pointer;
+  min-height: 30px;
+}
+.toggle::before {
+  content: '';
+  height: 6px;
+  width: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  margin-inline-end: 4px;
+}
+.toggle[aria-expanded=true]::before { transform: translateY(-2px) rotate(45deg); }
+.body:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-height: 130px;
+  padding: 0 12px 10px;
+  flex: 1;
+}
+.log {
+  flex: 1;
+  min-height: 42px;
+  overscroll-behavior: contain;
+  user-select: text;
+}
+.scope, .hint {
+  margin: 6px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary);
+}
+.scope { cursor: pointer; }
+.scope input { margin: 0; }
+.quote, .question { white-space: pre-wrap; }
 .quote, .log {
   overflow: auto;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 14px;
   line-height: 1.55;
@@ -22,31 +65,18 @@
   margin: 0;
   padding-inline-start: 12px;
   border-inline-start: 3px solid var(--dsw-alias-border-l3);
-  max-height: 12dvh;
+  max-height: 4.65em;
   color: var(--dsw-alias-label-secondary);
 }
 
-.log {
-  max-height: 36dvh;
-  user-select: text;
-}
-
-.log p { margin: 12px 0 0; }
-
 .log .question {
+  margin: 10px 0 10px auto;
   width: fit-content;
   max-width: 88%;
   margin-inline-start: auto;
   padding: 7px 12px;
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-interactive-bg-hover-accent);
-}
-
-.hint {
-  margin: 14px 0 8px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--dsw-alias-label-secondary);
 }
 
 .composer {
@@ -75,6 +105,6 @@
 }
 
 @media (pointer: coarse) {
-  .dialog button { min-width: 44px; min-height: 44px; }
+  .panel button { min-width: 44px; min-height: 44px; }
   .composer textarea { font-size: 16px; }
 }

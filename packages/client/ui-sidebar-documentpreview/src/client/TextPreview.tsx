@@ -448,6 +448,8 @@ export function TextPreview({
   }
   return (
     <PreviewFrame
+      footer={<SelectionChat key={`${sessionId}:${tab.contentId}`} container={bodyRef} path={displayPath}
+        askSelection={askSelection} t={t} />}
       {...frame}
       data-textpreview-state="text"
       data-textpreview-url={tab.contentId}
@@ -665,7 +667,6 @@ export function TextPreview({
           </button>
         )}
       </div>
-      <SelectionChat key={`${sessionId}:${tab.contentId}`} container={bodyRef} askSelection={askSelection} t={t} />
     </PreviewFrame>
   )
 }

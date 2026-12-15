@@ -46,6 +46,8 @@ export type PreviewFrameProps = NavigatorSeatProps & {
   readonly pathTrigger: ContextMenuTriggerProps
   /** A notice above the header. */
   readonly banner?: ReactNode
+  /** Temporary conversation below both the reader and navigator. */
+  readonly footer?: ReactNode
   /** Controls between the path and the file handoff. */
   readonly tools?: ReactNode
   /** The contributions that hand the file to the Host, in the same position in every state, before the navigator toggle. */
@@ -62,7 +64,7 @@ export type PreviewFrameProps = NavigatorSeatProps & {
  * @returns the preview root.
  */
 export function PreviewFrame({
-  path, pathTrigger, banner, tools, handoff, children, useTabInfo, renderFactorySlot, ...data
+  path, pathTrigger, banner, footer, tools, handoff, children, useTabInfo, renderFactorySlot, ...data
 }: PreviewFrameProps): ReactNode {
   return (
     <div className={css.preview} {...data}>
@@ -77,6 +79,7 @@ export function PreviewFrame({
         {children}
         <NavigatorSeat useTabInfo={useTabInfo} renderFactorySlot={renderFactorySlot} />
       </div>
+      {footer}
     </div>
   )
 }

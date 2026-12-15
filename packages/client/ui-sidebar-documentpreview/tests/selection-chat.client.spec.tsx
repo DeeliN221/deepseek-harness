@@ -14,7 +14,7 @@ function openChat() {
   const container = { current: document.createElement('div') }
   render(<>
     <div ref={container}>excerpt</div>
-    <SelectionChat container={container} askSelection={askSelection} t={harness().props().t} />
+    <SelectionChat path="notes.md" container={container} askSelection={askSelection} t={harness().props().t} />
   </>)
   function open() {
     const range = document.createRange()
@@ -36,13 +36,13 @@ function openChat() {
 
 it('sends only on request, keeps follow-ups local and aborts and forgets on close', async () => {
   const { open, send, askSelection } = openChat()
-  askSelection.mockResolvedValueOnce({ ok: true, value: 'answer' }).mockImplementation(() => new Promise(() => {}))
+  askSelection.mockResolvedValueOnce('answer').mockImplementation(() => new Promise(() => {}))
   open()
   expect(askSelection).not.toHaveBeenCalled()
   send('first')
   await screen.findByText('answer')
   send('follow-up')
-  expect(askSelection.mock.calls[1]![0]).toEqual({ selection: 'excerpt', question: 'follow-up',
+  expect(askSelection.mock.calls[1]![0]).toEqual({ selection: 'excerpt', question: 'follow-up', path: 'notes.md', includeSession: false,
     history: [{ question: 'first', answer: 'answer' }] })
   fireEvent.click(screen.getByRole('button', { name: 'selection.close' }))
   expect(askSelection.mock.calls[1]![1].aborted).toBe(true)
@@ -66,4 +66,28 @@ it('keeps a failed question editable and stops a retry without including it in h
   expect(askSelection.mock.calls[1]![1].aborted).toBe(true)
   expect(askSelection.mock.calls[1]![0].history).toEqual([])
   expect(input.value).toBe('retry')
+})
+
+it('renders streaming Markdown in place and keeps receiving while collapsed', async () => {
+  const { open, send, askSelection } = openChat()
+  const result = Promise.withResolvers<string>()
+  askSelection.mockImplementationOnce((_input, _signal, append) => {
+    append('**partial**')
+    return result.promise
+  })
+  open()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(screen.getByRole('checkbox'))
+  send('explain')
+  expect(askSelection.mock.calls[0]![0].includeSession).toBe(true)
+  expect((await screen.findByText('partial')).tagName).toBe('STRONG')
+  const toggle = screen.getByRole('button', { expanded: true })
+  fireEvent.click(toggle)
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(askSelection.mock.calls[0]![1].aborted).toBe(false)
+  result.resolve('**complete**')
+  await screen.findByText('complete')
+  fireEvent.click(toggle)
+  expect(screen.getByText('complete').tagName).toBe('STRONG')
+  expect(screen.queryByText('partial')).toBeNull()
 })

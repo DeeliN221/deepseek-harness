@@ -5,9 +5,15 @@ import type {} from '@deepseek-ai/dsh-typert-protocol'
 /** One selection and up to six preceding exchanges from its temporary conversation. */
 export interface DocumentQuestion {
   readonly selection: string
+  readonly path?: string
+  readonly nearby?: string
+  readonly includeSession?: boolean
   readonly question: string
   readonly history: readonly { readonly question: string; readonly answer: string }[]
 }
+
+/** Provisional Markdown chunks followed by a single complete answer. */
+export type SelectionFrame = { delta: string } | { answer: string }
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {

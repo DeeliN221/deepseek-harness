@@ -4,13 +4,37 @@ import { createPortal } from 'react-dom'
 import { Button, IconQuestionOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './SelectionAsk.module.css'
 
-type Quote = { text: string; left: number; top: number }
+type Quote = { anchor: Node; offset: number; text: string; left: number; top: number }
+
+// Walk only the loaded text around the actual hit, including repeated excerpts.
+function surroundingText(root: HTMLElement | null, { anchor, offset }: Quote): string {
+  if (!root?.contains(anchor)) return ''
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const origin = anchor.nodeType === Node.TEXT_NODE ? anchor : anchor.childNodes[offset] ?? anchor
+  walker.currentNode = origin
+  const text = origin.nodeType === Node.TEXT_NODE ? origin.textContent ?? '' : ''
+  const split = origin === anchor ? offset : 0
+  let before = text.slice(Math.max(0, split - 6000), split)
+  let after = text.slice(split, split + 6000)
+  while (before.length < 6000) {
+    const node = walker.previousNode()
+    if (!node) break
+    before = `${node.textContent?.slice(-6000)} ${before}`
+  }
+  walker.currentNode = origin
+  while (after.length < 6000) {
+    const node = walker.nextNode()
+    if (!node) break
+    after += ` ${node.textContent?.slice(0, 6000)}`
+  }
+  return before.slice(-6000) + after.slice(0, 6000)
+}
 
 function keepSelection(event: ReactPointerEvent): void {
   event.preventDefault()
 }
 
-function strokeText(svg: SVGSVGElement, points: number[]): { text: string; rect: DOMRect } | undefined {
+function strokeText(svg: SVGSVGElement, points: number[]): { anchor: Node; offset: number; text: string; rect: DOMRect } | undefined {
   const layer = svg.parentElement?.querySelector('[data-pdf-text]')
   const [x, y, endX, endY] = points
   if (!layer || x === undefined || y === undefined || endX === undefined || endY === undefined) return
@@ -32,6 +56,7 @@ function strokeText(svg: SVGSVGElement, points: number[]): { text: string; rect:
   const range = document.createRange()
   const nodes = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT)
   let text = ''
+  let first: { anchor: Node; offset: number } | undefined
   let last: DOMRect | undefined
   for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
     range.selectNodeContents(node)
@@ -44,14 +69,15 @@ function strokeText(svg: SVGSVGElement, points: number[]): { text: string; rect:
       const box = range.getBoundingClientRect()
       if (!crosses(box)) continue
       if (last && Math.abs(last.top - box.top) > box.height / 2) text += '\n'
+      first ??= { anchor: node, offset: range.startOffset }
       text += char
       last = box
     }
   }
-  if (last && text.trim()) return { text, rect: last }
+  if (first && last && text.trim()) return { ...first, text, rect: last }
 }
 
-function position(root: HTMLElement, rect: DOMRect, text: string, touch: boolean): Quote {
+function position(root: HTMLElement, rect: DOMRect, text: string, touch: boolean): Omit<Quote, 'anchor' | 'offset'> {
   const bounds = root.getBoundingClientRect()
   const viewport = window.visualViewport
   const x = viewport?.offsetLeft ?? 0
@@ -78,7 +104,7 @@ function position(root: HTMLElement, rect: DOMRect, text: string, touch: boolean
 export function SelectionAsk({ container, label, onAsk }: {
   container: RefObject<HTMLElement | null>
   label: string
-  onAsk: (text: string) => void
+  onAsk: (text: string, nearby: string) => void
 }): ReactNode {
   const [quote, show] = useState<Quote>()
   const button = useRef<HTMLButtonElement>(null)
@@ -94,7 +120,9 @@ export function SelectionAsk({ container, label, onAsk }: {
         return
       }
       const text = selection.toString()
-      if (text.trim()) show(position(root, selection.getRangeAt(0).getBoundingClientRect(), text, touch))
+      const range = selection.getRangeAt(0)
+      if (text.trim()) show({ ...position(root, range.getBoundingClientRect(), text, touch),
+        anchor: range.startContainer, offset: range.startOffset })
       else dismiss()
     }
     function ink(event: Event): void {
@@ -104,7 +132,7 @@ export function SelectionAsk({ container, label, onAsk }: {
       const points: unknown = event.detail
       if (!Array.isArray(points) || !points.every(point => typeof point === 'number')) return
       const hit = strokeText(event.target, points)
-      if (hit) show(position(root, hit.rect, hit.text, touch))
+      if (hit) show({ ...position(root, hit.rect, hit.text, touch), anchor: hit.anchor, offset: hit.offset })
       else dismiss()
     }
     function down(event: PointerEvent): void {
@@ -130,8 +158,8 @@ export function SelectionAsk({ container, label, onAsk }: {
   const ask = useCallback(() => {
     if (!quote) return
     show(undefined)
-    onAsk(quote.text)
-  }, [quote, onAsk])
+    onAsk(quote.text, surroundingText(container.current, quote))
+  }, [container, quote, onAsk])
   if (!quote) return null
   return createPortal(<Tooltip label={label} side="left" portal>
     <Button ref={button} className={css.ask} variant="primary" aria-label={label} icon={<IconQuestionOutlineRegular />}

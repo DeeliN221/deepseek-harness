@@ -45,7 +45,7 @@ it('keeps code whitespace and quotes once without moving focus on pointer down',
   expect(button.style.top).toBe('488px')
   expect(fireEvent.pointerDown(button)).toBe(false)
   fireEvent.click(button)
-  expect(onAsk.mock.calls).toEqual([['  a\nb']])
+  expect(onAsk.mock.calls).toEqual([['  a\nb', '  a\nb abcdef']])
   expect(screen.queryByRole('button')).toBeNull()
 })
 
@@ -90,7 +90,7 @@ it('quotes only the crossed glyphs of a reversed PDF stroke and ignores blank sp
     const stroke = (detail: number[]): boolean => fireEvent(svg, new CustomEvent('pdf-ink-selection', { bubbles: true, detail }))
     expect(stroke([4000, 1000, 1000, 1000])).toBe(true)
     fireEvent.click(screen.getByRole('button'))
-    expect(onAsk.mock.calls).toEqual([['bcd']])
+    expect(onAsk.mock.calls).toEqual([['bcd', '  a\nb abcdef']])
     stroke([1000, 8000, 4000, 8000])
     expect(screen.queryByRole('button')).toBeNull()
   } finally {

@@ -1,105 +1,141 @@
-/** Each open dialog owns its excerpt, transient history and in-flight request. */
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import type { RemoteResult } from '@deepseek-ai/dsh-api-remotes/client'
+/** Each open panel owns its excerpt, transient history and in-flight request. */
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { Button, IconSendOutlineRegular, IconStopFillRegular, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, IconSendOutlineRegular, IconStopFillRegular, IconCloseOutlineRegular, MarkdownText, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { DocumentQuestion } from '../types.ts'
 import { SelectionAsk } from './SelectionAsk.tsx'
 import css from './SelectionChat.module.css'
 
-/** The active session supplies the model route only. */
-export type AskSelection = (input: DocumentQuestion, signal: AbortSignal) => Promise<RemoteResult<string>>
-type Props = PropsLocale<'sidebarDocumentPreview'> & { askSelection: AskSelection }
+/** Stream provisional Markdown and return the final answer on success. */
+export type AskSelection = (input: DocumentQuestion, signal: AbortSignal, onDelta: (text: string) => void) => Promise<string | undefined>
+type Props = PropsLocale<'sidebarDocumentPreview'> & { askSelection: AskSelection; path: string }
 
 /**
  * Offer a temporary conversation for a selection in one document body.
  * @param props - scoped preview element, model callback and localized labels.
- * @returns the selection action or its dialog, without replacing the document.
+ * @returns the selection action or its panel, without replacing the document.
  */
-export function SelectionChat({ container, t, askSelection }: Props & { container: RefObject<HTMLElement | null> }): ReactNode {
+export function SelectionChat({ container, path, t, askSelection }: Props & { container: RefObject<HTMLElement | null> }): ReactNode {
   const [selection, setSelection] = useState('')
-  const close = useCallback(() => { setSelection('') }, [])
+  const [nearby, setNearby] = useState('')
+  const ask = useCallback((text: string, vicinity: string) => {
+    setSelection(text)
+    setNearby(vicinity)
+  }, [])
+  const close = useCallback(() => { setSelection(''); setNearby('') }, [])
   return selection === ''
-    ? <SelectionAsk container={container} label={t('selection.ask')} onAsk={setSelection} />
-    : <Questions selection={selection} t={t} askSelection={askSelection} close={close} />
+    ? <SelectionAsk container={container} label={t('selection.ask')} onAsk={ask} />
+    : <Questions selection={selection} path={path} nearby={nearby} t={t} askSelection={askSelection} close={close} />
 }
 
-function Questions({ selection, t, askSelection, close }: Props & { selection: string; close: () => void }): ReactNode {
+function Questions({ selection, nearby, path, t, askSelection, close }: Props & {
+  selection: string
+  nearby: string
+  close: () => void
+}): ReactNode {
   const [history, setHistory] = useState<DocumentQuestion['history']>([])
   const [draft, setDraft] = useState('')
   const [pending, setPending] = useState('')
+  const [partial, setPartial] = useState('')
   const [failed, setFailed] = useState(false)
+  const [expanded, setExpanded] = useState(true)
+  const [includeSession, setIncludeSession] = useState(false)
   const request = useRef<AbortController | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const log = useRef<HTMLDivElement>(null)
+  const follow = useRef(true)
+  const labels = useMemo(() => ({
+    code: { copyLabel: t('code.copy'), copiedLabel: t('code.copied'), toolbarLabels: {
+      codeLabel: t('codeBlock.title'), wrapLabel: t('codeBlock.wrap'), unwrapLabel: t('codeBlock.unwrap'),
+    } }, footnotes: t('footnotes'),
+  }), [t])
   useEffect(() => () => request.current?.abort(), [])
   useEffect(() => {
     const view = log.current
-    if (view) view.scrollTop = view.scrollHeight
-  }, [pending, history])
+    if (expanded && view && follow.current && (history.length || pending || failed)) view.scrollTop = view.scrollHeight
+  }, [expanded, pending, partial, history, failed])
   const tooLong = selection.length > 16000
+  const stop = (): void => {
+    request.current?.abort()
+    request.current = null
+    setPending('')
+    setPartial('')
+    input.current?.focus()
+  }
   const send = async (): Promise<void> => {
     const question = draft.trim()
     if (!question || request.current || tooLong) return
     const controller = new AbortController()
     request.current = controller
+    follow.current = true
     setPending(question)
     setFailed(false)
-    setDraft('')
     try {
-      const recent = history.slice(-6).map(turn => ({ ...turn, answer: turn.answer.slice(0, 8000) }))
-      const result = await askSelection({ selection, question, history: recent }, controller.signal)
+      const answer = await askSelection({ selection, question, path, includeSession,
+        ...(nearby && nearby !== selection ? { nearby } : {}),
+        history: history.slice(-6).map(turn => ({ ...turn, answer: turn.answer.slice(0, 8000) })),
+      }, controller.signal, (delta) => {
+        if (!controller.signal.aborted) setPartial(text => text + delta)
+      })
       if (controller.signal.aborted) return
-      if (result.ok) setHistory([...history, { question, answer: result.value }])
-      else {
-        setFailed(true)
-        setDraft(question)
-      }
-    } catch (_unavailable) {
-      if (controller.signal.aborted) return
-      setFailed(true)
-      setDraft(question)
+      if (answer) {
+        setHistory([...history, { question, answer }])
+        setDraft('')
+      } else setFailed(true)
+    } catch (_error) {
+      // A transport failure leaves the draft available for retry.
+      if (!controller.signal.aborted) setFailed(true)
     } finally {
       if (!controller.signal.aborted) {
         request.current = null
         setPending('')
+        setPartial('')
       }
     }
   }
-  const stop = (): void => {
-    request.current?.abort()
-    request.current = null
-    setDraft(pending)
-    setPending('')
-    input.current?.focus()
-  }
-  const submit = (): void => { input.current?.focus(); void send() }
-  const label = t(pending ? 'selection.stop' : 'selection.send')
-  return <Modal open title={t('selection.title')} closeLabel={t('selection.close')} onClose={close}
-    className={css.dialog ?? ''} contentClassName={css.content ?? ''}>
-    <blockquote className={css.quote} dir="auto">{selection}</blockquote>
-    <div className={css.log} role="log" ref={log}>
-      {history.map(({ question, answer }, index) => <div key={index}>
-        <p className={css.question} dir="auto">{question}</p>
-        <p dir="auto">{answer}</p>
-      </div>)}
-      {pending && <><p className={css.question} dir="auto">{pending}</p><p role="status">{t('selection.wait')}</p></>}
-    </div>
-    {tooLong || failed ? <p className={css.hint} role="alert">{t(tooLong ? 'selection.limit' : 'selection.error')}</p>
-      : <p className={css.hint}>{t('selection.note')}</p>}
-    {!tooLong && <div className={css.composer}>
-      <textarea data-modal-autofocus ref={input} rows={2} maxLength={2000} readOnly={!!pending}
-        aria-label={t('selection.input')} placeholder={t('selection.input')} value={draft}
-        onChange={(event) => { setDraft(event.currentTarget.value) }} onKeyDown={(event) => {
-          if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
-          event.preventDefault()
-          void send()
-        }} />
-      <Tooltip label={label} portal>
-        <Button variant="primary" aria-label={label} disabled={!pending && !draft.trim()}
+  const submit = (): void => { void send() }
+  const title = t('selection.title')
+  const action = pending ? t('selection.stop') : t('selection.send')
+  return <section aria-label={title} className={css.panel} data-expanded={expanded}>
+    <header className={css.header}>
+      <button className={css.toggle} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {title}{pending && !expanded && <span role="status">{t('selection.wait')}</span>}
+      </button>
+      <Tooltip label={t('selection.close')}><Button size="sm" variant="ghost" icon={<IconCloseOutlineRegular />}
+        aria-label={t('selection.close')} onClick={close} /></Tooltip>
+    </header>
+    <div hidden={!expanded} className={css.body}>
+      <div ref={log} className={css.log} onScroll={({ currentTarget: view }) => {
+        if (view.clientHeight) follow.current = view.scrollHeight - view.scrollTop - view.clientHeight < 32
+      }}>
+        <blockquote className={css.quote}>{selection}</blockquote>
+        <p className={css.hint}>{t('selection.note')}</p>
+        {tooLong && <p role="alert">{t('selection.limit')}</p>}
+        <div role="log" aria-label={title}>
+          {history.map(({ question, answer }, index) => <div key={index}>
+            <p className={css.question}>{question}</p>
+            <MarkdownText text={answer} labels={labels} omitHtml />
+          </div>)}
+          {pending && <p className={css.question}>{pending}</p>}
+          {pending && (partial ? <MarkdownText streaming text={partial} labels={labels} omitHtml />
+            : <span role="status">{t('selection.wait')}</span>)}
+        </div>
+        {failed && <p role="alert">{t('selection.error')}</p>}
+      </div>
+      <label className={css.scope}><input type="checkbox" checked={includeSession} disabled={!!pending}
+        onChange={event => setIncludeSession(event.currentTarget.checked)} />{t('selection.session')}</label>
+      <div className={css.composer}>
+        <textarea ref={input} rows={2} maxLength={2000} aria-label={t('selection.input')} placeholder={t('selection.input')}
+          readOnly={!!pending} value={pending ? '' : draft} onChange={event => setDraft(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            void send()
+          }} />
+        <Tooltip label={action}><Button size="sm" variant="primary" aria-label={action}
           icon={pending ? <IconStopFillRegular /> : <IconSendOutlineRegular />}
-          onClick={pending ? stop : submit} />
-      </Tooltip>
-    </div>}
-  </Modal>
+          disabled={!pending && (tooLong || !draft.trim())} onClick={pending ? stop : submit} /></Tooltip>
+      </div>
+    </div>
+  </section>
 }
