@@ -161,3 +161,44 @@ Host 的 `ctx.workspaceFiles` 服务与生成的 `workspaceFiles` Remote 命名�
 - 服务上的地址查找（`find`）：调用方用 `revealIfOpened` 打开，由停靠面去重。
 - Sidebar 自身 `sidebar://<kind>` 记账之外的导航地址；其语法等导航控制器整体做时再定。
 - 面向用户的撤销与跨类型通用内容导航栈（[已知限制](../../packages/client/ui-sidebar-right/README.zh.md#known-limitations-and-deferred-work)）；Browser 只拥有自身页面历史。
+
+<!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
+
+<a id="cordis-surface"></a>
+
+## Cordis API
+
+Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.zh.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
+
+<a id="ctxdocumentpreview--documentpreview"></a>
+
+### `ctx.documentPreview` — `DocumentPreview`
+
+Temporary answers never append to the Session or open a supplied path.
+
+```ts cordis-catalog
+/**
+ * Answer a question using the live Agent's model selection.
+ * @param agent - resolved by the Session-scoped Agent lookup.
+ * @param input - selected text, current question and temporary exchanges.
+ * @param signal - cancellation from the reader.
+ * @returns the completed text answer.
+ * @throws RemoteError for invalid input, unavailable routes or incomplete answers.
+ */
+@Remote async askSelection(agent: Agent, input: DocumentQuestion, signal: AbortSignal): Promise<string>
+
+/**
+ * Stream provisional text and a final replacement answer. Only a requested, authorized excerpt reaches the model.
+ * @param agent - live Agent selected by the Session-scoped lookup.
+ * @param input - question, selection, temporary exchanges and optional context permissions.
+ * @param signal - cancellation from the reader.
+ * @returns provisional text followed by one complete answer on success.
+ * @throws RemoteError for invalid input, unavailable routes or incomplete answers.
+ */
+@Remote({ mode: 'stream' }) async *streamSelection(agent: Agent, input: DocumentQuestion, signal: AbortSignal): AsyncIterable<SelectionFrame>
+```
+
+Types: [Agent](core.zh.md)
+
+Source: [`packages/client/ui-sidebar-documentpreview/src/index.ts`](../../packages/client/ui-sidebar-documentpreview/src/index.ts)
+<!-- END GENERATED cordis-surface -->

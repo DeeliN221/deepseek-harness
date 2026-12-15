@@ -1604,6 +1604,27 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'documentPreview',
+    summary: 'Temporary answers never append to the Session or open a supplied path.',
+    description: 'Temporary answers never append to the Session or open a supplied path.',
+    methods: [
+      {
+        signature: '@Remote async askSelection(agent: Agent, input: DocumentQuestion, signal: AbortSignal): Promise<string>',
+        description: 'Answer a question using the live Agent\'s model selection.',
+        parameters: [{ name: 'agent', description: 'resolved by the Session-scoped Agent lookup.' }, { name: 'input', description: 'selected text, current question and temporary exchanges.' }, { name: 'signal', description: 'cancellation from the reader.' }],
+        returns: 'the completed text answer.',
+        throws: ['RemoteError for invalid input, unavailable routes or incomplete answers.'],
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async *streamSelection(agent: Agent, input: DocumentQuestion, signal: AbortSignal): AsyncIterable<SelectionFrame>',
+        description: 'Stream provisional text and a final replacement answer. Only a requested, authorized excerpt reaches the model.',
+        parameters: [{ name: 'agent', description: 'live Agent selected by the Session-scoped lookup.' }, { name: 'input', description: 'question, selection, temporary exchanges and optional context permissions.' }, { name: 'signal', description: 'cancellation from the reader.' }],
+        returns: 'provisional text followed by one complete answer on success.',
+        throws: ['RemoteError for invalid input, unavailable routes or incomplete answers.'],
+      },
+    ],
+  },
+  {
     key: 'execHostOption',
     summary: 'Serves the New Session execution-host option.',
     description: 'Serves the New Session execution-host option. The execution hosts and the Session\'s selection come from `ctx.toolExecHosts`, whose `set()` validates the host and its directory and appends the Session\'s `workspace-root/change`; the directory menu reads the host through ExecHostFiles.',
@@ -9007,6 +9028,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface DirectoryRegistrationHandle {\n    (): void;\n    replace(entries: readonly LlmConfigurableProvider[]): void;\n}',
   },
   {
+    name: 'DocumentQuestion',
+    declaration: 'export interface DocumentQuestion {\n    readonly selection: string;\n    readonly path?: string;\n    readonly nearby?: string;\n    readonly includeSession?: boolean;\n    readonly question: string;\n    readonly history: readonly {\n        readonly question: string;\n        readonly answer: string;\n    }[];\n}',
+  },
+  {
     name: 'DocumentRenderer',
     declaration: 'export type DocumentRenderer = \'libreoffice\' | \'poppler\';',
   },
@@ -12123,6 +12148,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SegmentRequest extends ReadingTarget, ReadingSegment {\n    readonly seq: number;\n    readonly voice: string;\n}',
   },
   {
+    name: 'SelectionFrame',
+    declaration: 'export type SelectionFrame = {\n    delta: string;\n} | {\n    answer: string;\n};',
+  },
+  {
     name: 'SerializedElement',
     declaration: 'export interface SerializedElement {\n    readonly type: \'Box\' | \'Text\' | \'Button\';\n    readonly props: Readonly<Record<string, string | number | boolean>>;\n    readonly children: readonly SerializedNode[];\n    readonly actionId?: string;\n}',
   },
@@ -13608,7 +13637,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'TerminalCreateRequest',
-    declaration: 'export interface TerminalCreateRequest {\n    readonly shellPath?: string;\n    readonly id: WebTerminalId;\n    readonly cols: number;\n    readonly rows: number;\n}',
+    declaration: 'export interface TerminalCreateRequest {\n    readonly expectedCwd?: string;\n    readonly shellPath?: string;\n    readonly id: WebTerminalId;\n    readonly cols: number;\n    readonly rows: number;\n}',
   },
   {
     name: 'TerminalEnvironment',
