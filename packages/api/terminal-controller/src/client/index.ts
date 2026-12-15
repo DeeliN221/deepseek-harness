@@ -96,10 +96,12 @@ export class ClientTerminals extends Service {
    * @param key - sidebar occurrence key.
    * @param contentId - globally unique content identity; layout-local tab ids are not persistence keys.
    * @param terminalId - existing Host identity when restoring a listed terminal; otherwise reuse the saved content identity.
+   * @param expectedCwd - require an idle Session in this directory when creating a review terminal.
    * @param shellPath - shell a new allocation starts, chosen from discovery; absent selects the Host default.
    * @returns its observable state and terminal commands.
    */
-  view(sessionId: SessionId, key: string, contentId: string, terminalId?: WebTerminalId, shellPath?: string): TerminalView {
+  view(sessionId: SessionId, key: string, contentId: string, terminalId?: WebTerminalId,
+    shellPath?: string, expectedCwd?: string): TerminalView {
     let views = this.views.get(sessionId)
     if (views === undefined) { views = new Map(); this.views.set(sessionId, views) }
     let view = views.get(key)
@@ -108,7 +110,7 @@ export class ClientTerminals extends Service {
       const id = saved ?? randomUUID() as WebTerminalId
       this.bindings.set(sessionId, contentId, id)
       view = new TerminalView(sessionId, this.remote, this.ctx.remote, this.inventory(sessionId), id, saved === undefined,
-        signal => this.hold(sessionId, id).ready(signal), shellPath)
+        signal => this.hold(sessionId, id).ready(signal), shellPath, expectedCwd)
       views.set(key, view)
       this.reconcileHolds()
       void view.refresh()

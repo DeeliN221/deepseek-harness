@@ -20,6 +20,13 @@ import { TerminalGuideEntry } from './TerminalGuideEntry.tsx'
 import type { TerminalGuideInjected, TerminalInjected } from './face.ts'
 import { en, ja, es, fr, de, ru, pt, zh } from './locales.ts'
 
+declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
+  interface SidebarRightTabParamsMap {
+    /** Select a retained terminal or launch a shell, optionally requiring the recorded directory and an idle Session. */
+    terminal: { terminalId?: WebTerminalId; shellPath?: string; expectedCwd?: string }
+  }
+}
+
 /** Services needed by the terminal's two sidebar seats. */
 export const inject = ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs', 'webTerminals', 'theme', 'shortcuts']
 
@@ -40,10 +47,10 @@ export function apply(ctx: Context): void {
   const target = (sessionId: SessionId, key: string): SidebarRightTabParamsMap['terminal'] | undefined =>
     ctx.sidebarRight.tabDomain.occurrence(sessionId, { id: key as TabId }).navigation.getSnapshot().params
   const terminalId = (sessionId: SessionId, key: string): WebTerminalId | undefined => target(sessionId, key)?.terminalId
-  const chosenShell = (sessionId: SessionId, key: string): string | undefined => target(sessionId, key)?.shellPath
   const view = (sessionId: SessionId, key: string) => {
-    const contentId = ctx.sidebarRight.tabDomain.occurrence(sessionId, { id: key as TabId }).navigation.getSnapshot().address
-    return ctx.webTerminals.view(sessionId, key, contentId, terminalId(sessionId, key), chosenShell(sessionId, key))
+    const { address, params } = ctx.sidebarRight.tabDomain.occurrence(sessionId, { id: key as TabId }).navigation.getSnapshot()
+    const launch: SidebarRightTabParamsMap['terminal'] | undefined = params
+    return ctx.webTerminals.view(sessionId, key, address, launch?.terminalId, launch?.shellPath, launch?.expectedCwd)
   }
   const namespace = 'sidebarTerminal'
   const id = '@deepseek-ai/dsh-client-ui-sidebar-terminal'

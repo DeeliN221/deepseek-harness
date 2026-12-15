@@ -203,6 +203,7 @@ export class TerminalController extends TypertRemoteService {
     this.lifetime.signal.throwIfAborted()
     if (!/^[\w-]{1,128}$/u.test(request.id)) throw new Error('Invalid terminal identity')
     this.dimensions(request.cols, request.rows)
+    this.checkReview(agent, request)
     const owner = this.owner(agent)
     owner.lifetime.signal.throwIfAborted()
     this.requireOpen(owner, request.id)
@@ -457,6 +458,13 @@ export class TerminalController extends TypertRemoteService {
     }
   }
 
+  private checkReview(agent: Agent, request: TerminalCreateRequest, cwd = request.expectedCwd): void {
+    if (request.expectedCwd !== undefined && (!request.expectedCwd || cwd !== request.expectedCwd
+      || agent.status !== 'idle' || this.execution(agent).workingDirectory.get(agent.session) !== request.expectedCwd)) {
+      throw new Error('Review requires an idle Session in the recorded working directory')
+    }
+  }
+
   private async userLaunch(agent: Agent, request: TerminalCreateRequest, signal: AbortSignal): Promise<TerminalLaunch> {
     const { workingDirectory } = this.execution(agent)
     const cwd = await workingDirectory.ensure(agent, signal)
@@ -464,6 +472,7 @@ export class TerminalController extends TypertRemoteService {
     const shell = request.shellPath === undefined
       ? await defaultShell(subprocess, selection, signal)
       : (await discoverShells(subprocess, selection, signal)).find(candidate => candidate.path === request.shellPath)
+    this.checkReview(agent, request, cwd)
     if (shell === undefined) throw new Error('Selected shell is not available in this execution environment')
     return {
       argv: [shell.path, ...shell.args], env: { DSH_SESSION_ID: agent.id },

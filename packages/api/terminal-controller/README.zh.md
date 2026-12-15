@@ -27,6 +27,8 @@ kind: "package-reference"
 
 Web bundle 将此包与 subprocess provider、working-directory 服务、sandbox policy 和 Typert Gateway 一起挂载。`remote.terminal` 提供 `environment`、`shells`、`list`、`watch`、`create`、`retain`、`attach`、`rename` 和 `close`；每个操作均按 Session 标识限定范围。列表直接读取 Host 保留的终端，因此查看离线 Session 不会激活 Agent，也不会产生恢复错误。`watch` 在终端创建、移除以及每次状态发布后，以完整集合推送同一列表。
 
+审阅页调用 `create` 时传入 `expectedCwd`。Host 在选择 shell 前后核对智能体是否空闲、会话是否仍在指定目录。该字段不能更改会话目录。
+
 Shell 探测结果首先列出新终端将启动的那个 shell。仅当 provider 未声明默认值时，才在 POSIX 使用 `/bin/sh`，在 Windows 使用 `cmd.exe`。可选的 `shell` profile 通过可执行路径 `path`、显示名称 `name` 和参数 `args`（默认 `[]`）覆盖这一选择。探测还会通过执行 provider 检查 `shellCandidates`，并省略确定未找到的候选，Agent 启动正是借此找到它偏好的 shell。同一可执行文件名（不区分大小写，忽略 `.exe`）只列出最早的一项，因为 PATH 查找可能经由其他目录找到默认 shell，例如 merged-`/usr` 系统上 `/bin/bash` 对应的 `/usr/bin/bash`。创建请求可带显式 `shellPath` 并再次验证；解析或传输失败会直接报告，不启动其他 shell。请求不带 shell 时（Web 侧栏的每次启动都如此）启动本 Session 目录偏好的那个 shell：位于任一已挂载 Windows 盘上的目录启动这些盘上可用的第一个 Windows shell——任一块盘上的 PowerShell 都优先于 `cmd.exe`——其余目录启动配置或执行环境的默认 shell。盘列表就是执行环境的挂载表，每次选择终端 shell 时读取一次，因此 Host 运行期间新挂载的盘无需重启即可出现，装着 Windows 的那块盘也不必是 Session 目录所在的盘。每个 profile 带有 `platform`，即该 shell 进程自身的平台，因此挂载 Windows 盘的 WSL 环境会同时列出两者。交叉运行的 shell 按 WSL 的转换方式在 Session 目录中启动：盘上的路径得到其 Windows 形式，仅存在于 WSL 的路径得到 `\\wsl.localhost\` 共享路径。Agent 终端不会启动这类 shell，因为限制与历史隔离都是 POSIX 机制。环境查询读取当前目录和限制，不校验文件系统或解析 shell，因此目录或默认 shell 不可用时仍可重新连接已有进程。POSIX 自动 profile 以交互模式启动，PowerShell 使用 `-NoLogo`，补全和启动配置仍由 shell 提供。新终端启动前通过[工作目录服务](../../session/working-directory/README.zh.md)校验当前目录，并采用该服务的恢复行为。已有终端保留其进程目录。用户终端使用执行环境中系统用户的权限，独立于 Agent 的沙箱模式和审批策略。操作系统和容器的限制仍然生效；DSH 不提升用户权限。Subprocess provider 继续清除环境中的凭据变量。
 
 | 配置 | 默认值 | 含义 |

@@ -8,11 +8,11 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import type { ReactNode } from 'react'
 import {
   IconChevronDownOutlineRegular, IconCompareSplitOutlineRegular, IconInspectOutlineRegular,
-  IconNowrapFillRegular, IconWrapFillRegular, Menu, PathLabel, Tooltip,
+  IconNowrapFillRegular, IconTerminalOutlineRegular, IconWrapFillRegular, Menu, PathLabel, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
-import { fileAddressFor, resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
+import { fileAddressFor, isAbsoluteWorkspacePath, relativeDirectoryUnder, resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import type { WorkspaceChangedFile } from '@deepseek-ai/dsh-workspace-changes/types'
 import { changedFileUrl, changesDiffUrl, changesSummaryUrl, parseChangesReviewAddress } from '../changes.ts'
 import type { ChangesDiffStore } from './changes-diff.ts'
@@ -38,6 +38,7 @@ export interface ReviewInjected {
   loadChangesSummary: ChangesSummaryStore['load']
   loadChangesDiff: ChangesDiffStore['load']
   reloadPresentedHost: PresentedOpenController['loadHost']
+  checkFile: (url: string, signal: AbortSignal) => Promise<boolean>
   openChanged: PresentedOpenController['openChanged']
 }
 
@@ -68,7 +69,7 @@ function Counts({ file, t }: { file: WorkspaceChangedFile } & PropsLocale<typeof
  */
 export function ReviewTab({
   useTabInfo, sessionId, useSessions, useChat, useStore, actions, useChangesSummary, useChangesDiff, usePresentedOpen, usePresentedHost,
-  loadChangesSummary, loadChangesDiff, reloadPresentedHost, openChanged, t, renderSlot,
+  loadChangesSummary, loadChangesDiff, reloadPresentedHost, checkFile, openChanged, t, renderSlot,
 }: ReviewTabProps): ReactNode {
   const { tab } = useTabInfo()
   const { navigation, signal } = tab
@@ -76,6 +77,8 @@ export function ReviewTab({
   if (coordinates === undefined) throw new Error(`ui-deliverables: not a review address "${tab.contentId}"`)
   const { seq } = coordinates
   const cwd = useSessions(sessions => selectSessionDirectory(sessions, sessionId))
+  const idle = useSessions(sessions => sessions.phase === 'ready' && sessions.ids.includes(sessionId)
+    && sessions.byId[sessionId]?.running === false)
   const prompts = useChat(chat => chat.nodes.turnDataSource(coordinates.turn, 'user'))
   const subscribe = useCallback((notify: () => void) => prompts.subscribe(notify), [prompts])
   const requests = useSyncExternalStore(subscribe, () => prompts.getSnapshot())
@@ -106,6 +109,17 @@ export function ReviewTab({
   // A navigated index the summary does not list falls back to the first file.
   const index = state !== undefined && files[state.index] !== undefined ? state.index : 0
   const file = files[index]
+  const ready = idle && turnCwd !== undefined && isAbsoluteWorkspacePath(turnCwd) && turnCwd === cwd
+  const local = ready && file !== undefined && relativeDirectoryUnder(turnCwd, resolveWorkspacePath(turnCwd, file.path)) !== undefined
+  const [denied, setDenied] = useState<string>()
+  const url = changedFileUrl(sessionId, seq, index)
+  const openFile = async (): Promise<void> => {
+    if (!local) return
+    const allowed = await checkFile(url, signal).catch(() => false)
+    if (signal.aborted) return
+    setDenied(allowed ? undefined : url)
+    if (allowed) tab.actions.openResource(fileAddressFor(sessionId, turnCwd, file.path))
+  }
   const diffState = useChangesDiff(value => file === undefined ? undefined : value[changesDiffUrl(sessionId, seq, index)])
   useEffect(() => {
     if (file !== undefined && diffState === undefined) void loadChangesDiff(sessionId, seq, index)
@@ -154,19 +168,28 @@ export function ReviewTab({
               {wrap ? <IconNowrapFillRegular /> : <IconWrapFillRegular />}
             </button>
           </Tooltip>
-          {file !== undefined && <Tooltip label={t('review.openFile')} side="bottom" delayMs={500}>
+          {ready && file !== undefined && <Tooltip label={t('review.terminal')} side="bottom" delayMs={500}>
+            <button type="button" className={css.tool} aria-label={t('review.terminal')} data-review-tool="terminal"
+              onClick={() => { tab.actions.openTab('terminal', { params: { expectedCwd: turnCwd } }) }}>
+              <IconTerminalOutlineRegular />
+            </button>
+          </Tooltip>}
+          {local && <Tooltip label={t('review.openFile')} side="bottom" delayMs={500}>
             <button type="button" className={css.tool} aria-label={t('review.openFileAria', { name: file.display })} data-review-tool="open-file"
-              onClick={() => { tab.actions.openResource(fileAddressFor(sessionId, cwd, resolveWorkspacePath(turnCwd, file.path))) }}>
+              onClick={() => { void openFile() }}>
               <IconInspectOutlineRegular />
             </button>
           </Tooltip>}
-          {file !== undefined && renderSlot('deliverables.review.file.actions', {
+          {local && renderSlot('deliverables.review.file.actions', {
             actionUrl: changedFileUrl(sessionId, seq, index), available: native,
             pending: phase === 'opening' || phase === 'revealing',
             onAction: (action, application) => openChanged(sessionId, seq, index, action, application),
           })}
         </span>
       </div>
+      {file !== undefined && (!local || denied === url) && <div role="status" className={css.record}>
+        {t('review.readOnly')}
+      </div>}
       {file !== undefined && <details className={css.record}>
         <summary>{t('review.record', { cwd: turnCwd ?? '—' })}</summary>
         <div>{sessionId}</div>

@@ -60,7 +60,7 @@ async function mountPlugin() {
     boundTerminal: vi.fn((_sessionId: SessionId, contentId: string) => bound.get(contentId)),
     shells: vi.fn(async () => [{ path: '/bin/bash', name: 'bash', args: ['-i'], platform: 'posix' as const }]),
   }
-  let params: { terminalId?: WebTerminalId; shellPath?: string } | undefined
+  let params: { terminalId?: WebTerminalId; shellPath?: string; expectedCwd?: string } | undefined
   const occurrence = vi.fn(() => ({ navigation: { getSnapshot: () => ({ params, address: 'sidebar://terminal/content' }) } }))
   const sidebarTabs: { id: string; kind: string; contentId: string }[] = []
   let adopted = true
@@ -131,16 +131,19 @@ it('registers terminal views and the agent terminal opener without recovery or c
     // The body reads the application theme through the global `useTheme` standard prop, not an injected source.
     expect(face).not.toHaveProperty('hooks')
     expect(face.view('tab')).toBe(h.model)
-    expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'tab', 'sidebar://terminal/content', undefined, undefined)
+    expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'tab', 'sidebar://terminal/content', undefined, undefined, undefined)
     const terminalId = 'retained' as WebTerminalId
     h.setParams({ terminalId })
     expect(face.keyedHooks.terminal('tab')).toBe(h.model.state)
-    expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'tab', 'sidebar://terminal/content', terminalId, undefined)
+    expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'tab', 'sidebar://terminal/content', terminalId, undefined, undefined)
     expect(h.occurrence).toHaveBeenLastCalledWith(sessionId, { id: 'tab' })
     const chosen = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
     h.setParams({ shellPath: chosen })
     face.view('shell-tab')
-    expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'shell-tab', 'sidebar://terminal/content', undefined, chosen)
+    expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'shell-tab', 'sidebar://terminal/content', undefined, chosen, undefined)
+    h.setParams({ expectedCwd: '/project/topic' })
+    face.view('review-tab')
+    expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'review-tab', 'sidebar://terminal/content', undefined, undefined, '/project/topic')
     const guideFace = h.entries[0]!.inject(sessionId) as TerminalGuideInjected
     expect(guideFace.hooks.catalog).toBe(h.shortcuts.catalog)
     expect(guideFace.shells()).toEqual(h.terminals.shells.mock.results.at(-1)?.value)

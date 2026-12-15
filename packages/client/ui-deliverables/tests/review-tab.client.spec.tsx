@@ -161,6 +161,7 @@ describe('ReviewTab', () => {
       loadChangesSummary: vi.fn<ReviewInjected['loadChangesSummary']>(() => Promise.resolve()),
       loadChangesDiff: vi.fn<ReviewInjected['loadChangesDiff']>(() => Promise.resolve()),
       reloadPresentedHost: vi.fn<ReviewInjected['reloadPresentedHost']>(() => Promise.resolve()),
+      checkFile: vi.fn<ReviewInjected['checkFile']>(async () => true),
       openChanged: vi.fn<ReviewInjected['openChanged']>(() => Promise.resolve({ kind: 'opened' })),
     }
     const sessions: SessionListState = {
@@ -192,7 +193,7 @@ describe('ReviewTab', () => {
     } as ReviewTabProps
     const view = render(<ReviewTab {...runtime} />)
     return {
-      view, injected, tabActions, store, aborter, summaries, diffs, controller,
+      view, injected, tabActions, store, aborter, summaries, diffs, controller, sessions,
       rerender: () => { view.rerender(<ReviewTab {...runtime} />) },
     }
   }
@@ -334,7 +335,7 @@ describe('ReviewTab', () => {
     expect(view.getByText('after')).toBeTruthy()
   })
 
-  it('opens a file against the directory its turn started in after the Session moved', () => {
+  it('keeps both nested and sibling paths read-only after a directory change', () => {
     const summaries = new ChangesSummaryStore()
     summaries.state.set({ [SUMMARY_URL]: { ...summary, files: [
       { path: 'notes.txt', display: 'notes.txt', added: 1, deleted: 1 },
@@ -345,38 +346,70 @@ describe('ReviewTab', () => {
     expect(outside.view.getByText('Fix the layout')).toBeTruthy()
     expect(outside.view.queryByText('Later request')).toBeNull()
     expect(outside.view.getByText(/The current directory/).textContent).toContain(moved)
-    fireEvent.click(outside.view.getByRole('button', { name: 'Open notes.txt in sidebar' }))
-    // The Session's directory no longer contains the file, so its address carries the absolute path.
-    expect(outside.tabActions.openResource).toHaveBeenCalledWith(fileAddressFor(SESSION, moved, '/work/app/notes.txt'))
+    expect(outside.view.queryByRole('button', { name: en['review.terminal'] })).toBeNull()
+    expect(outside.view.container.querySelector('[data-review-tool="open-file"]')).toBeNull()
     outside.view.unmount()
     const inside = mount({ summaries, cwd: moved, params: { index: 1 } })
-    fireEvent.click(inside.view.getByRole('button', { name: 'Open .agents/worktrees/topic/src/a.ts in sidebar' }))
-    expect(inside.tabActions.openResource).toHaveBeenCalledWith(fileAddressFor(SESSION, moved, 'src/a.ts'))
+    expect(inside.view.container.querySelector('[data-review-tool="open-file"]')).toBeNull()
   })
 
-  it('opens the whole file in the sidebar and the native open only with a desktop', () => {
+  it('allows takeover only after the original Session stops and the Host confirms the file', async () => {
     const summaries = new ChangesSummaryStore()
     summaries.state.set({ [SUMMARY_URL]: summary })
     const controller = new PresentedOpenController()
     controller.host.set({ name: 'desktop', available: true, fileManager: 'finder' })
-    const { view, injected, tabActions } = mount({ summaries, controller, params: { index: 1 } })
+    const { sessions, rerender, view, injected, tabActions } = mount({ summaries, controller })
+    const other = brandString<SessionId>('other')
+    const owner = sessions.byId[SESSION]!
+    sessions.ids.unshift(other)
+    sessions.byId[other] = { ...owner, id: other, cwd: '/other/app' }
+    sessions.byId[SESSION] = { ...owner, running: true }
+    rerender()
+    expect(view.getByText(en['review.readOnly'])).toBeTruthy()
+    expect(view.queryByRole('button', { name: en['review.terminal'] })).toBeNull()
+    expect(view.queryByRole('button', { name: 'Native file action' })).toBeNull()
+    expect(view.container.querySelector('[data-review-tool="open-file"]')).toBeNull()
+    sessions.byId[SESSION] = owner
+    sessions.ids.pop()
+    rerender()
+    expect(view.queryByRole('button', { name: en['review.terminal'] })).toBeNull()
+    sessions.ids.push(SESSION)
+    rerender()
+    fireEvent.click(view.getByRole('button', { name: en['review.terminal'] }))
+    expect(tabActions.openTab).toHaveBeenCalledWith('terminal', { params: { expectedCwd: '/work/app' } })
+    injected.checkFile.mockResolvedValueOnce(false)
+    const open = view.getByRole('button', { name: 'Open src/app/main.ts in sidebar' })
+    await act(async () => { fireEvent.click(open) })
+    expect(tabActions.openResource).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(open) })
+    expect(tabActions.openResource).toHaveBeenCalledWith(fileAddressFor(SESSION, '/work/app', 'src/app/main.ts'))
+  })
+
+  it('keeps external files read-only and offers native actions for local files only on desktop', () => {
+    const summaries = new ChangesSummaryStore()
+    summaries.state.set({ [SUMMARY_URL]: summary })
+    const controller = new PresentedOpenController()
+    controller.host.set({ name: 'desktop', available: true, fileManager: 'finder' })
+    const external = mount({ summaries, controller, params: { index: 1 } })
+    expect(external.view.getByText(en['changes.oversized'])).toBeTruthy()
+    expect(external.view.queryByRole('button', { name: 'Native file action' })).toBeNull()
+    expect(external.view.container.querySelector('[data-review-tool="open-file"]')).toBeNull()
+    external.view.unmount()
+    const { view, injected } = mount({ summaries, controller, params: { index: 2 } })
     expect(injected.reloadPresentedHost).not.toHaveBeenCalled()
     expect(view.container.querySelector('[data-review-tool="open-file"] svg')?.getAttribute('width')).toBe('12')
-    fireEvent.click(view.getByRole('button', { name: 'Open ~/out/big.bin in sidebar' }))
-    expect(tabActions.openResource).toHaveBeenCalledWith(fileAddressFor(SESSION, '/work/app', '/tmp/out/big.bin'))
     fireEvent.click(view.getByRole('button', { name: 'Native file action' }))
-    expect(injected.openChanged).toHaveBeenCalledWith('viewed', 5, 1, 'open', undefined)
-    act(() => { controller.state.set({ 'api/changes.open?sessionId=viewed&seq=5&index=1': 'opening' }) })
+    expect(injected.openChanged).toHaveBeenCalledWith('viewed', 5, 2, 'open', undefined)
+    act(() => { controller.state.set({ 'api/changes.open?sessionId=viewed&seq=5&index=2': 'opening' }) })
     expect((view.getByRole('button', { name: 'Native file action' }) as HTMLButtonElement).disabled).toBe(true)
-    act(() => { controller.state.set({ 'api/changes.open?sessionId=viewed&seq=5&index=1': 'error' }) })
-    act(() => { controller.state.set({ 'api/changes.open?sessionId=viewed&seq=5&index=1': 'nativeUnavailable' }) })
+    act(() => { controller.state.set({ 'api/changes.open?sessionId=viewed&seq=5&index=2': 'error' }) })
+    act(() => { controller.state.set({ 'api/changes.open?sessionId=viewed&seq=5&index=2': 'nativeUnavailable' }) })
     expect(view.queryByRole('button', { name: 'Native file action' })).toBeNull()
     act(() => {
       controller.state.set({})
       controller.host.set({ name: 'server', available: false, fileManager: null })
     })
     expect(view.queryByRole('button', { name: 'Native file action' })).toBeNull()
-    expect(view.getByText(en['changes.oversized'])).toBeTruthy()
   })
 
   it('states the summary and comparison that stand in for hunks, and retries a failed read', () => {

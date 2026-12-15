@@ -87,6 +87,23 @@ function fixture(overrides: Partial<Config> = {}, mountTable: string | (() => st
 }
 
 describe('TerminalController', () => {
+  it('checks review ownership again after asynchronous directory resolution', async () => {
+    const { controller, agent, subprocess, workingDirectory } = fixture()
+    const review = { ...request, expectedCwd: '/workspace' }
+    await expect(controller.create(agent, review, signal())).rejects.toThrow('idle Session')
+    Object.assign(agent, { status: 'idle' })
+    await expect(controller.create(agent, { ...review, expectedCwd: '/other' }, signal())).rejects.toThrow('recorded working directory')
+    workingDirectory.ensure.mockImplementationOnce(async () => {
+      Object.assign(agent, { status: 'running' })
+      return '/workspace'
+    })
+    await expect(controller.create(agent, review, signal())).rejects.toThrow('idle Session')
+    expect(subprocess.spawnTerminal).not.toHaveBeenCalled()
+    Object.assign(agent, { status: 'idle' })
+    await expect(controller.create(agent, review, signal())).resolves.toMatchObject({ cwd: '/workspace' })
+    await controller.close(agent, id)
+  })
+
   it('resolves execution services from an Agent plugin context without consumer injections', async () => {
     const { ctx, controller } = fixture()
     let agent: Agent | undefined

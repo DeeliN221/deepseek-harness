@@ -1,4 +1,6 @@
 /** Serve change summaries and comparisons, and open declared or changed workspace files verified by the viewed Session's filesystem. */
+import { isAbsolute, relative, sep } from 'node:path'
+import type {} from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-workspace-files'
 import type {} from '@deepseek-ai/dsh-fs'
@@ -101,7 +103,7 @@ async function readTarget(ctx: Context, request: Request, id: string, seq: numbe
  * filesystem; a directory is verified by the Host filesystem mapping alone.
  * @returns the HTTP status to answer with.
  */
-async function openVerified(ctx: Context, request: Request, path: string, action: 'open' | 'reveal'): Promise<Response> {
+async function openVerified(ctx: Context, request: Request, path: string, action: 'open' | 'reveal', allowed?: () => boolean): Promise<Response> {
   const { fs } = ctx
   const mapped = fs.processPathFromHostPath(path)
   if (mapped === undefined || fs.processPath(await fs.resolve(mapped, { signal: request.signal })) !== path) {
@@ -112,6 +114,7 @@ async function openVerified(ctx: Context, request: Request, path: string, action
     return Response.json(await ctx.desktopFiles.applications({ path }, request.signal),
       { headers: { 'cache-control': 'no-store' } })
   }
+  if (allowed !== undefined && !allowed()) return new Response('Review is read-only.', { status: 409 })
   const application = new URL(request.url).searchParams.get('application')
   await ctx.desktopFiles.open({ path, ...(action === 'reveal' ? { action }
     : application === null ? {} : { application }) }, request.signal)
@@ -258,20 +261,30 @@ function handlePendingAcknowledge(ctx: Context, request: Request): Response {
 
 async function handleChangesOpen(ctx: Context, request: Request): Promise<Response> {
   const action = new URL(request.url).searchParams.get('action') ?? 'open'
-  if (action !== 'open' && action !== 'reveal') return new Response('Invalid file action.', { status: 400 })
+  if (action !== 'open' && action !== 'reveal' && action !== 'check') return new Response('Invalid file action.', { status: 400 })
   const coordinates = changedFileCoordinates(request)
   if (coordinates instanceof Response) return coordinates
   const { id, seq, index } = coordinates
   try {
     request.signal.throwIfAborted()
-    if (!ctx.desktopFiles.hostDesktop().available) return new Response('Host desktop unavailable.', { status: 409 })
+    if (action !== 'check' && !ctx.desktopFiles.hostDesktop().available) return new Response('Host desktop unavailable.', { status: 409 })
     const changes = ctx.workspaceChanges.summary(id, seq)
     if (changes === undefined) return new Response('Change summary unavailable.', { status: 404 })
     const workspaceRoot = changes.cwd
     const file = changes.files[index]
     if (file === undefined) return new Response('Changed file not found in this summary.', { status: 404 })
     const { absolutePath: path } = await ctx.workspaceFiles.stat({ sessionId: id, workspaceRoot }, file.path, request.signal)
-    return await openVerified(ctx, request, path, action)
+    const root = ctx.fs.processPath(await ctx.fs.resolve(workspaceRoot, { signal: request.signal }))
+    const child = relative(root, path)
+    const allowed = (): boolean => {
+      const agent = ctx.get('agents')?.get(id)
+      return agent?.status === 'idle' && agent.ctx.get('workingDirectory')?.get(agent.session) === workspaceRoot
+    }
+    if (!isAbsolute(workspaceRoot) || !child || child === '..' || child.startsWith(`..${sep}`) || isAbsolute(child) || !allowed()) {
+      return new Response('Review is read-only.', { status: 409 })
+    }
+    if (action === 'check') return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
+    return await openVerified(ctx, request, path, action, allowed)
   } catch (error: unknown) {
     request.signal.throwIfAborted()
     return new Response('Changed file unavailable.', { status: failureStatus(error) })

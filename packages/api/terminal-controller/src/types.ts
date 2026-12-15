@@ -123,6 +123,8 @@ export interface TerminalScreenMark {
 
 /** Create is idempotent for an open identity; closed identities cannot be recreated. */
 export interface TerminalCreateRequest {
+  /** For review takeover, require an idle Agent still in this directory. Never selects the launch directory. */
+  readonly expectedCwd?: string
   /** A path returned by shell discovery; absent selects the execution default. */
   readonly shellPath?: string
   readonly id: WebTerminalId

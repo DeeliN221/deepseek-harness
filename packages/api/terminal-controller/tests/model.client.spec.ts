@@ -30,7 +30,8 @@ function failure(message: string): RemoteResult<never> {
   return { ok: false, error: new RemoteError('gateway/bad-request', message, {}) }
 }
 
-function fixture(prepareStream?: <Item>(stream: RemoteStream<Item>) => void, inputWindow?: RemoteUplinkWindow, shellPath?: string) {
+function fixture(prepareStream?: <Item>(stream: RemoteStream<Item>) => void, inputWindow?: RemoteUplinkWindow,
+  shellPath?: string, expectedCwd?: string) {
   const rosterFrames: WebTerminalInfo[][] = []
   const attachments: StreamHandle[] = []
   const sent: TerminalInput[][] = []
@@ -78,7 +79,7 @@ function fixture(prepareStream?: <Item>(stream: RemoteStream<Item>) => void, inp
   cleanups.push(async () => { await Promise.all(streams.map(stream => stream.dispose())) })
   const inventory = new TerminalInventory(() => remote.list(sessionId))
   cleanups.push(() => inventory.dispose())
-  const model = new TerminalView(sessionId, remote, gateway, inventory, info.id, true, undefined, shellPath)
+  const model = new TerminalView(sessionId, remote, gateway, inventory, info.id, true, undefined, shellPath, expectedCwd)
   cleanups.push(() => model.dispose())
   return { model, remote, gateway, options, streams, generation, attachments, sent }
 }
@@ -275,6 +276,12 @@ it('renames an existing terminal, skips unchanged names, and exposes rename fail
   await model.dispose()
   await model.rename('Ignored')
   expect(remote.rename).toHaveBeenCalledTimes(2)
+})
+
+it('passes the review directory to the Host when creating a terminal', async () => {
+  const { model, remote } = fixture(undefined, undefined, undefined, '/work/app')
+  await model.refresh()
+  expect(remote.create).toHaveBeenCalledWith(sessionId, expect.objectContaining({ expectedCwd: '/work/app' }), expect.any(AbortSignal))
 })
 
 it('creates a new terminal in the shell its occurrence chose', async () => {

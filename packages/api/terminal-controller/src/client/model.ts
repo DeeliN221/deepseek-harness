@@ -87,6 +87,7 @@ export class TerminalView {
    * @param id - Host terminal identity, reused when recovering an item from its Session list.
    * @param createWhenMissing - allow allocation only for a new tab, never a listed terminal.
    * @param retain - window hold acknowledgement required before output attachment.
+   * @param expectedCwd - require an idle Session in this directory when creating a review terminal.
    * @param shellPath - shell a new allocation starts, chosen from discovery; absent selects the Host default.
    */
   constructor(
@@ -98,6 +99,7 @@ export class TerminalView {
     private createWhenMissing = true,
     private readonly retain?: (signal: AbortSignal) => Promise<void>,
     private readonly shellPath?: string,
+    private readonly expectedCwd?: string,
   ) {}
 
   /**
@@ -149,6 +151,7 @@ export class TerminalView {
       const info = valueOf(await this.remote.create(this.sessionId, {
         id: this.id,
         cols: Math.min(80, environment.maxCols), rows: Math.min(24, environment.maxRows),
+        ...this.expectedCwd === undefined ? {} : { expectedCwd: this.expectedCwd },
         ...this.shellPath === undefined ? {} : { shellPath: this.shellPath },
       }, this.lifetime.signal))
       if (!this.lifetime.signal.aborted) {

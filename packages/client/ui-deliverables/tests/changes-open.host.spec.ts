@@ -61,6 +61,9 @@ async function fixture() {
   const readEvent = vi.fn(async (_request: SessionEventReadRequest) => {
     throw new SessionQueryError('missing', 'SESSION_QUERY_EVENT_NOT_FOUND')
   })
+  const agent = { status: 'idle', ctx: { get: () => ({ get: () => cwd }) } }
+  const getAgent = vi.fn((id: SessionId) => id === 'owner' ? agent : undefined)
+  ctx.provide('agents', { get: getAgent } as never)
   ctx.provide('sessionQuery', { readEvent } as never)
   const summary = vi.fn((sessionId: SessionId, seq: number) => sessionId === 'owner' && seq === 9 ? data : undefined)
   const comparison: WorkspaceFileDiff = {
@@ -103,6 +106,7 @@ async function fixture() {
   const restoreFiles = (query = '?sessionId=owner&index=0') => handler.fetch(new Request(`http://localhost${PENDING_RESTORE_PATH}${query}`, { method: 'POST' }), connection.browserPeer)
   const undoRestoreFiles = (query = '?sessionId=owner') => handler.fetch(new Request(`http://localhost${PENDING_UNDO_PATH}${query}`, { method: 'POST' }), connection.browserPeer)
   return {
+    agent, getAgent,
     browserPeer: connection.browserPeer, handler, applications, root, cwd, ctx, data, readEvent, open, read, compare, comparison, diff,
     desktop, opener, outside, summary, pendingData, readPending, comparePending, acknowledgePending, acknowledge, acceptFiles, restoreFiles,
     restoreOutcome, acceptPending, restorePending, undoRestore, undoRestoreFiles,
@@ -238,15 +242,30 @@ describe('pending changes routes', () => {
 })
 
 describe('changed files native open route', () => {
-  it('opens a listed file inside or outside the workspace with its verified Host path', async () => {
-    const { cwd, open, opener, outside } = await fixture()
+  it('opens only verified paths inside the workspace', async () => {
+    const { cwd, open, opener } = await fixture()
     expect(changedFileUrl(brandString<SessionId>('owner'), 9, 0)).toBe('api/changes.open?sessionId=owner&seq=9&index=0')
     const response = await open()
     expect(response.status).toBe(204)
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(opener).toHaveBeenLastCalledWith({ path: await realpath(join(cwd, 'src', 'lib', 'a.ts')) }, expect.any(AbortSignal))
-    expect((await open('?sessionId=owner&seq=9&index=2')).status).toBe(204)
-    expect(opener.mock.lastCall?.[0].path).toBe(await realpath(outside))
+    expect((await open('?sessionId=owner&seq=9&index=2')).status).toBe(409)
+    expect(opener).toHaveBeenCalledTimes(1)
+  })
+
+  it('requires a live idle owner in the recorded directory even when a browser has stale state', async () => {
+    const { agent, getAgent, opener, open, desktop } = await fixture()
+    getAgent.mockReturnValueOnce(undefined)
+    expect((await open()).status).toBe(409)
+    agent.status = 'running'
+    expect((await open()).status).toBe(409)
+    agent.status = 'idle'
+    desktop.mockReturnValue({ name: 'server', available: false, fileManager: null })
+    const check = '?sessionId=owner&seq=9&index=0&action=check'
+    expect((await open(check)).status).toBe(204)
+    agent.ctx.get = () => ({ get: () => '/other/workspace' })
+    expect((await open(check)).status).toBe(409)
+    expect(opener).not.toHaveBeenCalled()
   })
 
   it.each(['', '?seq=9', '?sessionId=owner', '?sessionId=owner&seq=9', '?sessionId=owner&seq=9&index=-1', '?sessionId=owner&seq=9&index=1.5', '?sessionId=owner&seq=x'])(
