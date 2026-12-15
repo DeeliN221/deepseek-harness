@@ -953,7 +953,7 @@ else process.exit(1);
       await expectPdfPageSpacing(preview)
       await copyPdfText(page, preview, 'Selectable PDF text')
       await page.getByRole('button', { name: 'Ask about selection' }).click()
-      const temporary = page.getByRole('dialog', { name: 'Temporary chat' })
+      const temporary = page.getByRole('region', { name: 'Temporary chat' })
       await temporary.getByText('Selectable PDF text').waitFor({ state: 'visible' })
       const viewport = page.viewportSize()
       if (colorScheme === 'light') await page.setViewportSize({ width: 390, height: 844 })
