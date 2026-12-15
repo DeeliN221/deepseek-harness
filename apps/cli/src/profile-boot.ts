@@ -290,9 +290,11 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
     (message) => { process.stderr.write(`${NAME}: ${message}\n`) },
   )
 
+  const shutdownSignal = new AbortController()
   const app: { current?: Context } = {}
   let disposal: Promise<void> | undefined
   const dispose = (): Promise<void> => disposal ??= (async () => {
+    shutdownSignal.abort()
     const failures: unknown[] = []
     for (const release of [() => app.current?.fiber.dispose(), disposeProxy]) {
       try { await release() } catch (error) { failures.push(error) }
@@ -306,9 +308,8 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
     )
     const appReady = createAppReady()
     const shutdown = createProcessShutdown(dispose)
-    const signalShutdown = new AbortController()
     const interrupt = (code: number): void => {
-      signalShutdown.abort()
+      shutdownSignal.abort()
       shutdown.interrupt(code)
     }
     // Signals own teardown throughout the startup window, not only after boot()
@@ -334,6 +335,7 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
     }
     const ctx = await boot(NAME, rootConfig, readProfilePatches(NAME, profileContext, composed.profile), async (hostCtx) => {
       app.current = hostCtx
+      hostCtx.provide('profileShutdown', shutdownSignal.signal)
       hostCtx.provide('profileContext', profileContext)
       // Before any config-tree entry mounts, so plugins resolve all launch-time
       // environment values from the same immutable launch snapshot.
@@ -350,7 +352,7 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
       })
     })
     app.current = ctx
-    if (!signalShutdown.signal.aborted
+    if (!shutdownSignal.signal.aborted
       && ctx.fiber.state === FiberState.ACTIVE
       && ctx.get('loader') !== undefined) {
       appReady.commit()

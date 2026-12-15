@@ -90,9 +90,10 @@ afterEach(async () => {
 /** Boot the full continuable stack: loop, persistence, providers, and subagents. */
 async function setupWith(
   adapter: LlmAdapter,
-  options: { persistence?: boolean; sessionQuery?: boolean; maxActiveSubagents?: number } = {},
+  options: { persistence?: boolean; sessionQuery?: boolean; maxActiveSubagents?: number; shutdown?: AbortSignal } = {},
 ) {
   const ctx = new Context()
+  if (options.shutdown) ctx.provide('profileShutdown', options.shutdown)
   await mountAgentLoopTestDependencies(ctx)
   let disposePersistence: (() => Promise<void>) | undefined
   let root: string | undefined
@@ -3580,6 +3581,32 @@ describe('continuable review regressions', () => {
     expect(ctx.agents.get(started.childId) !== undefined).toBe(true)
     expect(child.inbox.remove(context.id)).toBe(true)
     await waitNoActivation(ctx, started.childId)
+  })
+
+  it('preserves parked steering during profile shutdown without waking the parent', async () => {
+    const shutdown = new AbortController()
+    const release = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([{ chunks: textResponse('working'), gate: release.promise }])
+    const { ctx, parent } = await setupWith(adapter, { shutdown: shutdown.signal })
+    const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+    const child = ctx.agents.get(started.childId)!
+    await humanPrompt(ctx, started.childId, 'steered', 'steer')
+    ctx.subagents.interrupt(started.childId, { kind: 'user' })
+    release.resolve(undefined)
+    await child.whenIdle()
+    const parked = child.inbox.nextStep[0]!
+    await passSettlementCheck(ctx, started.childId)
+    expect(ctx.agents.get(started.childId) !== undefined).toBe(true)
+    const before = parent.session.snapshotEvents().length
+    shutdown.abort()
+    await drainManager(ctx)
+    const stored = await loadStoredSession(ctx.sessionPersistence, started.childId)
+    expect(parked).toBeDefined()
+    expect(stored.events.filter(event => event.type === 'agent/inbox/spliced' && event.data.outcome === 'canceled')).toEqual([])
+    expect(parent.session.snapshotEvents()).toHaveLength(before)
+    expect(adapter.requests).toHaveLength(1)
+    expect(ctx.agents.get(started.childId)).toBeUndefined()
   })
 
   it('keeps an idle child resident while plugin-sourced steering stays unclaimed', async () => {

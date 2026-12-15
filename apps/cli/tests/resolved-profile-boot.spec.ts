@@ -168,7 +168,12 @@ describe('runProfile with an application-owned profile', () => {
       expect(ctx.profileContext).toMatchObject({
         dir: home, patchPath: profilePatch, installAnchor: runtime.installAnchor, overlayPaths: [overlay],
       })
+      const stopping: AbortSignal = ctx.get('profileShutdown')
+      expect(stopping.aborted).toBe(false)
+      const observed = vi.fn()
+      ctx.effect(() => () => { observed(stopping.aborted) })
       await shutdown.shutdown(0)
+      expect(observed).toHaveBeenCalledWith(true)
       expect(dispose).toHaveBeenCalledOnce()
       expect(disposeProxy).toHaveBeenCalledOnce()
     } finally {

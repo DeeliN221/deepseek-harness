@@ -846,6 +846,34 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
     await ctx.fiber.dispose()
   })
 
+  it('keeps both inbox queues in order across profile shutdown and honors explicit cancellation', async () => {
+    const sessionId = brandString<SessionId>('profile-restart')
+    const { ctx, root } = await persistentHarness(new MockAdapter([]))
+    const shutdown = new AbortController()
+    ctx.provide('profileShutdown', shutdown.signal)
+    const { agent } = await ctx.agents.create({ sessionId })
+    const queued = ['a', 'b', 'c', 'd'].map(value => createUserMessage({
+      content: [{ type: 'text', text: value }], source: { kind: 'user' },
+    }))
+    for (const [index, input] of queued.entries()) agent.send(input, index % 2 ? 'next-turn' : 'next-step', false)
+    shutdown.abort()
+    await ctx.fiber.dispose()
+    const next = await mountPersistentHarness(root, new MockAdapter([]))
+    try {
+      const restored = await next.agents.resume({ resumeSessionId: sessionId })
+      expect(restored.agent.status).toBe('idle')
+      expect(restored.agent.inbox.nextStep).toEqual([queued[0], queued[2]])
+      expect(restored.agent.inbox.nextTurn).toEqual([queued[1], queued[3]])
+      restored.agent.cancel({ kind: 'user' })
+      await restored.dispose()
+      const cleared = await next.agents.resume({ resumeSessionId: sessionId })
+      expect(cleared.agent.inbox.nextStep).toEqual([])
+      expect(cleared.agent.inbox.nextTurn).toEqual([])
+    } finally {
+      await next.fiber.dispose()
+    }
+  })
+
   it.each(['reject', 'abort'] as const)('preserves restored inbox messages when setup fails: %s', async (failure) => {
     const sessionId = brandString<SessionId>('resume-inbox-' + failure)
     const { ctx } = await persistentHarness(new MockAdapter([]))

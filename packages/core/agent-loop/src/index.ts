@@ -240,6 +240,7 @@ export class AgentLoop extends Service {
     const { session, agentOptions, source, data, setup, signal: callerSignal } = options
     const id = session.id
     const loopCtx = this.runtime.ctx
+    const shutdown: AbortSignal | undefined = loopCtx.get('profileShutdown')
 
     // The caller's signal governs creation. Owner disposal and factory
     // shutdown can end the Agent's lifetime both during and after creation.
@@ -290,7 +291,7 @@ export class AgentLoop extends Service {
         /* v8 ignore next -- setup failure untracks this disposer before resolving without a machine. */
         if (machine !== undefined) {
           try {
-            machine.cancel({ kind: 'disposed' }, { keepInbox: !ready })
+            machine.cancel({ kind: 'disposed' }, { keepInbox: !ready || shutdown?.aborted === true })
           } catch (error: unknown) {
             failures.push(error)
           }

@@ -155,9 +155,11 @@ export class SubagentManager {
   private readonly ownerCtx: Context
   /** Exact subagent tree roots whose host teardown has closed admission. */
   private readonly closingRoots = new Set<Agent>()
+  private readonly backgroundRoots = new WeakSet<Agent>()
   /** Sibling names held by creations that have not committed their catalog entry. */
   private readonly names = new SiblingNameReservations()
   private draining = false
+  private readonly shutdown: AbortSignal | undefined
 
   /**
    * Build one manager inside the service's Agent-injected context.
@@ -170,6 +172,7 @@ export class SubagentManager {
     private readonly host: SubagentHost,
     private readonly maxActiveSubagents: () => number,
   ) {
+    this.shutdown = ctx.get('profileShutdown')
     // Drain managed instances before Cordis releases their owning scope.
     const scope = ctx.plugin(function activationOwner() {})
     this.ownerCtx = scope.ctx
@@ -186,6 +189,7 @@ export class SubagentManager {
     }, session => host.identityOf(session))
     ctx.on('agent/disposed', ({ agent }) => {
       this.closingRoots.delete(agent)
+      this.backgroundRoots.delete(agent)
       const activation = this.resident.get(agent.id)
       if (activation?.kind === 'local' && activation.handle.agent === agent) {
         void this.close(activation, () => this.finishDisposal(activation, false)).catch((error: unknown) => {
@@ -516,6 +520,27 @@ export class SubagentManager {
   }
 
   /**
+   * Claim an independent background Agent for its factory owner.
+   * @param agent - exact live instance without a delegated identity.
+   * @returns an idempotent release for this registration only.
+   */
+  registerBackgroundRoot(agent: Agent): () => void {
+    const { header } = agent.session
+    if (this.ctx.agents.get(agent.id) !== agent || header.origin !== 'subagent'
+      || header.parentSession !== undefined || (header.delegationDepth ?? 0) !== 0
+      || this.host.identityOf(agent.session) != null || this.resident.has(agent.id)
+      || this.backgroundRoots.has(agent) || this.closingRoots.has(agent) || this.draining) {
+      throw new SubagentError('expected an unclaimed live background root', 'UNAUTHORIZED')
+    }
+    this.backgroundRoots.add(agent)
+    let registered = true
+    return () => {
+      if (registered) this.backgroundRoots.delete(agent)
+      registered = false
+    }
+  }
+
+  /**
    * Resolve the live subagent tree root from runtime ownership, independent of creator residency.
    * @param caller - exact live Agent selecting the subagent tree.
    * @returns the live subagent tree root.
@@ -526,7 +551,8 @@ export class SubagentManager {
       throw new SubagentError('subagent tree access requires the exact live caller', 'UNAUTHORIZED')
     }
     const identity = this.host.identityOf(caller.session)
-    const delegated = caller.session.header.origin === 'subagent' || identity != null && caller.session.isOwnSeq(identity.seq)
+    const delegated = (caller.session.header.origin === 'subagent' && !this.backgroundRoots.has(caller))
+      || identity != null && caller.session.isOwnSeq(identity.seq)
     const activation = this.resident.get(caller.id)
     if (activation !== undefined && activationAgent(activation) === caller
       && this.ctx.agents.get(activation.root.id) === activation.root) return activation.root
@@ -1260,7 +1286,8 @@ export class SubagentManager {
         result = await activation.run.result
       } else {
         if (stop) {
-          activation.handle.agent.cancel({ kind: 'parent' })
+          if (this.shutdown?.aborted) activation.handle.agent.cancel({ kind: 'disposed' }, { keepInbox: true })
+          else activation.handle.agent.cancel({ kind: 'parent' })
           const idle = activation.handle.agent.whenIdle()
           await idle
           await this.flushFinalState(activation)
@@ -1321,7 +1348,7 @@ export class SubagentManager {
 
   /** Deliver the captured execution result to the durable direct parent after cleanup. */
   private notifySettlement(activation: Activation, terminal: SubagentResult): void {
-    if (!activation.accepted || activation.delivery === 'caller') return
+    if (this.shutdown?.aborted || !activation.accepted || activation.delivery === 'caller') return
     try {
       const parentId = activation.ancestors.at(-1) as SessionId
       const parent = this.ctx.agents.get(parentId)

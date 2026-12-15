@@ -108,6 +108,30 @@ async function start(subagents: SubagentRuntime, provider: string, request: Suba
 }
 
 describe('SubagentRuntime', () => {
+  it('limits background ownership to the registered live instance and excludes delegated children', async () => {
+    const { ctx, subagents } = await service()
+    const sessionId = brandString<SessionId>('background')
+    const { agent, dispose } = await ctx.agents.create({ sessionId, meta: { origin: 'subagent' } })
+    const child = await ctx.agents.create({
+      sessionId: brandString<SessionId>('delegated'), meta: { origin: 'subagent', parentSession: sessionId },
+    })
+    expect(() => subagents.registerBackgroundRoot(child.agent)).toThrow('unclaimed live background root')
+    expect(() => subagents.registerBackgroundRoot({ ...agent })).toThrow('unclaimed live background root')
+    const release = subagents.registerBackgroundRoot(agent)
+    expect(subagents.rootOf(agent)).toBe(agent)
+    expect(() => subagents.registerBackgroundRoot(agent)).toThrow('unclaimed live background root')
+    release()
+    expect(() => subagents.rootOf(agent)).toThrow('agent has no active runtime owner')
+    const releaseNext = subagents.registerBackgroundRoot(agent)
+    release()
+    await subagents.drainDescendants([agent])
+    releaseNext()
+    await dispose()
+    const replacement = await ctx.agents.create({ sessionId, meta: { origin: 'subagent' } })
+    expect(() => subagents.rootOf(replacement.agent)).toThrow('agent has no active runtime owner')
+    expect(() => subagents.registerBackgroundRoot(agent)).toThrow('unclaimed live background root')
+  })
+
   it('resolves Activation roots only for exact live child and root instances', async () => {
     const { ctx, subagents } = await service()
     const root = await ctx.agents.create({ sessionId: brandString<SessionId>('lineage-root') })

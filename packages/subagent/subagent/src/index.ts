@@ -299,6 +299,16 @@ export class SubagentRuntime extends TypertRemoteService {
   }
 
   /**
+   * Register a factory-owned background Agent as an independent tree root.
+   * @param agent - live parentless Agent with subagent origin and no delegated identity.
+   * @returns an idempotent disposer to call after draining descendants.
+   * @throws when the instance is stale, delegated, already claimed, or closing.
+   */
+  registerBackgroundRoot(agent: Agent): () => void {
+    return this.requireManager().registerBackgroundRoot(agent)
+  }
+
+  /**
    * Resolve the root shared by an Agent and its other agents in its subagent tree.
    * @param caller - exact live Agent whose subagent ancestry selects the tree.
    * @returns the live root; ordinary Session forks lead independent trees.
