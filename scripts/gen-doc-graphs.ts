@@ -410,6 +410,11 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Authorized Office bytes are rendered as PDFs or images, converted, or recalculated on the Host using the declared native target engine, or Node WASM when no native target is declared.',
   },
   {
+    key: 'documentPreview', pkg: 'client-ui-sidebar-documentpreview', title: 'Document selection questions',
+    mode: 'core',
+    note: 'The Host answers questions about selected text with the active Agent’s native model. Temporary exchanges stay out of the Session log.',
+  },
+  {
     key: 'attachments',
     pkg: 'attachment',
     title: 'Durable binary attachment storage',

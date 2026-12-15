@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This plugin summarizes which files each top-level turn's own tool calls changed, with per-file line counts, and serves each listed file's before-and-after comparison. Working-tree snapshots bracket each tool call, so a path enters the turn only when one of its own tool calls changed it; paths moved only by a checkout update (HEAD moving during the window) stay out unless local work remains, and edits another process makes while the Session is idle are not attributed. Every file a file tool edits is copied whole before its first edit and observed after it, covering the files git does not; a path removed later in the turn keeps the content the last file-tool mutation left. Without a repository or git, only file-tool edits are listed. The Session log receives one `workspace/changes` event carrying the summary, so the Web changed-files card renders from the log after a Host restart; comparisons and restores stay on the recording Host.
+Review the files each top-level turn changed, their line counts and their before-and-after contents. Without Git or a repository, the list covers only file-tool edits. The Session log preserves the file list across Host restarts. Comparisons and restores require the original snapshots on the recording Host.
 
 ## Table of Contents
 

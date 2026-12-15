@@ -135,12 +135,94 @@ interface WorkspaceChanges {
    * @throws when a snapshot read fails for a live Session.
    */
   diff(sessionId: SessionId, seq: number, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+  /**
+   * Write a recorded turn's turn-start content back for the listed files it
+   * changed. A file whose current content differs from what the turn left
+   * behind is treated as edited since and is kept rather than overwritten,
+   * unless `options.force` is set. A file the turn renamed goes back to its old
+   * path and the path the turn left behind is removed, unless the old path
+   * holds another turn's content by now. What the restore overwrote is kept in
+   * memory, so {@link WorkspaceChanges.undoRestore} can put it back.
+   * @param sessionId - the Session that appended the event.
+   * @param seq - the event's sequence number.
+   * @param indexes - indexes in the summary's `files` to restore; every listed file when omitted.
+   * @param options - `force` restores files that changed after the turn ended.
+   * @param signal - cancels the writes between files.
+   * @returns what each selected file's restore did, or undefined for an unknown sequence, index, or disposed Session.
+   */
+  restore(
+    sessionId: SessionId,
+    seq: number,
+    indexes: readonly number[] | undefined,
+    options: { force?: boolean },
+    signal: AbortSignal,
+  ): Promise<WorkspaceRestoreResult | undefined>
+  /**
+   * The Session's un-acknowledged changes, merged by path across every turn
+   * recorded since the last {@link WorkspaceChanges.acknowledge}, so a reader
+   * reviews the accumulated list instead of one turn at a time.
+   * @param sessionId - the Session to read.
+   * @returns the accumulated changes, or undefined when nothing is pending or the Session is gone.
+   */
+  pending(sessionId: SessionId): WorkspacePendingChanges | undefined
+  /**
+   * Compare one file of {@link WorkspaceChanges.pending} from its earliest
+   * un-acknowledged turn-start content to its latest recorded content.
+   * @param sessionId - the Session to read.
+   * @param index - the file's index in the pending `files`.
+   * @param signal - cancels the reads.
+   * @returns the comparison, or undefined when nothing is pending or no file has that index.
+   */
+  pendingDiff(sessionId: SessionId, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+  /**
+   * Mark every turn recorded so far as reviewed, so the pending list starts
+   * over from the next recorded turn.
+   * @param sessionId - the Session to acknowledge.
+   * @returns true when some turn was still un-acknowledged.
+   */
+  acknowledge(sessionId: SessionId): boolean
+  /**
+   * Accept accumulated changes so they leave the pending list without touching
+   * the files; a later turn that changes the path lists it again.
+   * @param sessionId - the Session to accept.
+   * @param paths - the pending files' `display` paths, or every pending file when omitted.
+   * @returns how many files left the list.
+   */
+  acceptPending(sessionId: SessionId, paths?: readonly string[]): number
+  /**
+   * Write the accumulated turn-start content back for pending files, keeping a
+   * file that changed after its last turn unless `options.force` is set. A path
+   * the window renamed is put back at the earliest un-acknowledged old path,
+   * and every path the window passed through is removed.
+   * @param sessionId - the Session to restore.
+   * @param indexes - indexes in the pending `files` to restore, or every pending file when omitted.
+   * @param options - `force` restores files that changed since their last turn ended.
+   * @param signal - cancels the writes between files.
+   * @returns what each selected file's restore did, or undefined while nothing is pending.
+   */
+  restorePending(
+    sessionId: SessionId,
+    indexes: readonly number[] | undefined,
+    options: { force?: boolean },
+    signal: AbortSignal,
+  ): Promise<WorkspaceRestoreResult | undefined>
+  /**
+   * Put back what the Session's latest restore overwrote: a path that restore
+   * created is removed again, one it rewrote gets its previous content, and a
+   * rename is put back on both ends. A file edited after the restore is kept
+   * rather than overwritten, and one undo consumes the batch, so a second call
+   * has nothing to do.
+   * @param sessionId - the Session whose restore to undo.
+   * @param signal - cancels the writes between files.
+   * @returns what each restored file's undo did, or undefined when no restore of that Session is undoable.
+   */
+  undoRestore(sessionId: SessionId, signal: AbortSignal): Promise<WorkspaceRestoreResult | undefined>
 }
 ```
 
 ## 持久事件与提供的摘要
 
-`tool-present` 通过声明合并把 `deliverables/presented: { turn; callId; files: PresentedFile[] }` 加入 `SessionEventMap`，每次 `present` 的最终结果成功时追加一条。`workspace-changes` 合并 `workspace/changes: { turn }`，在顶层轮停止时追加；该事件宣告的摘要不在日志里，而是由 `workspaceChanges.summary(sessionId, seq)` 按事件序号返回，直到 Session 释放，因此 Host 重启后重新打开的对话，先前轮次没有改动文件卡片。`workspaceChanges.diff(sessionId, seq, index, signal)` 按同样的条件对比一个所列文件；`workspaceChanges.restore(sessionId, seq, indexes, options, signal)` 把所选文件写回轮次开始时的内容，删除本轮创建的文件，并在未强制时保留之后被编辑过的文件。`workspaceChanges.pending(sessionId)` 把自 `acknowledge(sessionId)` 或 `acceptPending` 以来记录的每一轮合并成一份清单，条目带上窗口对该文件的文件级改动——新增、删除、移动或修改——并从其最早未确认的基线起对比，因此客户端在对话末尾审核累积的改动。同一轮后来的事件替代先前的，客户端只保留最新一条。生成的[持久化目录](../persistence-catalog.zh.md#deliverablespresented--log-only)记录了两处声明位置。两个事件都不会进入模型请求。
+`tool-present` 通过声明合并把 `deliverables/presented: { turn; callId; files: PresentedFile[] }` 加入 `SessionEventMap`，每次 `present` 的最终结果成功时追加一条。`workspace-changes` 在顶层轮次结束时追加 `workspace/changes: { turn, summary? }`。日志中的摘要不含临时快照 ID，Host 重启后仍能显示改动文件卡片。早期事件可能没有摘要。只要记录本轮的 Host 仍保留该 Session，客户端就能通过 `workspaceChanges.summary(sessionId, seq)` 读取完整摘要。`workspaceChanges.diff(sessionId, seq, index, signal)` 按同样的条件对比一个所列文件；`workspaceChanges.restore(sessionId, seq, indexes, options, signal)` 把所选文件写回轮次开始时的内容，删除本轮创建的文件，并在未强制时保留之后被编辑过的文件。`workspaceChanges.pending(sessionId)` 把自 `acknowledge(sessionId)` 或 `acceptPending` 以来记录的每一轮合并成一份清单，条目带上窗口对该文件的文件级改动——新增、删除、移动或修改——并从其最早未确认的基线起对比，因此客户端在对话末尾审核累积的改动。同一轮后来的事件替代先前的，客户端只保留最新一条。生成的[持久化目录](../persistence-catalog.zh.md#deliverablespresented--log-only)记录了两处声明位置。两个事件都不会进入模型请求。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 

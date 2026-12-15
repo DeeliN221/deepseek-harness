@@ -302,6 +302,9 @@ interface Inbox {
   /** Input awaiting the next step boundary. */
   readonly nextStep: readonly UserMessage[]
 
+  /** Reinstate interrupted claims after resume; unused claims stay unrecorded. */
+  restoreInterrupted(): void
+
   /** Durably cancel all pending input, clearing next-step before next-turn. */
   clear(): void
 

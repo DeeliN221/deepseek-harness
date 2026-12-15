@@ -80,6 +80,7 @@ export type ChangesDiff = WorkspaceFileDiff
 export const REVIEW_LINE_LIMIT = 5000
 
 /**
+ * Index additions for line checks within the review limit.
  * @param diff - the recorded turn comparison.
  * @returns Added lines by turn-end number, or no candidates for an incomplete comparison.
  */

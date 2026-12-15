@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This package renders the changed-files card a finished turn ends with — the files the turn changed as a directory tree, with the Host's line counts, each opening the turn's review tab on that file — plus cards for explicitly delivered files, and links matching inline-code references in the closing prose so a mentioned file opens in the right Sidebar. Listed and linked paths come from the recorded summary, successful mutations, and explicit deliveries, never from the prose. Only the shipped Web patch loads this package; removing its cordis.yml entry removes the guidance, cards, and prose links together. Five authenticated routes serve a Session's accumulated un-acknowledged changes, their comparisons, the per-file accept and restore actions, and the acknowledgement that clears the list. A dock above the composer shows those changes as a collapsible file tree — one row per file carrying its file-level status — where the reader selects files, whole directories, or the whole list, then accepts them without touching the files or restores their turn-start content.
+Open a changed file from a completed turn to compare its contents, or preview a delivered file in the right Sidebar. Above the composer, select files or directories to accept changes without editing files or restore their earlier contents. After a Host restart, you can still review the recorded file list and check added lines that have saved digests.
 
 ## Table of Contents
 
