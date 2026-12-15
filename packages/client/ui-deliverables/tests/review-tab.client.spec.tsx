@@ -144,6 +144,7 @@ describe('ReviewTab', () => {
     locale?: typeof en
     params?: unknown
     revision?: number
+    prompts?: { seq: number; content: { type: string; text: string }[] }[]
     address?: string
     cwd?: string | undefined
   } = {}) {
@@ -161,6 +162,8 @@ describe('ReviewTab', () => {
       loadChangesSummary: vi.fn<ReviewInjected['loadChangesSummary']>(() => Promise.resolve()),
       loadChangesDiff: vi.fn<ReviewInjected['loadChangesDiff']>(() => Promise.resolve()),
       reloadPresentedHost: vi.fn<ReviewInjected['reloadPresentedHost']>(() => Promise.resolve()),
+      revealRequest: vi.fn<ReviewInjected['revealRequest']>(() => true),
+      checkLines: vi.fn<ReviewInjected['checkLines']>(async () => [2, 3]),
       checkFile: vi.fn<ReviewInjected['checkFile']>(async () => true),
       openChanged: vi.fn<ReviewInjected['openChanged']>(() => Promise.resolve({ kind: 'opened' })),
     }
@@ -171,7 +174,7 @@ describe('ReviewTab', () => {
       phase: 'ready', projectionsBySession: {},
     }
     const navigation = { address: options.address ?? ADDRESS, params: options.params, revision: options.revision ?? 1 }
-    const prompts = [{ seq: 1, content: [{ type: 'text', text: 'Fix the layout' }] },
+    const prompts = options.prompts ?? [{ seq: 1, content: [{ type: 'text', text: 'Fix the layout' }] },
       { seq: 9, content: [{ type: 'text', text: 'Later request' }] }]
     const runtime = {
       renderSlot: renderFileActions,
@@ -351,6 +354,61 @@ describe('ReviewTab', () => {
     outside.view.unmount()
     const inside = mount({ summaries, cwd: moved, params: { index: 1 } })
     expect(inside.view.container.querySelector('[data-review-tool="open-file"]')).toBeNull()
+  })
+
+  it('targets the selected request and keeps its text available when Chat cannot navigate', () => {
+    const summaries = new ChangesSummaryStore()
+    summaries.state.set({ [SUMMARY_URL]: summary })
+    const prompts = [1, 3, 5, 9].map(seq => ({ seq, content: [{ type: 'text', text: 'Same request' }] }))
+    const { view, injected } = mount({ summaries, prompts })
+    fireEvent.click(view.container.querySelector('summary')!)
+    const buttons = view.getAllByRole('button', { name: en['review.revealRequest'] })
+    expect(buttons).toHaveLength(2)
+    injected.revealRequest.mockReturnValueOnce(false)
+    fireEvent.click(buttons[1]!)
+    expect(injected.revealRequest).toHaveBeenCalledWith(SESSION, 2, 3)
+    expect(view.getByText(en['review.requestUnavailable'])).toBeTruthy()
+    expect(view.getAllByText('Same request')).toHaveLength(2)
+    fireEvent.click(buttons[0]!)
+    expect(injected.revealRequest).toHaveBeenLastCalledWith(SESSION, 2, 1)
+    expect(view.queryByText(en['review.requestUnavailable'])).toBeNull()
+  })
+
+  it('keeps the record without a jump for requests without text', () => {
+    const summaries = new ChangesSummaryStore()
+    summaries.state.set({ [SUMMARY_URL]: summary })
+    const { view } = mount({ summaries, prompts: [{ seq: 1, content: [] }] })
+    fireEvent.click(view.container.querySelector('summary')!)
+    expect(view.queryByText(en['review.revealRequest'])).toBeNull()
+    expect(view.getByText('Workspace Review · turn 2')).toBeTruthy()
+  })
+
+  it('checks recorded additions on demand and clears the result on failure or file switch', async () => {
+    const summaries = new ChangesSummaryStore()
+    summaries.state.set({ [SUMMARY_URL]: summary })
+    const diffs = new ChangesDiffStore()
+    diffs.state.set({ [changesDiffUrl(SESSION, 5, 0)]: text })
+    const { view, injected } = mount({ summaries, diffs })
+    fireEvent.click(view.container.querySelector('summary')!)
+    expect(view.getByText('Workspace Review · turn 2')).toBeTruthy()
+    expect(view.getByText('Fix the layout')).toBeTruthy()
+    expect(injected.checkLines).not.toHaveBeenCalled()
+    const check = view.getByRole('button', { name: en['review.checkLines'] })
+    await act(async () => { fireEvent.click(check) })
+    expect(view.getByText('Matched at last check · 2–3')).toBeTruthy()
+    expect(view.getByText('Recorded lines of uncertain origin · 11')).toBeTruthy()
+    injected.checkLines.mockRejectedValueOnce(new Error('unavailable'))
+    await act(async () => { fireEvent.click(check) })
+    expect(view.queryByText('Matched at last check · 2–3')).toBeNull()
+    expect(view.getByText('Recorded lines of uncertain origin · 2–3, 11')).toBeTruthy()
+    const pending = Promise.withResolvers<number[]>()
+    injected.checkLines.mockReturnValueOnce(pending.promise)
+    fireEvent.click(check)
+    fireEvent.click(view.getByRole('button', { name: en['review.selectFile'] }))
+    fireEvent.click(view.getAllByRole('menuitem')[2]!)
+    expect(injected.checkLines.mock.calls.at(-1)![1].aborted).toBe(true)
+    await act(async () => { pending.resolve([2, 3]) })
+    expect(view.queryByText('Matched at last check · 2–3')).toBeNull()
   })
 
   it('allows takeover only after the original Session stops and the Host confirms the file', async () => {

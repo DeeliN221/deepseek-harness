@@ -758,12 +758,13 @@ export class ChatViewport {
    * Align a known loaded turn and return its actual clamped position.
    * A split Node anchor selects its first visible part.
    * @param turn - loaded turn to align below the scrollport's top edge.
+   * @param requestKey - specific user message within the Turn, when selected.
    * @returns the actual landing, or null when its anchor is unavailable.
    */
-  scrollToTurn(turn: number): ViewportLanding | null {
-    const item = this.turns.find(candidate => candidate.turn === turn)
-    if (item === undefined) return null
-    const row = this.anchor(item.anchorKey, 'node')
+  scrollToTurn(turn: number, requestKey?: string): ViewportLanding | null {
+    const key = requestKey ?? this.turns.find(candidate => candidate.turn === turn)?.anchorKey
+    if (key === undefined) return null
+    const row = this.anchor(key, 'node')
     return row === null ? null : this.align(row, 24, turn)
   }
 

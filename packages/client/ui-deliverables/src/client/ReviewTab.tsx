@@ -4,17 +4,20 @@
  * side, wrapped or scrolling, and controls to open the file itself.
  */
 import { selectSessionDirectory } from '@deepseek-ai/dsh-api-session-controller/client/directories'
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import {
-  IconChevronDownOutlineRegular, IconCompareSplitOutlineRegular, IconInspectOutlineRegular,
+  Button, IconChevronDownOutlineRegular, IconCompareSplitOutlineRegular, IconInspectOutlineRegular,
   IconNowrapFillRegular, IconTerminalOutlineRegular, IconWrapFillRegular, Menu, PathLabel, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import { fileAddressFor, isAbsoluteWorkspacePath, relativeDirectoryUnder, resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
+import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceChangedFile } from '@deepseek-ai/dsh-workspace-changes/types'
-import { changedFileUrl, changesDiffUrl, changesSummaryUrl, parseChangesReviewAddress } from '../changes.ts'
+import {
+  changedFileUrl, changesDiffUrl, changesSummaryUrl, parseChangesReviewAddress, recordedAdditions, type ChangesDiff,
+} from '../changes.ts'
 import type { ChangesDiffStore } from './changes-diff.ts'
 import type { ChangesSummaryStore } from './changes-summary.ts'
 import type { PresentedOpenController } from './present-open.ts'
@@ -38,6 +41,8 @@ export interface ReviewInjected {
   loadChangesSummary: ChangesSummaryStore['load']
   loadChangesDiff: ChangesDiffStore['load']
   reloadPresentedHost: PresentedOpenController['loadHost']
+  revealRequest: (sessionId: SessionId, turn: number, seq: SessionSeq) => boolean
+  checkLines: (url: string, signal: AbortSignal) => Promise<number[]>
   checkFile: (url: string, signal: AbortSignal) => Promise<boolean>
   openChanged: PresentedOpenController['openChanged']
 }
@@ -62,6 +67,47 @@ function Counts({ file, t }: { file: WorkspaceChangedFile } & PropsLocale<typeof
   </>
 }
 
+function ranges(lines: number[]): string {
+  const parts: string[] = []
+  let start: number | undefined
+  for (const [index, line] of lines.entries()) {
+    start ??= line
+    if (lines[index + 1] === line + 1) continue
+    parts.push(start === line ? String(line) : `${start}–${line}`)
+    start = undefined
+  }
+  return parts.join(', ')
+}
+
+function LineCheck({ url, diff, checkLines, t }: Pick<ReviewTabProps, 'checkLines' | 't'> & {
+  url: string
+  diff: ChangesDiff
+}): ReactNode {
+  const lines = useMemo(() => [...recordedAdditions(diff).keys()], [diff])
+  const [result, setResult] = useState<Set<number> | 'loading'>()
+  const pending = useRef<AbortController | null>(null)
+  useEffect(() => () => pending.current?.abort(), [])
+  const refresh = useCallback(async (): Promise<void> => {
+    pending.current?.abort()
+    const controller = new AbortController()
+    pending.current = controller
+    setResult('loading')
+    const matched = await checkLines(url, controller.signal).catch(() => [])
+    if (!controller.signal.aborted) setResult(new Set(matched))
+  }, [checkLines, url])
+  if (lines.length === 0) return <div>{t('review.unknown')}</div>
+  const matched = result instanceof Set ? ranges(lines.filter(line => result.has(line))) : ''
+  const uncertain = result instanceof Set ? ranges(lines.filter(line => !result.has(line))) : ''
+  return <div>
+    <Button size="sm" disabled={result === 'loading'} onClick={refresh}>{t('review.checkLines')}</Button>
+    <div role="status">
+      {result === 'loading' && t('diff.loading')}
+      {matched && <div>{t('review.match', { lines: matched })}</div>}
+      {uncertain && <div>{t('review.uncertain', { lines: uncertain })}</div>}
+    </div>
+  </div>
+}
+
 /**
  * The review type's body, registered under `sidebar.right.pane.tab` as `changes-review`.
  * @param props - composed slot props.
@@ -69,19 +115,31 @@ function Counts({ file, t }: { file: WorkspaceChangedFile } & PropsLocale<typeof
  */
 export function ReviewTab({
   useTabInfo, sessionId, useSessions, useChat, useStore, actions, useChangesSummary, useChangesDiff, usePresentedOpen, usePresentedHost,
-  loadChangesSummary, loadChangesDiff, reloadPresentedHost, checkFile, openChanged, t, renderSlot,
+  loadChangesSummary, loadChangesDiff, reloadPresentedHost, revealRequest, checkLines, checkFile, openChanged, t, renderSlot,
 }: ReviewTabProps): ReactNode {
   const { tab } = useTabInfo()
   const { navigation, signal } = tab
   const coordinates = useMemo(() => parseChangesReviewAddress(tab.contentId), [tab.contentId])
   if (coordinates === undefined) throw new Error(`ui-deliverables: not a review address "${tab.contentId}"`)
   const { seq } = coordinates
+  const title = useSessions(sessions => sessions.byId[sessionId]?.displayTitle)
   const cwd = useSessions(sessions => selectSessionDirectory(sessions, sessionId))
   const idle = useSessions(sessions => sessions.phase === 'ready' && sessions.ids.includes(sessionId)
     && sessions.byId[sessionId]?.running === false)
   const prompts = useChat(chat => chat.nodes.turnDataSource(coordinates.turn, 'user'))
   const subscribe = useCallback((notify: () => void) => prompts.subscribe(notify), [prompts])
   const requests = useSyncExternalStore(subscribe, () => prompts.getSnapshot())
+  const [missingRequest, setMissingRequest] = useState<number>()
+  const quotes = useMemo(() => requests.flatMap((request) => {
+    if (request.seq >= seq) return []
+    const text = request.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
+    if (!text.trim()) return []
+    const reveal = (): void => {
+      const found = revealRequest(sessionId, coordinates.turn, SessionSeq(request.seq))
+      setMissingRequest(found ? undefined : request.seq)
+    }
+    return [{ seq: request.seq, text, reveal }]
+  }), [requests, seq, revealRequest, sessionId, coordinates.turn])
   const recorded = useChangesSummary(value => value[changesSummaryUrl(sessionId, seq)])
   const summary = coordinates.sessionId !== sessionId || (typeof recorded === 'object' && recorded.turn !== coordinates.turn)
     ? 'missing' : recorded
@@ -120,7 +178,8 @@ export function ReviewTab({
     setDenied(allowed ? undefined : url)
     if (allowed) tab.actions.openResource(fileAddressFor(sessionId, turnCwd, file.path))
   }
-  const diffState = useChangesDiff(value => file === undefined ? undefined : value[changesDiffUrl(sessionId, seq, index)])
+  const diffUrl = changesDiffUrl(sessionId, seq, index)
+  const diffState = useChangesDiff(value => file === undefined ? undefined : value[diffUrl])
   useEffect(() => {
     if (file !== undefined && diffState === undefined) void loadChangesDiff(sessionId, seq, index)
   }, [file, diffState, sessionId, seq, index, loadChangesDiff])
@@ -192,12 +251,18 @@ export function ReviewTab({
       </div>}
       {file !== undefined && <details className={css.record}>
         <summary>{t('review.record', { cwd: turnCwd ?? '—' })}</summary>
+        <div>{title} {t('review.title', { turn: String(coordinates.turn) })}</div>
         <div>{sessionId}</div>
         {turnCwd !== cwd && <div role="status">{t('review.moved', { cwd: cwd ?? '—' })}</div>}
-        {requests.filter(request => request.seq < seq).map(request => <blockquote key={request.seq}>
-          {request.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')}
-        </blockquote>)}
+        {quotes.map(quote => <div key={quote.seq}>
+          <blockquote>{quote.text}</blockquote>
+          <Button size="sm" onClick={quote.reveal}>{t('review.revealRequest')}</Button>
+          {missingRequest === quote.seq && <div role="status">{t('review.requestUnavailable')}</div>}
+        </div>)}
         <div>{t('review.scope')}</div>
+        {local && typeof diffState === 'object'
+          ? <LineCheck key={diffUrl} url={diffUrl} diff={diffState} checkLines={checkLines} t={t} />
+          : <div>{t('review.unknown')}</div>}
       </details>}
       {summaryState === 'loading' && <p className={diffCss.status} role="status">{t('diff.loading')}</p>}
       {summaryState === 'missing' && <p className={diffCss.status}>{t('diff.missing')}</p>}

@@ -1,5 +1,5 @@
 /** Serve change summaries and comparisons, and open declared or changed workspace files verified by the viewed Session's filesystem. */
-import { isAbsolute, relative, sep } from 'node:path'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type {} from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-workspace-files'
@@ -12,7 +12,7 @@ import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import {
   CHANGES_DIFF_PATH, CHANGES_OPEN_PATH, CHANGED_FILES_PATH, PENDING_ACCEPT_PATH, PENDING_ACKNOWLEDGE_PATH, PENDING_CHANGES_PATH,
   PENDING_DIFF_PATH, PENDING_RESTORE_PATH, PENDING_UNDO_PATH,
-  type ChangesSummary,
+  recordedAdditions, type ChangesDiff, type ChangesSummary,
 } from './changes.ts'
 import { isPresentedData, isPresentedFile, PRESENT_OPEN_PATH, PRESENT_HOST_PATH, type PresentedHost } from './presented.ts'
 
@@ -168,6 +168,56 @@ function changedFileCoordinates(request: Request): { id: SessionId; seq: number;
   return { id: id as SessionId, seq, index }
 }
 
+function idleInDirectory(ctx: Context, id: SessionId, cwd: string): boolean {
+  const agent = ctx.get('agents')?.get(id)
+  return agent?.status === 'idle' && agent.ctx.get('workingDirectory')?.get(agent.session) === cwd
+}
+
+/** Match only unique additions still at their recorded positions. No working-copy text leaves the Host. */
+async function matchingLines(
+  ctx: Context, id: SessionId, seq: number, index: number, diff: ChangesDiff, signal: AbortSignal,
+): Promise<number[]> {
+  const summary = ctx.workspaceChanges.summary(id, seq)
+  if (diff.kind !== 'text' || !summary || summary.files[index]?.path !== diff.path || !isAbsolute(summary.cwd)) return []
+  const additions = recordedAdditions(diff)
+  if (!additions.size) return []
+  const allowed = (): boolean => idleInDirectory(ctx, id, summary.cwd)
+  if (!allowed()) return []
+  const scope = { sessionId: id, workspaceRoot: summary.cwd }
+  const child = relative(summary.cwd, resolve(summary.cwd, diff.path))
+  if (!child || child === '..' || child.startsWith(`..${sep}`) || isAbsolute(child)) return []
+  const root = ctx.fs.processPath(await ctx.fs.resolve(summary.cwd, { signal }))
+  const stat = await ctx.workspaceFiles.stat(scope, diff.path, signal)
+  if (!allowed() || stat.absolutePath !== resolve(root, child)) return []
+  const file = await ctx.workspaceFiles.readBytes(scope, stat.absolutePath, {}, signal)
+  if (!allowed() || !file.eof || file.absolutePath !== stat.absolutePath || file.version !== stat.version) return []
+  if (file.data.includes(0)) return []
+  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.data)
+  const candidates = new Map<string, number>()
+  for (const [line, value] of additions) {
+    if (value.trim() && !value.includes('\uFFFD')) candidates.set(value, candidates.has(value) ? 0 : line)
+  }
+  for (const hunk of diff.hunks) {
+    for (const row of hunk.lines) if (row.startsWith(' ')) candidates.delete(row.slice(1))
+  }
+  const matches = new Set<number>()
+  let line = 0
+  for (let start = 0; start < text.length;) {
+    const end = text.indexOf('\n', start)
+    const value = text.slice(start, end < 0 ? text.length : end)
+    const expected = candidates.get(value)
+    line++
+    if (expected === line) matches.add(line)
+    else if (expected !== undefined) {
+      matches.delete(expected)
+      candidates.delete(value)
+    }
+    if (end < 0) break
+    start = end + 1
+  }
+  return [...matches]
+}
+
 /** One listed file's comparison; 404 once the Host no longer serves the summary or the index names no file. */
 async function handleChangesDiff(ctx: Context, request: Request): Promise<Response> {
   const coordinates = changedFileCoordinates(request)
@@ -176,7 +226,9 @@ async function handleChangesDiff(ctx: Context, request: Request): Promise<Respon
   try {
     const diff = await ctx.workspaceChanges.diff(id, seq, index, request.signal)
     if (diff === undefined) return new Response('Change comparison unavailable.', { status: 404 })
-    return Response.json(diff, { headers: { 'cache-control': 'no-store' } })
+    const result = new URL(request.url).searchParams.get('lines') === '1'
+      ? await matchingLines(ctx, id, seq, index, diff, request.signal) : diff
+    return Response.json(result, { headers: { 'cache-control': 'no-store' } })
   } catch (error: unknown) {
     request.signal.throwIfAborted()
     return new Response('Change comparison unavailable.', { status: failureStatus(error) })
@@ -276,10 +328,7 @@ async function handleChangesOpen(ctx: Context, request: Request): Promise<Respon
     const { absolutePath: path } = await ctx.workspaceFiles.stat({ sessionId: id, workspaceRoot }, file.path, request.signal)
     const root = ctx.fs.processPath(await ctx.fs.resolve(workspaceRoot, { signal: request.signal }))
     const child = relative(root, path)
-    const allowed = (): boolean => {
-      const agent = ctx.get('agents')?.get(id)
-      return agent?.status === 'idle' && agent.ctx.get('workingDirectory')?.get(agent.session) === workspaceRoot
-    }
+    const allowed = (): boolean => idleInDirectory(ctx, id, workspaceRoot)
     if (!isAbsolute(workspaceRoot) || !child || child === '..' || child.startsWith(`..${sep}`) || isAbsolute(child) || !allowed()) {
       return new Response('Review is read-only.', { status: 409 })
     }

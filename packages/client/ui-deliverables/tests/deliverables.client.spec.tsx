@@ -38,7 +38,7 @@ import {
 } from '../src/client/turn-deliverables.ts'
 import { apply, inject } from '../src/client/index.ts'
 import { en, zh } from '../src/client/locales.ts'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
@@ -927,7 +927,9 @@ describe('plugin registration', () => {
       return registerTab()
     } } as never)
     const openResource = vi.fn()
-    ctx.provide('sidebarRight', { openResource } as never)
+    const mounted = createSnapshotStore(brandString<SessionId>('child-session'))
+    const toggleExpanded = vi.fn()
+    ctx.provide('sidebarRight', { openResource, mounted, toggleExpanded, isFullscreen: () => true } as never)
     // ui-theme's Appearance row binds a durable scope through these two.
     const session = {}
     ctx.provide('remote', {
@@ -1018,6 +1020,17 @@ describe('plugin registration', () => {
     expect(reviewDefinition?.title('dsh-resource://changes-review/session/child-session/5/3')).toBe('Review · turn 3')
     const tabFace: ReviewInjected = tabEntry!.inject!(brandString<SessionId>('child-session') as never) as Record<string, unknown> & ReviewInjected
     fetcher.mockResolvedValueOnce(Response.json({ turn: 3, cwd: '/workspace', files: [], total: 0, added: 0, deleted: 0 }))
+    const child = brandString<SessionId>('child-session')
+    expect(tabFace.revealRequest(child, 3, SessionSeq(1))).toBe(false)
+    expect(toggleExpanded).not.toHaveBeenCalled()
+    const reveal = vi.fn(() => true as const)
+    const stopReveal = ctx.on('chat/reveal-request', reveal)
+    expect(tabFace.revealRequest(brandString<SessionId>('other-session'), 3, SessionSeq(1))).toBe(false)
+    expect(reveal).not.toHaveBeenCalled()
+    expect(tabFace.revealRequest(child, 3, SessionSeq(1))).toBe(true)
+    expect(reveal).toHaveBeenCalledWith(child, 3, 1)
+    expect(toggleExpanded).toHaveBeenCalledTimes(1)
+    stopReveal()
     await tabFace.loadChangesSummary(brandString<SessionId>('child-session'), 6)
     expect(tabFace.hooks.changesSummary.getSnapshot()['api/changes.summary?sessionId=child-session&seq=6']).toEqual({ turn: 3, cwd: '/workspace', files: [], total: 0, added: 0, deleted: 0 })
     fetcher.mockResolvedValueOnce(Response.json({ kind: 'binary', path: 'src/a.ts', display: 'src/a.ts' }))

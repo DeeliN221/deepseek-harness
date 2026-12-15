@@ -1937,6 +1937,29 @@ describe('ChatView', () => {
     geometry.rectangle.mockRestore()
   })
 
+  it('reveals the selected same-text request outside the render window only for its Session and Turn', async () => {
+    const nodes = [userInTurn(1, 'same prompt', 1), ...longTurn('same', 1, 2, 258), userInTurn(261, 'last', 2)]
+    const h = makeHarness({ nodes }, { hasMore: true })
+    const subscribe = vi.fn<NonNullable<ChatViewSlotProps['onRevealRequest']>>(() => vi.fn())
+    const view = render(<h.ChatView {...h.props} onRevealRequest={subscribe} />)
+    const reveal = subscribe.mock.calls.at(-1)![0]
+    expect(view.queryByText('same prompt')).toBeNull()
+    const scroller = view.container.querySelector('[data-chat-flow]')!.parentElement as HTMLDivElement
+    installScrollMetrics(scroller, 2_000, 300)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const top = this.dataset.chatAnchorKey === 'fixture:user:2' ? 200 - scroller.scrollTop : 0
+      return { top, bottom: top + 40 } as DOMRect
+    })
+    expect(reveal('other' as SessionId, 1, SessionSeq(2))).toBeUndefined()
+    expect(reveal(SID, 2, SessionSeq(2))).toBeUndefined()
+    expect(reveal(SID, 1, SessionSeq(3))).toBeUndefined()
+    act(() => { expect(reveal(SID, 1, SessionSeq(2))).toBe(true) })
+    await waitFor(() => { expect(scroller.scrollTop).toBe(176) })
+    expect(h.loadThrough).not.toHaveBeenCalled()
+    view.unmount()
+    expect(subscribe.mock.results.at(-1)?.value).toHaveBeenCalledTimes(1)
+  })
+
   it('reveals a loaded turn below the local render floor without paging Host history', async () => {
     const nodes = [
       ...longTurn('loaded', 1, 1, 258),

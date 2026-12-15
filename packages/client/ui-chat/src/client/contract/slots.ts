@@ -159,6 +159,16 @@ export interface ChatFileMentions {
 }
 
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Reveal an available user message in the matching Chat view.
+     * @param sessionId - Session owning the message.
+     * @param turn - Turn containing the request.
+     * @param seq - sequence of the original user message.
+     * @mode bail
+     */
+    'chat/reveal-request'(sessionId: SessionId, turn: number, seq: SessionSeq): true | undefined
+  }
   interface Context {
     /** Optional prose file-mention provider. */
     chatFileMentions: ChatFileMentions
@@ -335,6 +345,8 @@ export interface PerformanceUsageInjected {
 
 /** Business callbacks injected into the Chat view. */
 export interface ChatViewInjected {
+  /** Listen for request navigation while this view is mounted. */
+  onRevealRequest?: (listener: (sessionId: SessionId, turn: number, seq: SessionSeq) => true | undefined) => () => void
   /** File preparation and failure callbacks owned by the file-drag plugin. */
   readonly fileDrag: FileDragActions
   /** Resolve the reference against this Session and its current path base when the gesture begins. */

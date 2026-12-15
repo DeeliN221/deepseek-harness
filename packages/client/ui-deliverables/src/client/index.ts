@@ -114,6 +114,17 @@ export function apply(ctx: ClientContext): void {
         loadChangesSummary: (sessionId, seq) => summaries.load(sessionId, seq),
         loadChangesDiff: (sessionId, seq, index) => diffs.load(sessionId, seq, index),
         reloadPresentedHost: () => opener.loadHost(),
+        revealRequest: (sessionId, turn, seq) => {
+          if (ctx.sidebarRight.mounted.getSnapshot() !== sessionId) return false
+          if (ctx.bail('chat/reveal-request', sessionId, turn, seq) !== true) return false
+          if (ctx.sidebarRight.isFullscreen()) ctx.sidebarRight.toggleExpanded()
+          return true
+        },
+        checkLines: async (url, signal) => {
+          const response = await fetch(`${url}&lines=1`, { signal })
+          const value: unknown = response.ok ? await response.json() : undefined
+          return Array.isArray(value) && value.every(Number.isSafeInteger) ? value : []
+        },
         checkFile: async (url, signal) => {
           const response = await fetch(`${url}&action=check`, { method: 'POST', signal })
           return response.status === 204

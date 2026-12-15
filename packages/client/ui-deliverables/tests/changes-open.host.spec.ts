@@ -132,6 +132,39 @@ describe('change summary route', () => {
 })
 
 describe('change comparison route', () => {
+  it('returns only unchanged unique line numbers and rereads the working copy on every check', async () => {
+    const { compare, comparison, cwd, agent, outside, data, ctx } = await fixture()
+    const file = join(cwd, 'src/lib/a.ts')
+    const check = () => compare('?sessionId=owner&seq=9&index=0&lines=1')
+    comparison.hunks[0]!.lines = ['-a', ' keep', '+b', '+c', '+', '+d', '+d']
+    comparison.hunks[0]!.oldLines = 2
+    comparison.hunks[0]!.newLines = 6
+    await writeFile(file, 'keep\nb\nc\n\nd\nd\n')
+    expect(await (await check()).json()).toEqual([2, 3])
+    await writeFile(file, 'keep\nmanual edit\nc\n')
+    expect(await (await check()).json()).toEqual([3])
+    for (const content of ['keep\n b\n  c', 'insert\nkeep\nb\nc', 'keep\nb\nc\nb\nc', 'keep\nb\nc\n\0']) {
+      await writeFile(file, content)
+      expect(await (await check()).json()).toEqual([])
+    }
+    await writeFile(file, 'changed\nb\nc')
+    comparison.hunks[0]!.lines[1] = ' b'
+    expect(await (await check()).json()).toEqual([3])
+    await writeFile(file, 'keep\nb\nc\n' + 'x'.repeat(1024))
+    expect((await check()).ok).toBe(false)
+    const reads = vi.spyOn(ctx.workspaceFiles, 'readBytes')
+    agent.status = 'running'
+    expect(await (await check()).json()).toEqual([])
+    agent.status = 'idle'
+    comparison.coarse = true
+    expect(await (await check()).json()).toEqual([])
+    comparison.coarse = false
+    comparison.path = outside
+    data.files[0] = changed(outside)
+    expect(await (await check()).json()).toEqual([])
+    expect(reads).not.toHaveBeenCalled()
+  })
+
   it('serves the Host-computed comparison, 404 once it is gone, and 500 when the read fails', async () => {
     const { compare, comparison, diff } = await fixture()
     expect(changesDiffUrl(brandString<SessionId>('owner'), 9, 0)).toBe('api/changes.diff?sessionId=owner&seq=9&index=0')

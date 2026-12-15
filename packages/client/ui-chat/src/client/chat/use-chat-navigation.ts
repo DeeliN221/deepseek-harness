@@ -24,11 +24,17 @@ export interface ChatNavigationInput extends Pick<ChatViewSlotProps, 'loadOlder'
   readonly beforeConsumeOlder?: (position: ChatScrollPosition | null) => void
   readonly revealEarlier?: () => boolean
   /** Key-based fallback when no durable outline sequence is available. */
-  readonly revealTurn?: (turn: number) => boolean
+  readonly revealTurn?: (turn: number, requestKey?: string) => boolean
   /** Reveal a loaded Turn after matching its durable outline sequence. */
   readonly revealThrough?: (turn: number, seq: SessionSeq) => boolean
   /** Update the request's semantic anchor after reader movement. */
   readonly readerPositionChanged?: (position: ChatScrollPosition | null) => void
+}
+
+interface LocalLanding {
+  readonly turn: number
+  readonly seq: SessionSeq | undefined
+  readonly requestKey: string | undefined
 }
 
 interface TurnJump {
@@ -52,7 +58,7 @@ type NavigationReading = Pick<ChatReading,
 /** Owns one replaceable turn jump and the anchor retained while history loads. */
 export class ChatNavigation {
   private jump: TurnJump | null = null
-  private localLanding: { readonly turn: number; readonly seq: SessionSeq | undefined } | null = null
+  private localLanding: LocalLanding | null = null
   private settleFrame: number | null = null
   private historyFrame: number | null = null
   private historyIntent: HistoryIntent = 'none'
@@ -114,27 +120,38 @@ export class ChatNavigation {
 
   /**
    * Replace the current jump with an explicit turn selection.
-   * @param item - loaded anchor or unloaded turn to fetch before landing.
+   * @param item - loaded request, turn anchor or unloaded turn to fetch before landing.
+   * @returns whether the target was reached or navigation could start.
    */
-  readonly navigateToTurn = (item: TurnRailItem): void => {
+  readonly navigateToTurn = (item: TurnRailItem | { turn: number; anchor: { kind: 'request'; key: string } }): boolean => {
     this.cancel()
-    if (item.anchor.kind === 'loaded') {
-      const landing = this.viewport.scrollToTurn(item.turn)
+    const requestKey = item.anchor.kind === 'request' ? item.anchor.key : undefined
+    if (item.anchor.kind !== 'unloaded') {
+      const landing = this.viewport.scrollToTurn(item.turn, requestKey)
       if (landing !== null) {
         this.reading.acceptNavigation(landing)
         if (this.input.loadingOlder) this.viewport.beginPreserving(landing.position)
-        return
+        return true
       }
     }
     this.viewport.beginPreserving()
     this.reading.pauseFollowing()
-    const target = { turn: item.turn, seq: item.anchor.seq }
+    const target = { turn: item.turn, seq: item.anchor.kind === 'request' ? undefined : item.anchor.seq, requestKey }
     this.localLanding = target
     this.onBusyTurn(item.turn)
-    if (this.revealLocal(target)) return
+    if (this.revealLocal(target)) return true
+    return this.finishLocalMiss(target)
+  }
+
+  private finishLocalMiss(target: LocalLanding): boolean {
     this.localLanding = null
+    if (target.requestKey !== undefined) {
+      this.cancel()
+      return false
+    }
     if (target.seq !== undefined) this.startRemoteJump(target.turn, target.seq)
     else this.finishWithoutSequence(target.turn)
+    return true
   }
 
   /** Request and consume one page, retaining the click until success, exhaustion, or failure. */
@@ -261,7 +278,7 @@ export class ChatNavigation {
     if (this.reading.pending) return false
     if (this.localLanding !== null) {
       const target = this.localLanding
-      const landing = this.viewport.scrollToTurn(target.turn)
+      const landing = this.viewport.scrollToTurn(target.turn, target.requestKey)
       if (landing !== null) {
         this.localLanding = null
         this.onBusyTurn(null)
@@ -274,9 +291,7 @@ export class ChatNavigation {
         if (retained !== null) this.reading.preservePosition(retained)
         return true
       }
-      this.localLanding = null
-      if (target.seq !== undefined) this.startRemoteJump(target.turn, target.seq)
-      else this.finishWithoutSequence(target.turn)
+      this.finishLocalMiss(target)
       return true
     }
     const jump = this.jump
@@ -342,10 +357,10 @@ export class ChatNavigation {
     return true
   }
 
-  private revealLocal(target: { readonly turn: number; readonly seq: SessionSeq | undefined }): boolean {
+  private revealLocal(target: LocalLanding): boolean {
     return (target.seq !== undefined
       && this.input.revealThrough?.(target.turn, target.seq) === true)
-      || this.input.revealTurn?.(target.turn) === true
+      || this.input.revealTurn?.(target.turn, target.requestKey) === true
   }
 
   private startRemoteJump(turn: number, seq: SessionSeq): void {

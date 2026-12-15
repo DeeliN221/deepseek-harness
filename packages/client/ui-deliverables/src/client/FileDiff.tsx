@@ -5,13 +5,13 @@ import { Button, languageForPath, useCodeHighlighter } from '@deepseek-ai/dsh-cl
 import type { CodeHighlighter, HighlightSpan } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { WorkspaceDiffHunk } from '@deepseek-ai/dsh-workspace-changes/types'
-import type { ChangesDiff } from '../changes.ts'
+import { REVIEW_LINE_LIMIT, type ChangesDiff } from '../changes.ts'
 import type { ChangesDiffState } from './changes-diff.ts'
 import type { NS } from './locales.ts'
 import css from './FileDiff.module.css'
 
 /** Maximum rendered lines per comparison. */
-export const MAX_RENDERED_LINES = 5000
+export const MAX_RENDERED_LINES = REVIEW_LINE_LIMIT
 
 /** One drawn line of a hunk with its line numbers on each side. */
 export interface DiffRow {

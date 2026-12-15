@@ -73,6 +73,29 @@ export type ChangesSummary = Pick<WorkspaceChangesSummary, 'turn' | 'cwd' | 'fil
 /** The comparison the route serves, as the Host computed it. */
 export type ChangesDiff = WorkspaceFileDiff
 
+/** Shared bound for line checks and rendered comparisons. */
+export const REVIEW_LINE_LIMIT = 5000
+
+/**
+ * @param diff - the recorded turn comparison.
+ * @returns Added lines by turn-end number, or no candidates for an incomplete comparison.
+ */
+export function recordedAdditions(diff: ChangesDiff): Map<number, string> {
+  const additions = new Map<number, string>()
+  if (diff.kind !== 'text' || diff.coarse || !diff.after) return additions
+  let remaining = REVIEW_LINE_LIMIT
+  for (const hunk of diff.hunks) {
+    remaining -= hunk.lines.length
+    if (remaining < 0) return new Map()
+    let line = hunk.newStart
+    for (const row of hunk.lines) {
+      if (row.startsWith('+')) additions.set(line, row.slice(1))
+      if (!row.startsWith('-')) line++
+    }
+  }
+  return additions
+}
+
 /** A validated `workspace/changes` payload: its turn, and the summary it may carry. */
 export interface ChangesEvent {
   readonly turn: number

@@ -25,7 +25,9 @@ This package renders the changed-files card a finished turn ends with — the fi
 <a id="use-this-package"></a>
 ## Use this package
 
-Expand the working copy in file review to check the Session, available request text and turn directory. If the Session has moved, verify the terminal path and stop writers before editing. The record cannot identify individual line authors or attribute later edits.
+Expand the working copy in file review to check the Session, available request text and turn directory. Choose **Go to original request** below a loaded request to see that message in the current chat. If the Session has moved, verify the terminal path and stop writers before editing. The record cannot identify individual line authors or attribute later edits.
+
+Choose **Check added lines** to compare the recorded line numbers with the working copy. Run the check again after editing. Only unique, nonblank additions still at their original positions can match. Changed, moved or repeated lines have uncertain origin. Checks require an idle Session in the original directory, a readable text file and a detailed comparison within the 5,000-line display limit. The Host returns only matching line numbers.
 
 Mount this plugin alongside `ui-conversation` and the Host [workspace-changes](../../deliverables/workspace-changes/README.md) plugin; a finished turn then ends with the changed-files card between the closing message's body and its action footer. A turn that changed no file, or a composition without this plugin, has no card. When no Host serves the summary — one restarted since the turn ran — the card renders from the summary the turn's `workspace/changes` event carried, so only its per-file comparisons are unavailable; outside a git repository the summary lists file-tool edits only.
 

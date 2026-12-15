@@ -70,7 +70,7 @@ const MOTION_TAIL_MS = 800
  */
 export function ChatView({
   useSession, useChat, useConversation, useSessions, renderSlot,
-  sessionId, openFile, openExternalLink, resolveFilePath, useContextMenu, useResource,
+  sessionId, onRevealRequest, openFile, openExternalLink, resolveFilePath, useContextMenu, useResource,
   loadOlder, historyPageId: readHistoryPageId, historyPageState: readHistoryPageState,
   historyPageConsumed, consumeOlder, loadThrough, loadImage, inspectCall, inspectRequest, chatScroll, forkAt,
   usePresentation, useProjection, useFilePathBase, useInteractionIds, dispatchInteraction, t, fileDrag,
@@ -360,12 +360,12 @@ export function ChatView({
     }
     return currentHistoryWindow?.expandOlder() ?? false
   }, [])
-  const revealTurn = useCallback((turn: number): boolean => {
+  const revealTurn = useCallback((turn: number, requestKey?: string): boolean => {
     const { order: currentOrder, renderBounds: currentBounds, sessionId: currentSession,
       turnNavigationItems: currentTurns } = renderControlState.current
-    const target = currentTurns.find(item => item.turn === turn)
-    if (target === undefined) return false
-    const index = currentOrder.indexOf(target.anchorKey)
+    const key = requestKey ?? currentTurns.find(item => item.turn === turn)?.anchorKey
+    if (key === undefined) return false
+    const index = currentOrder.indexOf(key)
     if (index < 0 || (index >= currentBounds.start && index < currentBounds.end)) return false
     const next = anchoredRenderWindow(currentOrder.length, index, CHAT_RENDER_WINDOW_NODES,
       Math.floor(CHAT_RENDER_WINDOW_NODES / 3))
@@ -473,6 +473,16 @@ export function ChatView({
     transcriptView,
   })
   const { listRef, navigateToTurn } = scroll
+  useLayoutEffect(() => onRevealRequest?.((owner, turn, seq) => {
+    if (owner !== sessionId || openState !== 'open') return undefined
+    const key = renderControlState.current.order.find((candidate) => {
+      const node = nodeStore.get(candidate)
+      return node?.kind === 'user' && node.anchorSeq === seq
+        && (node.location.kind === 'turn' || node.location.kind === 'step') && node.location.turn.turn === turn
+    })
+    if (key === undefined) return undefined
+    return navigateToTurn({ turn, anchor: { kind: 'request', key } }) || undefined
+  }), [navigateToTurn, nodeStore, onRevealRequest, openState, sessionId])
   const turnFiles = useMemo(() => {
     if (inheritedFolded) return undefined
     const groups = turnFileGroups(turnOutline)

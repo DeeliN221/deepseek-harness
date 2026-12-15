@@ -275,6 +275,7 @@ export function apply(ctx: Context): void {
         const chat = chatSource(binding)
         return {
           ...nodeSources(binding),
+          onRevealRequest: listener => ctx.on('chat/reveal-request', listener),
           fileDrag: ctx.fileDrag.actions,
           hooks: {
             presentation, interactionIds: ctx.uiConversation.interactions,
