@@ -27,7 +27,7 @@ id: 2026-11-23-session-async-dispatch
 baseline: false
 changes:
   - root: "event:agent/inbox/spliced"
-    previous: "2026-11-05-timeline-priority-notice"
+    previous: "2026-11-25-latest-reminder-source"
     after: "eacc5eb6ee06f75de2183e23a5612f7034aa0b0dc311eb2a7a386ee662cbf1f1"
     decision: same-version
   - root: "event:conversation/async-dispatch-admitted"
@@ -39,15 +39,15 @@ changes:
     after: "9127e66037311d114571e3471356ed7e886e767ae0db501699ea511e1ea6451c"
     decision: same-version
   - root: "event:developer/message"
-    previous: "2026-11-05-timeline-priority-notice"
+    previous: "2026-11-25-latest-reminder-source"
     after: "ab4724782cbbbbfc210090686f59e933f68261afcfe267bae13e157d13b19c55"
     decision: same-version
   - root: "event:session/title-llm-request"
-    previous: "2026-11-05-timeline-priority-notice"
+    previous: "2026-11-25-latest-reminder-source"
     after: "61aaec914cd84fccd32374c86fe00ca348e62a64d530979a2bd49a2553770949"
     decision: same-version
   - root: "event:user/message"
-    previous: "2026-11-05-timeline-priority-notice"
+    previous: "2026-11-25-latest-reminder-source"
     after: "7c01e45cd501a03e62dba38970fc882c6a1fad1f13e4e9dd8f71802cf35a1a93"
     decision: same-version
 ```
