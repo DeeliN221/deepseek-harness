@@ -179,27 +179,40 @@ it('offers the assistant reply insertion control only for eligible side replies 
   }
 })
 
-it('renders the floating selection action only in main conversations and clears selection only after an accepted fork', () => {
+it('quotes only the selection into the source draft or opens a side conversation from main text', () => {
+  const insertIntoMain = vi.fn(() => true)
   const forkWithQuote = vi.fn(() => true)
   const readText = vi.fn((): string | null => 'Selected main text')
   const clearSelection = vi.fn()
   const dismiss = vi.fn()
   const makeProps = (origin?: 'side' | 'subagent'): Parameters<typeof SidechatSelectionAction>[0] => {
+    const id = origin === 'side' ? 'child' : 'main'
     const base: Partial<Parameters<typeof SidechatSelectionAction>[0]> = {
-      sessionId: 'main' as SessionId,
+      sessionId: id as SessionId,
       readText,
       clearSelection,
       dismiss,
       t,
-      useSessions: select => select({ byId: { main: { id: 'main', ...(origin === undefined ? {} : { origin }) } } } as never),
-      forkWithQuote,
+      useSessions: select => select({ byId: { [id]: { id, ...(origin === undefined ? {} : { origin }) } } } as never),
+      forkWithQuote, insertIntoMain,
     }
     return base as Parameters<typeof SidechatSelectionAction>[0]
   }
 
-  // Hidden inside side and subagent conversations.
   const view = render(<SidechatSelectionAction {...makeProps('side')} />)
-  expect(view.queryByRole('button')).toBeNull()
+  const quote = view.getByRole('button', { name: en['action.insertToMain'] })
+  insertIntoMain.mockReturnValueOnce(false)
+  readText.mockReturnValueOnce('One paragraph')
+  fireEvent.click(quote)
+  expect(clearSelection).not.toHaveBeenCalled()
+  expect(dismiss).not.toHaveBeenCalled()
+  readText.mockReturnValueOnce('Revised excerpt')
+  fireEvent.click(quote)
+  expect(insertIntoMain.mock.calls).toEqual([['child', 'One paragraph'], ['child', 'Revised excerpt']])
+  expect(clearSelection).toHaveBeenCalledOnce()
+  expect(dismiss).toHaveBeenCalledOnce()
+  clearSelection.mockClear()
+  dismiss.mockClear()
   view.rerender(<SidechatSelectionAction {...makeProps('subagent')} />)
   expect(view.queryByRole('button')).toBeNull()
 

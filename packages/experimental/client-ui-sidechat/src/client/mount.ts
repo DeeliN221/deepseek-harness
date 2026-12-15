@@ -153,6 +153,7 @@ function registerUi(ctx: Context): void {
     order: 100,
     locale: NS,
     inject: (): SidechatSelectionInjected => ({
+      insertIntoMain: (sideSessionId, text) => control.insertIntoMain(sideSessionId, text),
       forkWithQuote: (sessionId, quoteText) => control.fork(sessionId, undefined, quoteText),
     }),
   }, SidechatSelectionAction)), 'sidechat: text selection action')

@@ -19,7 +19,7 @@ import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import { SIDECHAT_SHORTCUT_ID, SidechatGuideArtwork, type SidechatGuideInjected } from '../src/client/guide.tsx'
 import { inject, mountSidechat } from '../src/client/mount.ts'
 import { sidechatAddress } from '../src/client/resource.ts'
-import type { SidechatInsertInjected, SidechatNoticeInjected } from '../src/client/views.tsx'
+import type { SidechatInsertInjected, SidechatNoticeInjected, SidechatSelectionInjected } from '../src/client/views.tsx'
 import type { SidechatMenuTarget } from '../src/client/section.tsx'
 
 const contribution: TypertRemoteContribution = { package: '@deepseek-ai/dsh-client-ui-sidechat', descriptors: [] }
@@ -242,13 +242,13 @@ it('mounts the Remote, registers contributions through effects, and removes all 
   const signal = new AbortController().signal
   expect([...menus.keys()]).toEqual(['sidechat.rename', 'sidechat.id', 'sidechat.archive'])
   for (const entry of menus.values()) expect(entry.observe?.(target).length).toBeGreaterThan(0)
-  // Assistant-action slot wires to `control.insertIntoMain`, and selection-action slot wires to `control.fork`.
+  // Both reply and selection actions quote into the bound parent composer.
   const insertInjected = records.get('conversation.chat.assistant-actions')!.inject!('child' as SessionId) as SidechatInsertInjected
   expect(insertInjected.insertIntoMain('child' as SessionId, 'Side answer')).toBe(true)
   expect(insertQuote).toHaveBeenCalledWith('Side answer')
-  const selectionInjected = records.get('conversation.chat.selection-actions')!.inject!('main' as SessionId) as {
-    forkWithQuote: (id: SessionId, quoteText: string) => boolean
-  }
+  const selectionInjected = records.get('conversation.chat.selection-actions')!.inject!('main' as SessionId) as SidechatSelectionInjected
+  expect(selectionInjected.insertIntoMain('child' as SessionId, 'Selected excerpt')).toBe(true)
+  expect(insertQuote).toHaveBeenLastCalledWith('Selected excerpt')
   expect(selectionInjected.forkWithQuote('main' as SessionId, '   ')).toBe(false)
 
   const renameItems = await menus.get('sidechat.rename')!.resolve(target, signal)

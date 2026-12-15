@@ -70,8 +70,8 @@ export interface SidechatInsertInjected {
   readonly insertIntoMain: (sideSessionId: SessionId, text: string) => boolean
 }
 
-/** Side-conversation fork-with-quote verb injected into {@link SidechatSelectionAction}. */
-export interface SidechatSelectionInjected {
+/** Selection actions for the main and side conversations injected into {@link SidechatSelectionAction}. */
+export interface SidechatSelectionInjected extends SidechatInsertInjected {
   readonly forkWithQuote: (sessionId: SessionId, quoteText: string) => boolean
 }
 
@@ -145,21 +145,16 @@ export function SidechatInsertAction({
 }
 
 /**
- * Floating selection-pill action offered only in a main conversation (`origin !== 'side'` and `origin !== 'subagent'`):
- * forks a new side conversation, pre-fills its composer draft with the selected text as a quote block, and clears and
- * dismisses the selection surface.
- * @param props - Session identity, selection callbacks, Session list selector, fork callback, and translator.
- * @returns the Side conversation button inside the selection pill, or null inside a side or subagent Session.
+ * Quote a selection into a new side conversation or back into its parent draft.
+ * @param props - Session identity, selection callbacks, Session list selector, draft actions, and translator.
+ * @returns the selection action for this conversation, or null for subagents.
  */
 export function SidechatSelectionAction({
-  sessionId, readText, clearSelection, dismiss, useSessions, forkWithQuote, t,
+  sessionId, readText, clearSelection, dismiss, useSessions, forkWithQuote, insertIntoMain, t,
 }: PropsRuntime<'conversation.chat.selection-actions'> & InjectFace<SidechatSelectionInjected> & PropsLocale<typeof NS>) {
-  const eligible = useSessions((list) => {
-    const origin = list.byId[sessionId]?.origin
-    return origin !== 'side' && origin !== 'subagent'
-  })
-  if (!eligible) return null
-  const label = t('title')
+  const origin = useSessions(list => list.byId[sessionId]?.origin)
+  if (origin === 'subagent') return null
+  const label = origin === 'side' ? t('action.insertToMain') : t('title')
   return (
     <button
       type="button"
@@ -172,7 +167,8 @@ export function SidechatSelectionAction({
           dismiss()
           return
         }
-        if (!forkWithQuote(sessionId, text)) return
+        const accept = origin === 'side' ? insertIntoMain : forkWithQuote
+        if (!accept(sessionId, text)) return
         clearSelection()
         dismiss()
       }}
