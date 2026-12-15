@@ -69,6 +69,8 @@ export interface SessionPanelActivityItem {
   readonly status: SessionPanelActivityItemStatus
   /** Primary one-line text of the item, such as a command, title, or task subject. */
   readonly text: string
+  /** Optional second line, also shown in full in the hover card. */
+  readonly subtitle?: string | undefined
   /** Optional image URL (such as a native PNG data URL) rendered as a 16px icon instead of the default status glyph. */
   readonly icon?: string | undefined
   /**
@@ -210,6 +212,7 @@ function sameItem(left: SessionPanelActivityItem, right: SessionPanelActivityIte
   return left.id === right.id
     && left.status === right.status
     && left.text === right.text
+    && left.subtitle === right.subtitle
     && left.icon === right.icon
     && left.time === right.time
     && left.weight === right.weight

@@ -86,6 +86,12 @@ button.rowBody:focus-visible {
   object-fit: contain;
 }
 
+.rowBody:has(> .subtitle) {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  row-gap: 0;
+}
+
 .text {
   flex: 1 1 auto;
   min-width: 0;
@@ -94,6 +100,13 @@ button.rowBody:focus-visible {
   line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.subtitle {
+  grid-column: 2 / -1;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .time {

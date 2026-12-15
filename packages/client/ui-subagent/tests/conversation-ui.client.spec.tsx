@@ -1333,6 +1333,33 @@ describe('CatalogTree', () => {
     expect(screen.queryByRole('treeitem', { name: /great/ })).toBeNull()
   })
 
+  it('shows the local model and recorded worktree without attributing local data to external tasks', () => {
+    const values: Record<string, string | object> = {
+      modelSelection: { lastUsed: { model: 'provider/a', displayName: 'Model A' } },
+      forgeWorktree: { path: '/project/retry', branch: 'fix/retry' },
+      workingDirectory: '/project/retry/src',
+    }
+    const child = { state: 'ready' as const, error: null, values }
+    const list: SessionListState = {
+      phase: 'ready', ids: [], byId: {},
+      projectionsBySession: {
+        [PARENT]: {
+          state: 'ready', error: null,
+          values: { subagentCatalog: [
+            { id: CHILD, mode: 'one-shot', label: 'Retry', createdAt: 1 },
+            { id: GRANDCHILD, mode: 'external', label: 'External', createdAt: 2 },
+          ] },
+        },
+        [CHILD]: child,
+        [GRANDCHILD]: child,
+      },
+    }
+    const rows = subagentActivities(list, new Map(), PARENT, { openHandler: () => vi.fn(), t: makeTranslate(en) })
+    expect(rows.map(row => [row.text, row.subtitle])).toEqual([
+      ['Retry', 'Model A · fix/retry'], ['External', undefined],
+    ])
+  })
+
   it('projects flat direct subagents with live/settled timing, tokens, sortAt, click navigation, and static external rows', () => {
     const opened: SubagentAddress[] = []
     const openHandler = (address: SubagentAddress) => () => { opened.push(address) }
@@ -1385,7 +1412,10 @@ describe('CatalogTree', () => {
         projectionValues: { subagentTiming: { settledMs: 1_500, lastTurnCompleted: false, lastTurnEndedAt: 3_400 } },
       },
     }
-    const rows = subagentActivities(projections, summaries, new Map(), PARENT, { openHandler, t: makeTranslate(en) })
+    const list: SessionListState = {
+      phase: 'ready', ids: Object.values(summaries).map(s => s.id), byId: summaries, projectionsBySession: projections,
+    }
+    const rows = subagentActivities(list, new Map(), PARENT, { openHandler, t: makeTranslate(en) })
     expect(rows.map(r => [r.id, r.status, r.text, r.time])).toEqual([
       [runningId, 'running', 'Build feature', 1_000],
       [doneId, 'done', 'Finished scan', 2_600],
@@ -1483,7 +1513,10 @@ describe('CatalogTree', () => {
       [migProjId]: summary(migProjId, 180),
     }
 
-    const rows = subagentActivities(projections, summaries, new Map(), PARENT, { openHandler, t: makeTranslate(en) })
+    const list: SessionListState = {
+      phase: 'ready', ids: Object.values(summaries).map(s => s.id), byId: summaries, projectionsBySession: projections,
+    }
+    const rows = subagentActivities(list, new Map(), PARENT, { openHandler, t: makeTranslate(en) })
     expect(rows.map(r => r.id)).toEqual([reviewerId, checkerId, leafId, unnamedParentId, unnamedChildId, migSummaryId, migProjId])
     expect(rows[0]!.details?.description).toEqual(['Name: reviewer'])
     expect(rows[1]!.details?.description).toEqual(['Name: checker', 'From: reviewer'])

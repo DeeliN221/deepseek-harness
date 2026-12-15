@@ -440,7 +440,9 @@ describe('ActivitySection.module.css row geometry', () => {
     expect(button).toMatch(/color:\s*var\(--dsw-alias-label-tertiary\)/)
   })
 
-  it('keeps an activity row on one 28px line, with the stop target overhanging it', () => {
+  it('keeps a 28px activity row without a subtitle and lets the second line extend under the time', () => {
+    expect(activityRule('.subtitle')).toMatch(/grid-column:\s*2 \/ -1/)
+    expect(activityRule('.subtitle')).toMatch(/line-height:\s*16px/)
     expect(activityRule('.rowLine')).toMatch(/min-height:\s*28px/)
     expect(activityRule('.rowLine')).toMatch(/padding:\s*4px 6px/)
     expect(activityRule('.text')).toMatch(/line-height:\s*20px/)

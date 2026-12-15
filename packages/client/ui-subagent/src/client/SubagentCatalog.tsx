@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Mous
 import type {
   SessionListState, SessionProjectionMap, SessionProjectionSnapshot, SessionSummary,
 } from '@deepseek-ai/dsh-api-session-controller/client'
+import { selectChildSessionDetails } from '@deepseek-ai/dsh-api-session-controller/client/directories'
 import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -471,16 +472,14 @@ function isRunning(summaries: SessionListState['byId'], statuses: SessionStatusS
  * `external` leaves, `migration-required` branches, and cycles), keeps each
  * descendant's immediate `parentSessionId` for navigation, and marks lineage
  * via `From:` in hover details.
- * @param projections - projection snapshots by Session.
- * @param summaries - Session list rows by id.
+ * @param list - Session summaries and projections for the activity rows.
  * @param statuses - live Session statuses.
  * @param sessionId - Session whose subagent descendants are listed; external tasks are included as static `inactive` items.
  * @param options - click handler resolver and translator for hover details.
  * @returns one flat activity per reachable descendant subagent, in pre-order catalog traversal.
  */
 export function subagentActivities(
-  projections: SessionListState['projectionsBySession'],
-  summaries: SessionListState['byId'],
+  list: SessionListState,
   statuses: SessionStatusSnapshot,
   sessionId: SessionId,
   options: {
@@ -488,6 +487,7 @@ export function subagentActivities(
     readonly t: TranslateNS<typeof NS>
   },
 ): SessionPanelActivityItem[] {
+  const { projectionsBySession: projections, byId: summaries } = list
   const { openHandler, t } = options
   const items: SessionPanelActivityItem[] = []
   const visited = new Set<SessionId>([sessionId])
@@ -525,8 +525,11 @@ export function subagentActivities(
       const description: string[] = []
       if (secondaryLabel !== undefined) description.push(t('hover.name', { name: secondaryLabel }))
       if (ancestors.length > 0) description.push(t('hover.from', { path: ancestors.join(' / ') }))
+      const { childModel, worktreeBranch } = external ? {} : selectChildSessionDetails(list, entry.id)
+      const subtitle = [childModel, worktreeBranch].filter(Boolean).join(' · ')
       items.push({
         id: entry.id,
+        subtitle: subtitle || undefined,
         status,
         text: primaryLabel,
         time,

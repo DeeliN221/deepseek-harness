@@ -1280,6 +1280,7 @@ describe('ActivitySection', () => {
         id: 'goto-row',
         status: 'running',
         text: 'Running subagent',
+        subtitle: 'Model A · fix/retry',
         time: 195_000,
         action: { kind: 'goto', onClick: onGoto },
         contextMenu: gotoTarget,
@@ -1347,11 +1348,14 @@ describe('ActivitySection', () => {
     // Hover card for running row omits stopped-only durationMs but shows full name, state+time, description, and tokens.
     const gotoText = view.container.querySelector('[data-activity-row="goto-row"] [data-activity-text]')!
     expect(gotoText.children).toHaveLength(0)
+    expect(view.container.querySelectorAll('[data-activity-subtitle]')).toHaveLength(1)
+    expect(view.container.querySelector('[data-activity-subtitle]')?.textContent).toBe('Model A · fix/retry')
     expect(gotoText.hasAttribute('data-marquee')).toBe(false)
     const gotoAnchor = view.container.querySelector('[data-activity-row="goto-row"]')!
     fireEvent.pointerEnter(gotoAnchor, { pointerType: 'mouse' })
     act(() => { vi.advanceTimersByTime(500) })
     expect(document.querySelector('[data-session-panel-details]')?.textContent).toContain('Running subagent')
+    expect(document.querySelector('[data-session-panel-details]')?.textContent).toContain('Model A · fix/retry')
     expect(document.querySelector('[data-session-panel-details] [data-hover-body="goto-row"]')?.textContent).toBe('Hover:goto-row')
     expect(document.querySelector('[data-session-panel-details] [data-panel-details-status]')?.textContent).toBe('运行中·7秒')
     expect(document.querySelector('[data-session-panel-details] [data-fact="tokens"]')?.textContent).toBe('2K tok')

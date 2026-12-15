@@ -319,6 +319,9 @@ describe('ui-session-panel browser half', () => {
     expect(itemListener).toHaveBeenCalledTimes(17)
     terminal.publishItems(SID, [item({ contextMenu: undefined, weight: 0.5 })])
     expect(itemListener).toHaveBeenCalledTimes(18)
+    terminal.publishItems(SID, [item({ weight: 0.5, subtitle: 'Model A' })])
+    terminal.publishItems(SID, [item({ weight: 0.5, subtitle: 'Model A' })])
+    expect(itemListener).toHaveBeenCalledTimes(19)
     // Mixing explicit and omitted timestamps reuses the fallback stamp until status changes.
     terminal.publishItems(SID, [
       { id: 'explicit', status: 'running', text: 'e', time: 50 },
@@ -333,9 +336,9 @@ describe('ui-session-panel browser half', () => {
     expect(panel.hooks.activityItems.getSnapshot().get(SID)?.get('terminal')?.[1]?.time).toBe(fallbackAt)
     // Registering and removing an activity notifies subscribed item listeners.
     const extraDispose = ctx.sessionPanelActivities.register(activityFixture('extra').activity)
-    expect(itemListener).toHaveBeenCalledTimes(20)
-    extraDispose()
     expect(itemListener).toHaveBeenCalledTimes(21)
+    extraDispose()
+    expect(itemListener).toHaveBeenCalledTimes(22)
     terminal.publishItems(SID, [])
     offItems()
 

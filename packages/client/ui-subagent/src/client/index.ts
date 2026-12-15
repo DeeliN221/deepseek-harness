@@ -97,7 +97,7 @@ export function apply(ctx: ClientContext): void {
               cachedList = list
               cachedStatus = status
               cachedRevision = revision
-              cached = subagentActivities(list.projectionsBySession, list.byId, status, sessionId, { openHandler, t })
+              cached = subagentActivities(list, status, sessionId, { openHandler, t })
             }
             return cached
           },

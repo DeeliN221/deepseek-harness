@@ -281,7 +281,7 @@ function buildHoverDetails(
       time: rowTime === statusLabel ? undefined : rowTime,
     },
     statusIcon,
-    lines: details?.description,
+    lines: item.subtitle ? [item.subtitle, ...(details?.description ?? [])] : details?.description,
     facts: facts.length > 0 ? facts : undefined,
   }
 }
@@ -363,6 +363,7 @@ function ActivityItemRow({
       <span className={css.statusSlot} role="img" aria-label={statusLabel} data-activity-status-slot="">{statusNode}</span>
       <span className={css.text} data-activity-text="">{item.text}</span>
       {trailingTime !== undefined && <span className={css.time} data-activity-time="">{trailingTime}</span>}
+      {item.subtitle && <span className={`${css.text} ${css.subtitle}`} data-activity-subtitle="">{item.subtitle}</span>}
     </>
   )
 
