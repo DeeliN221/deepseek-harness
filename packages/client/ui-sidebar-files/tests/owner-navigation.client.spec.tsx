@@ -31,7 +31,7 @@ function submit(h: Awaited<ReturnType<typeof mounted>>, path: string) {
 }
 describe('owner directory navigation', () => {
   it.each([
-    ['/home/me/code/app', '/home/me/code', '/home/me', ['/home/me/code', '/home/me']],
+    ['/home/me/code/app', '/home/me/code', '/home/me', ['~/code', '~']],
     ['/home/me', '/home', '/home/me', []],
     ['/home/me-other/app', '/home/me-other', '/home/me', ['/home/me-other', '/home', '/']],
     ['/', '/', '/home/me', []],
@@ -50,6 +50,22 @@ describe('owner directory navigation', () => {
     }
     fireEvent.click(toggle!)
     expect(h.view.getAllByRole('menuitem').map(item => item.textContent)).toEqual(expected)
+  })
+  it('edits and opens absolute directories from abbreviated labels', async () => {
+    const home = '/home/me'
+    const cwd = `${home}/code`
+    const h = mountBody(cwd, { home })
+    await act(() => h.script.watches.ready(cwd))
+    await act(() => h.script.settle({ ok: true, value: level(cwd, home) }))
+    const edit = h.view.getByRole('button', { name: zh['path.edit'] })
+    expect(edit.textContent).toBe('~/code')
+    fireEvent.click(edit)
+    const input = h.view.getByRole('textbox', { name: zh['path.label'] })
+    expect(input.getAttribute('value')).toBe(cwd)
+    fireEvent.keyDown(input, { key: 'Escape' })
+    fireEvent.click(h.view.getByRole('button', { name: zh['path.go'] }))
+    fireEvent.click(h.view.getByRole('menuitem', { name: '~' }))
+    expect(h.script.outstanding()).toEqual([home])
   })
   it('opens the Host parent and keeps external file addresses absolute', async () => {
     const h = await mounted()
@@ -120,7 +136,7 @@ describe('owner directory navigation', () => {
   it('hides the menu at home even before opening the preview tree', () => {
     const file = `${ROOT}/note.txt`
     const h = mountNavigator(sessionFileAddress(SESSION, file), { home: ROOT }, ROOT, undefined, file)
-    expect(h.view.getByRole('button', { name: zh['path.edit'] })).toBeTruthy()
+    expect(h.view.getByRole('button', { name: zh['path.edit'] }).textContent).toBe('~/note.txt')
     expect(h.view.queryByRole('button', { name: zh['path.go'] })).toBeNull()
   })
   it('opens at the preview file, changes directories and locates the file again on reopen', async () => {

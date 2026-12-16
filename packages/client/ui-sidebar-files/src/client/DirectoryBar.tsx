@@ -5,7 +5,7 @@ import { selectSessionDirectory } from '@deepseek-ai/dsh-api-session-controller/
 import type { ContextMenuTriggerProps } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import { IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, Input, Menu, PathLabel } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { isAbsoluteWorkspacePath, pathPartsOf, resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
+import { abbreviateHomePath, isAbsoluteWorkspacePath, pathPartsOf, resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import type { NavigatorToggleInput } from './NavigatorToggle.tsx'
 import type { FilesInjected } from './face.ts'
 import type { createFilesStore } from './store.ts'
@@ -60,7 +60,7 @@ export function DirectoryBar(props: BarProps): ReactNode {
   const state = useStore(store => store.byPane[panel.id])
   const open = file === undefined || state?.open === true
   const directory = (open ? state?.directory : containingDirectory(resolveWorkspacePath(cwd, file))) ?? cwd ?? ''
-  const display = open ? directory : file
+  const display = abbreviateHomePath(open ? directory : file, home)
   const [menu, setMenu] = useState(false)
   const [pathDraft, setPathDraft] = useState<string>()
   const submitted = useRef(false)
@@ -149,7 +149,7 @@ export function DirectoryBar(props: BarProps): ReactNode {
       )}
     </form>
     {pathDraft === undefined && choices.length > 0 && <Menu open={menu} portal autoFocus dense align="end" onClose={closeMenu}
-      items={choices.map(path => ({ id: path, label: <PathLabel path={path} /> }))} onSelect={go}
+      items={choices.map(path => ({ id: path, label: <PathLabel path={abbreviateHomePath(path, home)} /> }))} onSelect={go}
       anchor={<button type="button" className={css.tool} aria-label={t('path.go')} aria-haspopup="menu"
         aria-expanded={menu} disabled={state?.navigating} data-files-folders onClick={() => { setMenu(!menu) }}>
         <IconChevronDownOutlineRegular />
