@@ -11,6 +11,7 @@ import {
   blobText, diffChanges, diffTrees, gitlinkPaths, headTree, ignoredPaths, locateGitWorkspace, snapshotTree, treeBlob,
   treeEntries, writeEntryTree, type GitRunner, type GitWorkspace, type IndexEntry,
 } from './git.ts'
+import { saveHistory } from './history.ts'
 import type { NumstatEntry, TreeChange } from './numstat.ts'
 import { canonicalPath, compareDisplay, displayPathOf, durablePathOf, isInside, isTemporaryPath, temporaryRoots, toPosix } from './paths.ts'
 import type {
@@ -21,6 +22,8 @@ import type {
 export interface RecorderEnvironment {
   /** Resolves to the runner, or null when git is unavailable and no snapshot is taken. */
   git: Promise<GitRunner | null>
+  /** Host-private directory for read-only comparisons, when enabled. */
+  historyRoot?: string
   /** Directory that receives each Session's temporary directory. */
   tempRoot: string
   /** Maximum files carried by one summary. */
@@ -418,15 +421,11 @@ export class TurnRecorder {
     const record = this.records.get(seq)
     const file = record?.summary.files[index]
     const sources = record?.sources[index]
-    if (file === undefined || sources === undefined) return undefined
-    const { path, display } = file
-    if (sources.refusal !== undefined) return { kind: sources.refusal, path, display }
+    const revert = record?.revert[index]
+    if (!record || !file || !sources || !revert) return undefined
     const combined = AbortSignal.any([signal, this.lifetime.signal])
     try {
-      const [before, after] = await Promise.all([this.readSide(sources.before, combined), this.readSide(sources.after, combined)])
-      if (before === OVERSIZED || after === OVERSIZED) return { kind: 'oversized', path, display }
-      const { hunks, coarse } = compareText(before, after, this.env.diffTimeoutMs)
-      return { kind: 'text', path, display, before: before !== null, after: after !== null, hunks, coarse }
+      return (await this.compare(file, sources, revert, record.summary.cwd, combined)).diff
     } catch (error: unknown) {
       // Disposal removes the temporary directory under a running read; the Session is gone either way.
       if (this.lifetime.signal.aborted) return undefined
@@ -824,26 +823,58 @@ export class TurnRecorder {
     }
   }
 
-  /** Retain only unique, nonblank additions from complete comparisons inside the turn directory. */
-  private async additions(kept: Listed[], cwd: string, signal: AbortSignal): Promise<[number, number, string][]> {
+  private async compare(file: WorkspaceChangedFile, sources: FileSources, revert: Revert, cwd: string, signal: AbortSignal): Promise<{
+    diff: WorkspaceFileDiff
+    text?: string
+    added?: number
+  }> {
+    const { path, display } = file
+    if (sources.refusal !== undefined) return { diff: { kind: sources.refusal, path, display } }
+    const [before, after] = await Promise.all([this.readSide(sources.before, signal), this.readSide(sources.after, signal)])
+    if (before === OVERSIZED || after === OVERSIZED) return { diff: { kind: 'oversized', path, display } }
+    if (before?.includes('\0') || after?.includes('\0')) return { diff: { kind: 'binary', path, display } }
+    const { hunks, coarse, added } = compareText(before, after, this.env.diffTimeoutMs)
+    const previousPath = revert.current !== revert.baseline ? durablePathOf(revert.baseline, cwd) : undefined
+    return {
+      diff: { kind: 'text', path, display, before: before !== null, after: after !== null, hunks, coarse, ...previousPath && { previousPath } },
+      ...after !== null && { text: after }, added,
+    }
+  }
+
+  /** Keep file text off the log. Only complete comparisons inside the turn directory can supply line checks. */
+  private async evidence(kept: Listed[], summary: WorkspaceChangesSummary, signal: AbortSignal) {
     const rows: [number, number, string][] = []
-    // Even with long decimal positions the evidence stays under 64 KiB per announcement.
+    const root = this.env.historyRoot
+    const previews = root ? kept.map(() => 'not-saved') : undefined
+    const failed = (index: number, error: unknown) => {
+      signal.throwIfAborted()
+      const code = error instanceof Error && 'code' in error ? error.code : undefined
+      if (previews && (code === 'EACCES' || code === 'EPERM')) previews[index] = 'save-denied'
+      if (previews && (code === 'ENOSPC' || code === 'EDQUOT')) previews[index] = 'disk-full'
+      this.warnUnlessDisposed(error)
+    }
+    // Bound the number of line hashes independently of saved comparisons.
     const limit = 768
     for (const [index, { file, sources, revert }] of kept.entries()) {
-      if (rows.length === limit) break
-      if (!file.added || file.added > limit - rows.length || sources.refusal !== undefined || !isInside(cwd, revert.current)) continue
+      const check = file.added > 0 && file.added <= limit - rows.length && isInside(summary.cwd, revert.current)
+      if (!root && !check) continue
       try {
-        const [before, after] = await Promise.all([this.readSide(sources.before, signal), this.readSide(sources.after, signal)])
-        if (before === OVERSIZED || after === OVERSIZED || after === null || after.includes('\0')) continue
-        const { hunks, coarse, added } = compareText(before, after, this.env.diffTimeoutMs)
-        if (coarse || added > limit - rows.length) continue
+        const { diff, text: after, added } = await this.compare(file, sources, revert, summary.cwd, signal)
+        if (root && previews) {
+          try {
+            previews[index] = diff.kind === 'text' ? await saveHistory(root, this.session.id, summary, index, diff, signal) : diff.kind
+          } catch (error) {
+            failed(index, error)
+          }
+        }
+        if (!check || diff.kind !== 'text' || diff.coarse || after === undefined || added === undefined || added > limit - rows.length) continue
         const unique = new Set<string>()
         const duplicates = new Set<string>()
         for (const text of after.split('\n')) {
           if (unique.has(text)) duplicates.add(text)
           unique.add(text)
         }
-        for (const hunk of hunks) {
+        for (const hunk of diff.hunks) {
           let line = hunk.newStart
           for (const row of hunk.lines) {
             if (row.startsWith('-')) continue
@@ -856,11 +887,10 @@ export class TurnRecorder {
           }
         }
       } catch (error: unknown) {
-        signal.throwIfAborted()
-        this.warnUnlessDisposed(error)
+        failed(index, error)
       }
     }
-    return rows
+    return { ...rows.length && { additions: rows }, ...previews && { previews } }
   }
 
   private async record(state: TurnState, signal: AbortSignal): Promise<void> {
@@ -945,10 +975,10 @@ export class TurnRecorder {
     // The event carries the summary, minus snapshot ids that address this Session's temporary directory: readers
     // rebuild the card from the log, so it outlives this Host process.
     const { snapshot: _snapshot, ...durable } = summary
-    const additions = await this.additions(kept, state.cwd, signal)
+    const evidence = await this.evidence(kept, durable, signal)
     signal.throwIfAborted()
     const event = this.session.append('workspace/changes', {
-      turn: state.turn, summary: durable, ...additions.length ? { additions } : {},
+      turn: state.turn, summary: durable, ...evidence,
     })
     this.records.set(event.seq, {
       summary,

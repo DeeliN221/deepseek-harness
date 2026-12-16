@@ -58,6 +58,9 @@ export function ChangedFiles({ changes, openReview, t, sessionId, useChangesDiff
     [tree, expanded, closed],
   )
   const foldable = layout.folded || expanded || closed.size > 0
+  const truncated = changes.files.length < changes.total
+  const counts = { count: changes.files.length, total: changes.total }
+  const expandLimited = truncated && foldable && !expanded ? t('changes.expandLimited', counts) : undefined
   const foldDirectory = useCallback((path: string): void => {
     setClosed((current) => {
       const next = new Set(current)
@@ -136,11 +139,12 @@ export function ChangedFiles({ changes, openReview, t, sessionId, useChangesDiff
         </li>
       })}
     </ul>}
+    {truncated && expandLimited === undefined && <div className={css.truncated}>{t('changes.truncated', counts)}</div>}
     {foldable && <button type="button" className={css.toggle}
       aria-expanded={expanded}
-      aria-label={t(expanded ? 'changes.collapseAria' : 'changes.expandAria', { count: String(changes.files.length) })}
+      aria-label={expandLimited ?? t(expanded ? 'changes.collapseAria' : 'changes.expandAria', counts)}
       onClick={toggleFold}>
-      <span>{t(expanded ? 'changes.collapse' : 'changes.all', { count: String(changes.files.length) })}</span>
+      <span>{expandLimited ?? t(expanded ? 'changes.collapse' : 'changes.all', counts)}</span>
       {expanded ? <IconChevronUpOutlineRegular /> : <IconChevronDownOutlineRegular />}
     </button>}
   </div>

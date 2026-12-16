@@ -6418,8 +6418,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   },
   {
     key: 'workspaceChanges',
-    summary: 'Serves the summaries and file comparisons the recorder keeps for live Sessions.',
-    description: 'Serves the summaries and file comparisons the recorder keeps for live Sessions.',
+    summary: 'Serves live snapshots and saved per-file comparisons.',
+    description: 'Serves live snapshots and saved per-file comparisons.',
     methods: [
       {
         signature: 'summary(sessionId: SessionId, seq: number): WorkspaceChangesSummary | undefined',
@@ -6433,6 +6433,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'sessionId', description: 'the Session that appended the event.' }, { name: 'seq', description: 'the event\'s sequence number.' }, { name: 'index', description: 'the file\'s index in the summary\'s `files`.' }, { name: 'signal', description: 'cancels the reads.' }],
         returns: 'the comparison, or undefined once its Session was disposed, when this Host never recorded it, or when no file has that index.',
         throws: ['when a snapshot read fails for a live Session.'],
+      },
+      {
+        signature: 'history( sessionId: SessionId, event: { seq: number; time: number; data: WorkspaceChangesEvent }, index: number, signal: AbortSignal, ): Promise<WorkspaceHistoryDiff>',
+        description: 'Read one saved comparison without opening the working copy or enabling restore.',
+        parameters: [{ name: 'sessionId', description: 'the owner verified by the caller.' }, { name: 'event', description: 'the owned change announcement read from that Session.' }, { name: 'index', description: 'the file position in the announcement.' }, { name: 'signal', description: 'cancels the read.' }],
+        returns: 'the recorded comparison or a per-file explanation.',
       },
       {
         signature: 'restore( sessionId: SessionId, seq: number, indexes: readonly number[] | undefined, options: { force?: boolean }, signal: AbortSignal, ): Promise<WorkspaceRestoreResult | undefined>',
@@ -14503,6 +14509,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorkspaceChangedFile {\n    path: string;\n    display: string;\n    added: number;\n    deleted: number;\n    binary?: true;\n    oversized?: true;\n}',
   },
   {
+    name: 'WorkspaceChangesEvent',
+    declaration: 'export type WorkspaceChangesEvent = {\n    readonly turn: number;\n    readonly summary?: WorkspaceChangesSummary;\n    readonly additions?: readonly (readonly [\n        number,\n        number,\n        string\n    ])[];\n    readonly previews?: readonly string[];\n};',
+  },
+  {
     name: 'WorkspaceChangesSummary',
     declaration: 'export interface WorkspaceChangesSummary {\n    turn: number;\n    cwd: string;\n    files: WorkspaceChangedFile[];\n    total: number;\n    added: number;\n    deleted: number;\n    snapshot?: {\n        before: string;\n        after: string;\n    };\n}',
   },
@@ -14544,7 +14554,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceFileDiff',
-    declaration: 'export type WorkspaceFileDiff = {\n    kind: \'text\';\n    path: string;\n    display: string;\n    before: boolean;\n    after: boolean;\n    hunks: WorkspaceDiffHunk[];\n    coarse: boolean;\n} | {\n    kind: \'binary\';\n    path: string;\n    display: string;\n} | {\n    kind: \'oversized\';\n    path: string;\n    display: string;\n};',
+    declaration: 'export type WorkspaceFileDiff = {\n    kind: \'text\';\n    recovered?: true;\n    previousPath?: string;\n    path: string;\n    display: string;\n    before: boolean;\n    after: boolean;\n    hunks: WorkspaceDiffHunk[];\n    coarse: boolean;\n} | {\n    kind: \'binary\';\n    path: string;\n    display: string;\n} | {\n    kind: \'oversized\';\n    path: string;\n    display: string;\n};',
   },
   {
     name: 'WorkspaceFileRange',
@@ -14589,6 +14599,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceFollowIncrement',
     declaration: 'export type WorkspaceFollowIncrement = {\n    readonly type: \'replace\';\n    readonly value: WorkspaceBaseline;\n} | {\n    readonly type: \'upsert\';\n    readonly workspace: WorkspaceView;\n} | {\n    readonly type: \'remove\';\n    readonly workspaceId: WorkspaceId;\n} | {\n    readonly type: \'order\';\n    readonly workspaceIds: readonly WorkspaceId[];\n} | {\n    readonly type: \'archived\';\n    readonly archivedSessionIds: readonly SessionId[];\n} | {\n    readonly type: \'pinned\';\n    readonly pinnedSessionIds: readonly SessionId[];\n};',
+  },
+  {
+    name: 'WorkspaceHistoryDiff',
+    declaration: 'export type WorkspaceHistoryDiff = WorkspaceFileDiff | {\n    kind: \'unavailable\';\n    reason: \'summary-only\' | \'not-saved\' | \'save-denied\' | \'disk-full\' | \'missing\' | \'invalid\' | \'denied\' | \'read-failed\' | \'index\';\n};',
   },
   {
     name: 'WorkspaceInsertBeforeRequest',

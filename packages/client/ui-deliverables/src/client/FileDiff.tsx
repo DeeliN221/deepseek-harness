@@ -145,9 +145,9 @@ export function FileDiff({ state, split, wrap, retry, t }: {
   retry: () => void
 } & PropsLocale<typeof NS>): ReactNode {
   if (state === undefined || state === 'loading') return <p className={css.status} role="status">{t('diff.loading')}</p>
-  if (state === 'missing') return <p className={css.status}>{t('diff.missing')}</p>
-  if (state === 'error') {
-    return <div className={css.status}><span>{t('diff.error')}</span><Button size="sm" onClick={retry}>{t('presented.retry')}</Button></div>
+  if (typeof state === 'string' || state.kind === 'unavailable') {
+    const message = typeof state === 'string' ? t(`diff.${state}`) : t(`diff.unavailable.${state.reason}`)
+    return <div className={css.status}><span role="status">{message}</span><Button size="sm" onClick={retry}>{t('presented.retry')}</Button></div>
   }
   if (state.kind === 'binary') return <p className={css.status}>{t('diff.binary')}</p>
   if (state.kind === 'oversized') return <p className={css.status}>{t('diff.oversized')}</p>
@@ -225,6 +225,8 @@ function TextDiff({ diff, split, wrap, t }: { diff: Extract<ChangesDiff, { kind:
   const highlights = useMemo(() => hunks.map(hunk => hunkHighlights(hunk, highlighter)), [hunks, highlighter])
   return (
     <div className={css.body} data-review-view={split ? 'split' : 'unified'} data-review-wrap={wrap || undefined}>
+      {diff.recovered && <p className={css.note} data-diff-recovered>{t('diff.recovered')}</p>}
+      {diff.previousPath !== undefined && <p className={css.note} data-diff-renamed>{t('diff.renamed', { path: diff.previousPath })}</p>}
       {note !== undefined && <p className={css.note} data-diff-note={hunks.length === 0 ? 'empty' : 'metadata'}>{t(note)}</p>}
       {diff.coarse && <p className={css.note} data-diff-coarse>{t('diff.coarse')}</p>}
       {truncated && <p className={css.note} data-diff-truncated>{t('diff.truncated', { count: String(MAX_RENDERED_LINES) })}</p>}

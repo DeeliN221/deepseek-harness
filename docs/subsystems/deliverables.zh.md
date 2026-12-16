@@ -90,10 +90,14 @@ interface WorkspaceDiffHunk {
 ## `WorkspaceFileDiff`：一个文件的对比
 
 ```ts type-equiv
-/** The comparison of one listed file's turn-start and turn-end contents, computed when asked for. */
+/** The comparison of one listed file's turn-start and turn-end contents. */
 type WorkspaceFileDiff =
   | {
     kind: 'text'
+    /** Present only on a historical comparison reconstructed from Git. */
+    recovered?: true
+    /** Original path when the turn renamed this file. */
+    previousPath?: string
     /** The listed file's `path`. */
     path: string
     /** The listed file's `display`. */
@@ -113,10 +117,42 @@ type WorkspaceFileDiff =
   | { kind: 'oversized'; path: string; display: string }
 ```
 
+## `WorkspaceChangesEvent`：每轮保存的改动记录
+
+```ts type-equiv
+/**
+ * One `workspace/changes` event.
+ *
+ * The summary travels with the event — without its snapshot ids, which address a temporary directory — so a
+ * conversation keeps showing every turn's changed files after a Host restart and on another device.
+ * Saved comparisons stay on the recording Host. Restore requires the live snapshots.
+ */
+type WorkspaceChangesEvent = {
+  /** The turn this event closes. */
+  readonly turn: number
+  /** The turn's changed files; absent on an event recorded before the summary traveled with it. */
+  readonly summary?: WorkspaceChangesSummary
+  /** File index, one-based line and SHA-256 (base64url) of the path, position and unique added text. */
+  readonly additions?: readonly (readonly [number, number, string])[]
+  /** Host-local comparison digests or capture outcomes in file order. No file text enters the event. */
+  readonly previews?: readonly string[]
+}
+```
+
+## `WorkspaceHistoryDiff`：已保存的对比或无法查看的原因
+
+```ts type-equiv
+/** A read-only comparison or the reason this file cannot be shown. */
+type WorkspaceHistoryDiff = WorkspaceFileDiff | {
+  kind: 'unavailable'
+  reason: 'summary-only' | 'not-saved' | 'save-denied' | 'disk-full' | 'missing' | 'invalid' | 'denied' | 'read-failed' | 'index'
+}
+```
+
 ## `WorkspaceChanges`：提供摘要与对比的 Host 服务
 
 ```ts type-equiv
-/** Serves the summaries and file comparisons the recorder keeps for live Sessions. */
+/** Serves live snapshots and saved per-file comparisons. */
 interface WorkspaceChanges {
   /**
    * The summary announced by one `workspace/changes` event.
@@ -135,6 +171,17 @@ interface WorkspaceChanges {
    * @throws when a snapshot read fails for a live Session.
    */
   diff(sessionId: SessionId, seq: number, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+  /**
+   * Read one saved comparison without opening the working copy or enabling restore.
+   * @param sessionId - the owner verified by the caller.
+   * @param event - the owned change announcement read from that Session.
+   * @param index - the file position in the announcement.
+   * @param signal - cancels the read.
+   * @returns the recorded comparison or a per-file explanation.
+   */
+  history(
+    sessionId: SessionId, event: { seq: number; time: number; data: WorkspaceChangesEvent }, index: number, signal: AbortSignal,
+  ): Promise<WorkspaceHistoryDiff>
   /**
    * Write a recorded turn's turn-start content back for the listed files it
    * changed. A file whose current content differs from what the turn left
@@ -222,7 +269,7 @@ interface WorkspaceChanges {
 
 ## 持久事件与提供的摘要
 
-`tool-present` 通过声明合并把 `deliverables/presented: { turn; callId; files: PresentedFile[] }` 加入 `SessionEventMap`，每次 `present` 的最终结果成功时追加一条。`workspace-changes` 在顶层轮次结束时追加 `workspace/changes: { turn, summary? }`。日志中的摘要不含临时快照 ID，Host 重启后仍能显示改动文件卡片。早期事件可能没有摘要。只要记录本轮的 Host 仍保留该 Session，客户端就能通过 `workspaceChanges.summary(sessionId, seq)` 读取完整摘要。`workspaceChanges.diff(sessionId, seq, index, signal)` 按同样的条件对比一个所列文件；`workspaceChanges.restore(sessionId, seq, indexes, options, signal)` 把所选文件写回轮次开始时的内容，删除本轮创建的文件，并在未强制时保留之后被编辑过的文件。`workspaceChanges.pending(sessionId)` 把自 `acknowledge(sessionId)` 或 `acceptPending` 以来记录的每一轮合并成一份清单，条目带上窗口对该文件的文件级改动——新增、删除、移动或修改——并从其最早未确认的基线起对比，因此客户端在对话末尾审核累积的改动。同一轮后来的事件替代先前的，客户端只保留最新一条。生成的[持久化目录](../persistence-catalog.zh.md#deliverablespresented--log-only)记录了两处声明位置。两个事件都不会进入模型请求。
+`tool-present` 通过声明合并把 `deliverables/presented: { turn; callId; files: PresentedFile[] }` 加入 `SessionEventMap`，每次 `present` 的最终结果成功时追加一条。`workspace-changes` 在顶层轮次结束时追加 `workspace/changes: WorkspaceChangesEvent`。日志中的摘要不含临时快照 ID，Host 重启后仍能显示改动文件卡片。早期事件可能没有摘要。核对事件归属后，调用 `workspaceChanges.history(sessionId, event, index, signal)` 可在记录该事件的 Host 上读取保存的对比。对比仅供查看，不能用于恢复文件。只要记录本轮的 Host 仍保留该 Session，客户端就能通过 `workspaceChanges.summary(sessionId, seq)` 读取完整摘要。`workspaceChanges.diff(sessionId, seq, index, signal)` 按同样的条件对比一个所列文件；`workspaceChanges.restore(sessionId, seq, indexes, options, signal)` 把所选文件写回轮次开始时的内容，删除本轮创建的文件，并在未强制时保留之后被编辑过的文件。`workspaceChanges.pending(sessionId)` 把自 `acknowledge(sessionId)` 或 `acceptPending` 以来记录的每一轮合并成一份清单，条目带上窗口对该文件的文件级改动——新增、删除、移动或修改——并从其最早未确认的基线起对比，因此客户端在对话末尾审核累积的改动。同一轮后来的事件替代先前的，客户端只保留最新一条。生成的[持久化目录](../persistence-catalog.zh.md#deliverablespresented--log-only)记录了两处声明位置。两个事件都不会进入模型请求。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -236,7 +283,7 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 
 ### `ctx.workspaceChanges` — `WorkspaceChanges`
 
-Serves the summaries and file comparisons the recorder keeps for live Sessions.
+Serves live snapshots and saved per-file comparisons.
 
 ```ts cordis-catalog
 /**
@@ -257,6 +304,16 @@ summary(sessionId: SessionId, seq: number): WorkspaceChangesSummary | undefined
  * @throws when a snapshot read fails for a live Session.
  */
 diff(sessionId: SessionId, seq: number, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+
+/**
+ * Read one saved comparison without opening the working copy or enabling restore.
+ * @param sessionId - the owner verified by the caller.
+ * @param event - the owned change announcement read from that Session.
+ * @param index - the file position in the announcement.
+ * @param signal - cancels the read.
+ * @returns the recorded comparison or a per-file explanation.
+ */
+history( sessionId: SessionId, event: { seq: number; time: number; data: WorkspaceChangesEvent }, index: number, signal: AbortSignal, ): Promise<WorkspaceHistoryDiff>
 
 /**
  * Write a recorded turn's turn-start content back for the listed files it

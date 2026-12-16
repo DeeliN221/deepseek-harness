@@ -55,6 +55,7 @@ button.header:disabled { cursor: progress; }
   .toggle:hover { background: var(--dsw-alias-interactive-bg-hover); }
 }
 .toggle svg { flex: none; width: 14px; height: 14px; }
+.truncated { padding: 6px 18px 6px 14px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
 @media (pointer: coarse) {
   .row, .toggle { min-height: 44px; }
 }

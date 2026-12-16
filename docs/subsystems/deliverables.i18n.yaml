@@ -20,9 +20,15 @@
 /deliverables/workspacefilediff-one-file-s-comparison:
   en: f46c513203b5c4b3
   zh: 5462c4ab3370d719
+/deliverables/workspacechangesevent-changes-recorded-for-a-turn:
+  en: c7b71f7a8fb87a0a
+  zh: c2aefaec244c53e8
+/deliverables/workspacehistorydiff-saved-comparison-or-reason-it-is-unavailable:
+  en: 718c0df8b193be73
+  zh: 2f5e9ed70c6a6ff9
 /deliverables/workspacechanges-the-host-service-serving-summaries-and-comparisons:
   en: d83ba5599b57425a
   zh: 23fdbccf9173221d
 /deliverables/durable-events-and-the-served-summary:
-  en: 7795f7d833e11009
-  zh: 46458fddbd5200de
+  en: 686f375c3be3af32
+  zh: f35401c991bc4df3

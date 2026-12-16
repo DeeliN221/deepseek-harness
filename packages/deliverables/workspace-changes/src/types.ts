@@ -56,10 +56,14 @@ export interface WorkspaceDiffHunk {
   lines: string[]
 }
 
-/** The comparison of one listed file's turn-start and turn-end contents, computed when asked for. */
+/** The comparison of one listed file's turn-start and turn-end contents. */
 export type WorkspaceFileDiff =
   | {
     kind: 'text'
+    /** Present only on a historical comparison reconstructed from Git. */
+    recovered?: true
+    /** Original path when the turn renamed this file. */
+    previousPath?: string
     /** The listed file's `path`. */
     path: string
     /** The listed file's `display`. */
@@ -77,6 +81,12 @@ export type WorkspaceFileDiff =
   | { kind: 'binary'; path: string; display: string }
   /** A side larger than the plugin's `maxFileBytes`; no lines are served. */
   | { kind: 'oversized'; path: string; display: string }
+
+/** A read-only comparison or the reason this file cannot be shown. */
+export type WorkspaceHistoryDiff = WorkspaceFileDiff | {
+  kind: 'unavailable'
+  reason: 'summary-only' | 'not-saved' | 'save-denied' | 'disk-full' | 'missing' | 'invalid' | 'denied' | 'read-failed' | 'index'
+}
 
 /**
  * What one restore — or the undo of one — did to the files it was asked for,
@@ -126,7 +136,7 @@ export interface WorkspacePendingChanges {
   }
 }
 
-/** Serves the summaries and file comparisons the recorder keeps for live Sessions. */
+/** Serves live snapshots and saved per-file comparisons. */
 export interface WorkspaceChanges {
   /**
    * The summary announced by one `workspace/changes` event.
@@ -145,6 +155,17 @@ export interface WorkspaceChanges {
    * @throws when a snapshot read fails for a live Session.
    */
   diff(sessionId: SessionId, seq: number, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+  /**
+   * Read one saved comparison without opening the working copy or enabling restore.
+   * @param sessionId - the owner verified by the caller.
+   * @param event - the owned change announcement read from that Session.
+   * @param index - the file position in the announcement.
+   * @param signal - cancels the read.
+   * @returns the recorded comparison or a per-file explanation.
+   */
+  history(
+    sessionId: SessionId, event: { seq: number; time: number; data: WorkspaceChangesEvent }, index: number, signal: AbortSignal,
+  ): Promise<WorkspaceHistoryDiff>
   /**
    * Write a recorded turn's turn-start content back for the listed files it
    * changed. A file whose current content differs from what the turn left
@@ -233,8 +254,8 @@ export interface WorkspaceChanges {
  * One `workspace/changes` event.
  *
  * The summary travels with the event — without its snapshot ids, which address a temporary directory — so a
- * conversation keeps showing every turn's changed files after a Host restart and on another device. Per-file
- * comparisons and restores still depend on the Host that recorded them.
+ * conversation keeps showing every turn's changed files after a Host restart and on another device.
+ * Saved comparisons stay on the recording Host. Restore requires the live snapshots.
  */
 export type WorkspaceChangesEvent = {
   /** The turn this event closes. */
@@ -243,13 +264,15 @@ export type WorkspaceChangesEvent = {
   readonly summary?: WorkspaceChangesSummary
   /** File index, one-based line and SHA-256 (base64url) of the path, position and unique added text. */
   readonly additions?: readonly (readonly [number, number, string])[]
+  /** Host-local comparison digests or capture outcomes in file order. No file text enters the event. */
+  readonly previews?: readonly string[]
 }
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
     /**
      * A completed top-level turn's changed files were summarized. The summary itself rides the event, so readers
-     * reconstruct it from the log; `workspaceChanges` serves comparisons and restores while the Session lives.
+     * reconstruct it from the log; only live snapshots allow restore.
      * The latest event for one turn replaces earlier ones, an empty list superseding an earlier record.
      */
     'workspace/changes': WorkspaceChangesEvent
@@ -258,7 +281,7 @@ declare module '@deepseek-ai/dsh-session/types' {
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** Per-turn changed-file summaries and comparisons of live Sessions. */
+    /** Per-turn changed-file summaries and comparisons. */
     workspaceChanges: WorkspaceChanges
   }
 }

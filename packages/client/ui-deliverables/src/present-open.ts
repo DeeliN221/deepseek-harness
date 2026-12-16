@@ -9,6 +9,7 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-session-query'
+import type { WorkspaceFileDiff } from '@deepseek-ai/dsh-workspace-changes'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import {
   CHANGES_DIFF_PATH, CHANGES_OPEN_PATH, CHANGED_FILES_PATH, PENDING_ACCEPT_PATH, PENDING_ACKNOWLEDGE_PATH, PENDING_CHANGES_PATH,
@@ -167,7 +168,7 @@ async function recordedChanges(ctx: Context, id: SessionId, seq: number, signal:
       if (file && !file.binary && !file.oversized && file.added > 0) checks[index]?.set(line, hash)
     }
   }
-  return { summary, checks }
+  return { summary, checks, event }
 }
 
 /** Only metadata and candidate positions cross the summary route. */
@@ -210,7 +211,7 @@ function idleInDirectory(ctx: Context, id: SessionId, cwd: string): boolean {
 
 /** Match only unique additions still at their recorded positions. No working-copy text leaves the Host. */
 async function matchingLines(
-  ctx: Context, id: SessionId, seq: number, index: number, diff: ChangesDiff | undefined, signal: AbortSignal,
+  ctx: Context, id: SessionId, seq: number, index: number, diff: WorkspaceFileDiff | undefined, signal: AbortSignal,
 ): Promise<number[]> {
   const recorded = diff ? undefined : await recordedChanges(ctx, id, seq, signal)
   const summary = recorded?.summary ?? ctx.workspaceChanges.summary(id, seq)
@@ -265,21 +266,38 @@ async function matchingLines(
   return [...matches]
 }
 
-/** One listed file's comparison; 404 once the Host no longer serves the summary or the index names no file. */
+/** Read history only for an owned change event. Line checks keep their separate working-copy rules. */
 async function handleChangesDiff(ctx: Context, request: Request): Promise<Response> {
   const coordinates = changedFileCoordinates(request)
   if (coordinates instanceof Response) return coordinates
   const { id, seq, index } = coordinates
+  const { signal } = request
+  const headers = { 'cache-control': 'no-store' }
+  const unavailable = (reason: Extract<ChangesDiff, { kind: 'unavailable' }>['reason'], status: number) =>
+    Response.json({ kind: 'unavailable', reason }, { status, headers })
   try {
-    const diff = await ctx.workspaceChanges.diff(id, seq, index, request.signal)
-    const lines = new URL(request.url).searchParams.get('lines') === '1'
-    if (diff === undefined && !lines) return new Response('Change comparison unavailable.', { status: 404 })
-    const result = lines
-      ? await matchingLines(ctx, id, seq, index, diff, request.signal) : diff
-    return Response.json(result, { headers: { 'cache-control': 'no-store' } })
+    const checkLines = new URL(request.url).searchParams.get('lines') === '1'
+    let liveError: Error | undefined
+    try {
+      const diff = await ctx.workspaceChanges.diff(id, seq, index, signal)
+      if (checkLines) return Response.json(await matchingLines(ctx, id, seq, index, diff, signal), { headers })
+      if (diff) return Response.json(diff, { headers })
+    } catch (error) {
+      signal.throwIfAborted()
+      if (checkLines) throw error
+      liveError = error instanceof Error ? error : new Error('Comparison read failed', { cause: error })
+    }
+    const recorded = await recordedChanges(ctx, id, seq, signal)
+    if (!recorded && liveError) throw liveError
+    if (!recorded) return unavailable(ctx.get('agents')?.get(id)?.session ? 'event' : 'session', 404)
+    if (!recorded.summary.files[index]) return unavailable('index', 404)
+    return Response.json(await ctx.workspaceChanges.history(id, recorded.event, index, signal), { headers })
   } catch (error: unknown) {
-    request.signal.throwIfAborted()
-    return new Response('Change comparison unavailable.', { status: failureStatus(error) })
+    signal.throwIfAborted()
+    const code = error instanceof Error && 'code' in error ? error.code : undefined
+    if (code === 'EACCES' || code === 'EPERM') return unavailable('denied', 403)
+    const status = failureStatus(error)
+    return unavailable(status === 404 ? 'event' : 'read-failed', status)
   }
 }
 

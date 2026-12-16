@@ -141,8 +141,8 @@ export function ReviewTab({
     return [{ seq: request.seq, text, reveal }]
   }), [requests, seq, revealRequest, sessionId, coordinates.turn])
   const recorded = useChangesSummary(value => value[changesSummaryUrl(sessionId, seq)])
-  const summary = coordinates.sessionId !== sessionId || (typeof recorded === 'object' && recorded.turn !== coordinates.turn)
-    ? 'missing' : recorded
+  const mismatch = coordinates.sessionId !== sessionId || (typeof recorded === 'object' && recorded.turn !== coordinates.turn)
+  const summary = !mismatch && typeof recorded === 'object' ? recorded : undefined
   const state = useStore(store => store.byTab[tab.id])
   const host = usePresentedHost(value => value)
   // Every navigation to this tab applies its file index once; the first one seeds the tab's choices.
@@ -155,15 +155,16 @@ export function ReviewTab({
     signal.addEventListener('abort', forget, { once: true })
     return () => { signal.removeEventListener('abort', forget) }
   }, [signal, actions, tab.id])
+  const readSummary = useCallback((): void => { void loadChangesSummary(sessionId, seq) }, [loadChangesSummary, sessionId, seq])
   useEffect(() => {
-    if (summary === undefined) void loadChangesSummary(sessionId, seq)
-  }, [summary, sessionId, seq, loadChangesSummary])
+    if (!mismatch && recorded === undefined) readSummary()
+  }, [mismatch, recorded, readSummary])
   useEffect(() => {
     if (host === null) void reloadPresentedHost()
   }, [host, reloadPresentedHost])
-  const files = typeof summary === 'object' ? summary.files : []
+  const files = summary?.files ?? []
   // Listed paths are relative to the directory the turn started in, which the Session may have left since.
-  const turnCwd = typeof summary === 'object' ? summary.cwd : undefined
+  const turnCwd = summary?.cwd
   // A navigated index the summary does not list falls back to the first file.
   const index = state !== undefined && files[state.index] !== undefined ? state.index : 0
   const file = files[index]
@@ -183,14 +184,22 @@ export function ReviewTab({
   useEffect(() => {
     if (file !== undefined && diffState === undefined) void loadChangesDiff(sessionId, seq, index)
   }, [file, diffState, sessionId, seq, index, loadChangesDiff])
-  const lines = useMemo(() => typeof diffState === 'object' ? [...recordedAdditions(diffState).keys()]
-    : diffState === 'missing' && typeof summary === 'object' ? summary.recordedLines?.[index] : undefined, [diffState, summary, index])
+  const lines = useMemo(() => {
+    if (summary === undefined) return
+    if (typeof diffState !== 'object') return diffState === 'missing' ? summary.recordedLines?.[index] : undefined
+    if (diffState.kind === 'unavailable') {
+      if (['session', 'event', 'index', 'denied'].includes(diffState.reason)) return
+      return summary.recordedLines?.[index]
+    }
+    if (diffState.kind === 'text' && diffState.recovered) return summary.recordedLines?.[index]
+    return [...recordedAdditions(diffState).keys()]
+  }, [diffState, summary, index])
   const phase = usePresentedOpen(value => file === undefined ? undefined : value[changedFileUrl(sessionId, seq, index)])
   const [menuOpen, setMenuOpen] = useState(false)
   const split = state?.split === true
   const wrap = state?.wrap === true
   const native = host !== null && host !== 'error' && host.available && phase !== 'nativeUnavailable'
-  const summaryState = summary === undefined || summary === 'loading' ? 'loading' : summary === 'missing' ? 'missing' : 'ready'
+  const summaryState = mismatch ? 'missing' : typeof recorded === 'object' ? 'ready' : recorded ?? 'loading'
   const closeMenu = useCallback((): void => { setMenuOpen(false) }, [])
   const selectFile = useCallback((id: string): void => {
     actions.selected(tab.id, Number(id))
@@ -267,7 +276,10 @@ export function ReviewTab({
           : <div>{t('review.unknown')}</div>}
       </details>}
       {summaryState === 'loading' && <p className={diffCss.status} role="status">{t('diff.loading')}</p>}
-      {summaryState === 'missing' && <p className={diffCss.status}>{t('diff.missing')}</p>}
+      {summaryState !== 'ready' && summaryState !== 'loading' && <div className={diffCss.status}>
+        <span role="status">{t(summaryState === 'missing' ? 'diff.summaryMissing' : `diff.${summaryState}`)}</span>
+        {!mismatch && <Button size="sm" onClick={readSummary}>{t('presented.retry')}</Button>}
+      </div>}
       {file !== undefined && <FileDiff state={diffState} split={split} wrap={wrap} t={t}
         retry={retryDiff} />}
     </div>

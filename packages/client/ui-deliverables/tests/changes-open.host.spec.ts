@@ -91,7 +91,9 @@ async function fixture() {
   const restorePending = vi.fn(async (sessionId: SessionId, _indexes: readonly number[] | undefined,
     _options: { force?: boolean }, _signal: AbortSignal) => sessionId === 'owner' ? restoreOutcome : undefined)
   const undoRestore = vi.fn(async (sessionId: SessionId, _signal: AbortSignal) => sessionId === 'owner' ? restoreOutcome : undefined)
-  ctx.provide('workspaceChanges', Object.assign({ summary, diff, pending, pendingDiff, acknowledge, acceptPending, restorePending }, { undoRestore }))
+  const history = vi.fn(async (): Promise<WorkspaceFileDiff | { kind: 'unavailable'; reason: 'summary-only' }> =>
+    ({ kind: 'unavailable', reason: 'summary-only' }))
+  ctx.provide('workspaceChanges', Object.assign({ summary, diff, history, pending, pendingDiff, acknowledge, acceptPending, restorePending }, { undoRestore }))
   const opener = vi.spyOn(ctx.desktopFiles, 'open').mockResolvedValue({ opened: true })
   const applications = vi.spyOn(ctx.desktopFiles, 'applications')
     .mockResolvedValue([{ id: 'player', name: 'Player', default: true, icon: null }])
@@ -110,7 +112,7 @@ async function fixture() {
   const restoreFiles = (query = '?sessionId=owner&index=0') => handler.fetch(new Request(`http://localhost${PENDING_RESTORE_PATH}${query}`, { method: 'POST' }), connection.browserPeer)
   const undoRestoreFiles = (query = '?sessionId=owner') => handler.fetch(new Request(`http://localhost${PENDING_UNDO_PATH}${query}`, { method: 'POST' }), connection.browserPeer)
   return {
-    agent, getAgent,
+    agent, getAgent, history,
     browserPeer: connection.browserPeer, handler, applications, root, cwd, ctx, data, readEvent, open, read, compare, comparison, diff,
     desktop, opener, outside, summary, pendingData, readPending, comparePending, acknowledgePending, acknowledge, acceptFiles, restoreFiles,
     restoreOutcome, acceptPending, restorePending, undoRestore, undoRestoreFiles,
@@ -118,6 +120,31 @@ async function fixture() {
 }
 
 describe('change summary route', () => {
+  it('exposes saved comparisons only for an owned, listed change in the loaded Session', async () => {
+    const { data, compare, diff, history, agent } = await fixture()
+    diff.mockResolvedValue(undefined)
+    const event = { seq: 9, time: 1234, type: 'workspace/changes', data: { turn: 1, summary: data } }
+    agent.session.readEvents.mockResolvedValue([event])
+    expect(await (await compare('?sessionId=other&seq=9&index=0')).json()).toMatchObject({ reason: 'session' })
+    expect(await (await compare('?sessionId=owner&seq=9&index=3')).json()).toMatchObject({ reason: 'index' })
+    agent.session.inheritedEventCount = 10
+    expect(await (await compare()).json()).toMatchObject({ reason: 'event' })
+    agent.session.inheritedEventCount = 0
+    expect(history).not.toHaveBeenCalled()
+    expect((await compare()).status).toBe(200)
+    expect(history).toHaveBeenCalledWith('owner', event, 0, expect.any(AbortSignal))
+  })
+
+  it('reads a saved comparison when the temporary snapshot fails, without using it to check current lines', async () => {
+    const { data, compare, diff, history, agent, comparison } = await fixture()
+    diff.mockRejectedValue(new Error('temporary snapshot read failed'))
+    history.mockResolvedValue(comparison)
+    agent.session.readEvents.mockResolvedValue([{ seq: 9, time: 1234, type: 'workspace/changes', data: { turn: 1, summary: data } }])
+    expect(await (await compare()).json()).toEqual(comparison)
+    expect((await compare('?sessionId=owner&seq=9&index=0&lines=1')).status).toBe(500)
+    expect(history).toHaveBeenCalledTimes(1)
+  })
+
   it('reads one owned change event after restart and checks only unique additions still in place', async () => {
     const { read, data, summary, compare, diff, agent, cwd, open, opener } = await fixture()
     summary.mockReturnValue(undefined)
@@ -129,7 +156,7 @@ describe('change summary route', () => {
     const response = await read()
     expect(await response.json()).toEqual({ turn: 1, cwd, total: 3, added: 3, deleted: 0, files: data.files, recordedLines: [[1], [], []] })
     expect(agent.session.readEvents).toHaveBeenCalledWith(9, 10)
-    expect((await compare()).status).toBe(404)
+    expect(await (await compare()).json()).toEqual({ kind: 'unavailable', reason: 'summary-only' })
     const check = () => open('?sessionId=owner&seq=9&index=0&action=check')
     expect((await check()).status).toBe(204)
     const lines = async (): Promise<unknown> => (await compare('?sessionId=owner&seq=9&index=0&lines=1')).json()

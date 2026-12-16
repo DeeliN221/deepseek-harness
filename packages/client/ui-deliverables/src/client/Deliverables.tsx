@@ -1,4 +1,4 @@
-/** The changed-files card, shown only while the Host serves the turn's summary, and explicitly declared files for a closing turn. */
+/** The changed-files card and explicitly declared files for a closing turn. */
 import { selectSessionDirectory } from '@deepseek-ai/dsh-api-session-controller/client/directories'
 import { useCallback, useEffect, useState } from 'react'
 import type { TurnTailOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
@@ -83,9 +83,8 @@ export function DeliverablesTail(props: PropsRuntime<'conversation.chat.turnTail
 }
 
 /**
- * Render the changed-files card, once the Host has served the announced
- * summary and it lists a file, and shared native opening controls for declared
- * files. A summary the Host no longer serves leaves no card.
+ * Render a nonempty change summary alongside the declared files. Older
+ * announcements without a summary offer a retry when the Host read fails.
  * @param props - matched announcement and files, workspace opener, and localized copy.
  * @returns the closing turn's file rows.
  */
@@ -107,10 +106,10 @@ export function Deliverables({
   const persisted = announced?.summary
   const served = typeof summary === 'object' && summary.files.length > 0 ? summary : undefined
   useEffect(() => {
-    if (announced !== null && served === undefined && persisted === undefined) {
+    if (announced !== null && summary === undefined && persisted === undefined) {
       void loadChangesSummary(sessionId, announced.seq)
     }
-  }, [announced, served, persisted, sessionId, loadChangesSummary])
+  }, [announced, summary, persisted, sessionId, loadChangesSummary])
   const shown = served ?? (persisted !== undefined && persisted.files.length > 0 ? persisted : undefined)
   const changes = announced !== null && shown !== undefined ? { seq: announced.seq, ...shown } : null
   const collapsible = matched.presented.length > COLLAPSED_PRESENTED_COUNT
@@ -121,7 +120,14 @@ export function Deliverables({
     if (host === null) void reloadPresentedHost()
   }, [host, reloadPresentedHost])
   const retryPresentedHost = useCallback((): void => { void reloadPresentedHost() }, [reloadPresentedHost])
+  const retrySummary = useCallback((): void => {
+    if (announced !== null) void loadChangesSummary(sessionId, announced.seq)
+  }, [announced, loadChangesSummary, sessionId])
   return <>
+    {announced !== null && persisted === undefined && typeof summary === 'string' && summary !== 'loading' && <div className={css.hostStatus}>
+      <span role="status">{t(summary === 'missing' ? 'diff.summaryMissing' : `diff.${summary}`)}</span>
+      <Button size="sm" onClick={retrySummary}>{t('presented.retry')}</Button>
+    </div>}
     {changes !== null && <TurnChangedFiles changes={changes} t={t} sessionId={sessionId}
       useChangesDiff={useChangesDiff} loadChangesDiff={loadChangesDiff} openChangesReview={openChangesReview} />}
     {matched.presented.length > 0 && <div

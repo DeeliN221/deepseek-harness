@@ -3,3 +3,7 @@
 - id: workspace-files
   config:
     nativeOpen: false
+# The recorded conversation contains a single user turn.
+- id: goal-round-driver
+  config:
+    turnGuardEnabled: false

@@ -32,7 +32,7 @@
   - listitem:
     - strong:
       - code:
-        - button "在侧边栏打开 {{cwd}}/workspace/intro.md": intro.md
+        - button "intro.md"
     - text: — 标题
     - code: "# 示例项目"
     - text: 已改为
@@ -41,21 +41,21 @@
   - listitem:
     - strong:
       - code:
-        - button "在侧边栏打开 {{cwd}}/workspace/src/util.ts": src/util.ts
+        - button "src/util.ts"
     - text: — 新建，导出
     - code: "add(a: number, b: number): number"
     - text: 。
   - listitem:
     - strong:
       - code:
-        - button "在侧边栏打开 {{cwd}}/workspace/app.local": app.local
+        - button "app.local"
     - text: — 新建，内容为一行
     - code: mode=demo
     - text: 。
   - listitem:
     - strong:
       - code:
-        - button "在侧边栏打开 {{cwd}}/workspace/notes.txt": notes.txt
+        - button "notes.txt"
     - text: — 用
     - code: bash
     - text: 追加成功，现有内容为
@@ -66,21 +66,23 @@
 - paragraph:
   - text: 说明：
   - code:
-    - button "在侧边栏打开 {{cwd}}/workspace/intro.md": intro.md
+    - button "intro.md"
   - text: 的改动我按文件策略要求先读了一次原文件（只读该文件，未浏览目录），
   - code:
-    - button "在侧边栏打开 {{cwd}}/workspace/notes.txt": notes.txt
+    - button "notes.txt"
   - text: 的追加则完全走 bash。
 - button "在侧边栏查看本轮改动": 已编辑 4 个文件 +6 -1
 - list:
+  - listitem:
+    - button "src" [expanded]: src/ 1
+  - listitem:
+    - button "查看 src/util.ts 的改动": util.ts +3 -0
   - listitem:
     - button "查看 app.local 的改动": app.local +1 -0
   - listitem:
     - button "查看 intro.md 的改动": intro.md +1 -1
   - listitem:
     - button "查看 notes.txt 的改动": notes.txt +1 -0
-  - listitem:
-    - button "查看 src/util.ts 的改动": src/util.ts +3 -0
 - text: 此主机没有可用的桌面，无法使用外部程序打开文件或文件夹；文件仍可在侧边栏预览
 - button "在侧边栏预览 {{cwd}}/workspace/intro.md"
 - text: intro.md 标题已改为「项目说明」

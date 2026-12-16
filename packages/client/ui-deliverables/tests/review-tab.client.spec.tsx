@@ -383,17 +383,32 @@ describe('ReviewTab', () => {
     expect(view.getByText('Workspace Review · turn 2')).toBeTruthy()
   })
 
-  it('checks retained line numbers after the original comparison expires', async () => {
+  it.each([
+    'missing', { kind: 'unavailable', reason: 'summary-only' }, { ...text, recovered: true, hunks: [] },
+  ] satisfies (ChangesDiff | 'missing')[])('checks only retained line numbers without the original comparison (%o)', async (state) => {
     const summaries = new ChangesSummaryStore()
-    summaries.state.set({ [SUMMARY_URL]: { ...summary, recordedLines: [[2, 3, 11], [], []] } })
+    summaries.state.set({ [SUMMARY_URL]: { ...summary, recordedLines: [[2, 3, 11], [], [], []] } })
     const diffs = new ChangesDiffStore()
-    diffs.state.set({ [changesDiffUrl(SESSION, 5, 0)]: 'missing' })
+    diffs.state.set({ [changesDiffUrl(SESSION, 5, 0)]: state })
     const { view } = mount({ summaries, diffs })
     fireEvent.click(view.container.querySelector('summary')!)
     const check = view.getByRole('button', { name: en['review.checkLines'] })
     await act(async () => { fireEvent.click(check) })
     expect(view.getByText('Matched at last check · 2–3')).toBeTruthy()
     expect(view.getByText('Recorded lines of uncertain origin · 11')).toBeTruthy()
+  })
+
+  it('hides retained line checks when the file cannot be identified or accessed', () => {
+    const summaries = new ChangesSummaryStore()
+    summaries.state.set({ [SUMMARY_URL]: { ...summary, recordedLines: [[2, 3, 11], [], [], []] } })
+    const diffs = new ChangesDiffStore()
+    const { view } = mount({ summaries, diffs })
+    fireEvent.click(view.container.querySelector('summary')!)
+    for (const reason of ['session', 'event', 'index', 'denied'] as const) {
+      act(() => { diffs.state.set({ [changesDiffUrl(SESSION, 5, 0)]: { kind: 'unavailable', reason } }) })
+      expect(view.getByText(en[`diff.unavailable.${reason}`])).toBeTruthy()
+      expect(view.queryByRole('button', { name: en['review.checkLines'] })).toBeNull()
+    }
   })
 
   it('checks recorded additions on demand and clears the result on failure or file switch', async () => {
@@ -483,11 +498,53 @@ describe('ReviewTab', () => {
     expect(view.queryByRole('button', { name: 'Native file action' })).toBeNull()
   })
 
+  it('identifies restored comparisons and renames without adding line checks for reconstructed text', () => {
+    const summaries = new ChangesSummaryStore()
+    summaries.state.set({ [SUMMARY_URL]: summary })
+    const diffs = new ChangesDiffStore()
+    const url = changesDiffUrl(SESSION, 5, 0)
+    diffs.state.set({ [url]: { ...text, recovered: true, previousPath: 'src/old.ts' } })
+    const { view } = mount({ summaries, diffs, locale: zh })
+    fireEvent.click(view.container.querySelector('summary')!)
+    expect(view.queryByRole('button', { name: zh['review.checkLines'] })).toBeNull()
+    expect(view.container.querySelector('[data-diff-side="right"]')?.textContent).toContain('B')
+    act(() => { diffs.state.set({ [url]: { ...text, recovered: true, previousPath: 'src/old.ts', hunks: [] } }) })
+    expect([...view.container.querySelectorAll('[data-review-view] p')].map(node => node.textContent)).toMatchInlineSnapshot(`
+      [
+        "原始快照不可用，此对比根据 Git 记录还原。",
+        "原路径为 src/old.ts",
+        "两侧内容相同",
+      ]
+    `)
+    act(() => { diffs.state.set({ [url]: { ...text, previousPath: 'src/old.ts' } }) })
+    expect(view.queryByText(zh['diff.recovered'])).toBeNull()
+    expect(view.getByText('原路径为 src/old.ts')).toBeTruthy()
+    expect(view.getByRole('button', { name: zh['review.checkLines'] })).toBeTruthy()
+  })
+
+  it('does not load or retry data belonging to a different Session or turn', () => {
+    const summaries = new ChangesSummaryStore()
+    summaries.state.set({ [SUMMARY_URL]: summary })
+    for (const address of [
+      changesReviewAddress({ ...COORDINATES, sessionId: brandString<SessionId>('other') }),
+      changesReviewAddress({ ...COORDINATES, turn: 3 }),
+    ]) {
+      const { view, injected } = mount({ summaries, address })
+      expect(view.getByText(en['diff.summaryMissing'])).toBeTruthy()
+      expect(view.queryByRole('button', { name: en['presented.retry'] })).toBeNull()
+      expect(injected.loadChangesSummary).not.toHaveBeenCalled()
+      expect(injected.loadChangesDiff).not.toHaveBeenCalled()
+      view.unmount()
+    }
+  })
+
   it('states the summary and comparison that stand in for hunks, and retries a failed read', () => {
     const summaries = new ChangesSummaryStore()
     summaries.state.set({ [SUMMARY_URL]: 'missing' })
     const missing = mount({ summaries, locale: zh })
-    expect(missing.view.getByText(zh['diff.missing'])).toBeTruthy()
+    expect(missing.view.getByText(zh['diff.summaryMissing'])).toBeTruthy()
+    fireEvent.click(missing.view.getByRole('button', { name: zh['presented.retry'] }))
+    expect(missing.injected.loadChangesSummary).toHaveBeenCalledExactlyOnceWith(SESSION, 5)
     expect(missing.view.getByText('第 2 轮改动')).toBeTruthy()
     missing.view.unmount()
     summaries.state.set({ [SUMMARY_URL]: summary })
@@ -500,6 +557,10 @@ describe('ReviewTab', () => {
     expect(injected.loadChangesDiff).toHaveBeenCalledTimes(2)
     act(() => { diffs.state.set({ [url]: 'missing' }) })
     expect(view.getByText(zh['diff.missing'])).toBeTruthy()
+    act(() => { diffs.state.set({ [url]: { kind: 'unavailable', reason: 'invalid' } }) })
+    expect(view.getByRole('status').textContent).toBe(zh['diff.unavailable.invalid'])
+    fireEvent.click(view.getByRole('button', { name: zh['presented.retry'] }))
+    expect(injected.loadChangesDiff).toHaveBeenNthCalledWith(3, SESSION, 5, 0)
     act(() => { diffs.state.set({ [url]: { kind: 'binary', path: 'p', display: 'p' } }) })
     expect(view.getByText(zh['diff.binary'])).toBeTruthy()
     act(() => { diffs.state.set({ [url]: { kind: 'oversized', path: 'p', display: 'p' } }) })

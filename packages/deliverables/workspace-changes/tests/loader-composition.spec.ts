@@ -39,6 +39,8 @@ describe('real Loader composition', { timeout: 30_000 }, () => {
       "- name: '@deepseek-ai/dsh-subprocess-local'",
       "- name: '@deepseek-ai/dsh-fs-local'",
       "- name: '@deepseek-ai/dsh-workspace-changes'",
+      '  config:',
+      `    historyRoot: ${JSON.stringify(join(root, 'history'))}`,
       '',
     ].join('\n'))
     context = new Context()
@@ -84,5 +86,16 @@ describe('real Loader composition', { timeout: 30_000 }, () => {
       files: [{ path: 'tracked.txt', display: 'tracked.txt', added: 1, deleted: 0 }],
       snapshot: { before: expect.stringMatching(/^[0-9a-f]+$/) as string, after: expect.stringMatching(/^[0-9a-f]+$/) as string },
     })
+    const event = session.snapshotEvents().find(entry => entry.type === 'workspace/changes')!
+    expect(event.data.previews).toEqual([expect.stringMatching(/^[a-f0-9]{64}$/)])
+    expect(JSON.stringify(event)).not.toContain('+two')
+    const signal = new AbortController().signal
+    const original = await context.workspaceChanges.diff(session.id, event.seq, 0, signal)
+    expect(original).toMatchObject({ kind: 'text', hunks: [{ lines: [' one', '+two'] }] })
+    await rm(join(cwd, 'tracked.txt'))
+    context.emit('session/disposed', session)
+    expect(await context.workspaceChanges.diff(session.id, event.seq, 0, signal)).toBeUndefined()
+    expect(await context.workspaceChanges.history(session.id, event, 0, signal)).toEqual(original)
+    expect(await context.workspaceChanges.restore(session.id, event.seq, [0], {}, signal)).toBeUndefined()
   })
 })

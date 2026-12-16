@@ -129,7 +129,8 @@ describe('workspace-changes in a repository', { timeout: 30_000 }, () => {
     const cwd = await repository()
     await writeFile(join(cwd, 'long.txt'), `${'0123456789'.repeat(10)}\n`)
     git(cwd, 'add', '-A'); git(cwd, 'commit', '-q', '-m', 'long')
-    const { ctx } = await boot({ maxFileBytes: 64 })
+    const historyRoot = await scratchDir('dsh-history-', cleanups)
+    const { ctx } = await boot({ maxFileBytes: 64, historyRoot })
     const session = await createLiveSession(ctx, { id: brandString<SessionId>('compare'), meta: { cwd } })
     startTurn(session, 1)
     await settle(ctx, session)
@@ -162,7 +163,9 @@ describe('workspace-changes in a repository', { timeout: 30_000 }, () => {
     expect(recorded!.files[4]).toMatchObject({ path: 'long.txt', added: 1, deleted: 0 })
     expect(await diff(4)).toEqual({ kind: 'oversized', path: 'long.txt', display: 'long.txt' })
     // A rename compares the old path's turn-start content with the new path's turn-end content.
-    expect(await diff(5)).toEqual({ kind: 'text', path: 'moved.txt', display: 'moved.txt', before: true, after: true, coarse: false, hunks: [] })
+    expect(await diff(5)).toEqual({
+      kind: 'text', path: 'moved.txt', display: 'moved.txt', previousPath: 'same.txt', before: true, after: true, coarse: false, hunks: [],
+    })
     expect(await diff(6)).toMatchObject({ kind: 'text', path: 'new.txt', before: false, after: true, hunks: [{ lines: ['+n1'] }] })
     expect(await diff(7)).toBeUndefined()
     expect(await ctx.workspaceChanges.diff(session.id, seq + 1, 0, signal)).toBeUndefined()
@@ -171,10 +174,31 @@ describe('workspace-changes in a repository', { timeout: 30_000 }, () => {
     const aborted = AbortSignal.abort()
     await expect(ctx.workspaceChanges.diff(session.id, seq, 0, aborted)).rejects.toThrow()
     await expect(ctx.workspaceChanges.diff(session.id, seq, 1, aborted)).rejects.toThrow('aborted')
+    const event = session.snapshotEvents().find(entry => entry.type === 'workspace/changes')!
+    const live = await Promise.all(recorded!.files.map((_, index) => diff(index)))
     const pending = ctx.workspaceChanges.diff(session.id, seq, 1, signal)
     ctx.emit('session/disposed', session)
     expect(await pending).toBeUndefined()
     expect(await diff(0)).toBeUndefined()
+    const reopened = await boot({ historyRoot })
+    const results = await Promise.all(live.map((_, index) => reopened.ctx.workspaceChanges.history(session.id, event, index, signal)))
+    expect(results).toEqual(live)
+  })
+
+  it('keeps the summary, line checks and live comparison when saving fails', async () => {
+    const cwd = await repository()
+    const { ctx } = await boot({ historyRoot: join(cwd, 'b.txt') })
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('write-failure'), meta: { cwd } })
+    startTurn(session, 1)
+    await settle(ctx, session)
+    await shell(ctx, session, 1, () => writeFile(join(cwd, 'a.txt'), 'updated\n'))
+    endTurn(session, 1)
+    await settle(ctx, session)
+    const event = session.snapshotEvents().find(entry => entry.type === 'workspace/changes')!
+    expect(event.data.previews).toEqual(['not-saved'])
+    expect(event.data.additions).toHaveLength(1)
+    expect(await ctx.workspaceChanges.diff(session.id, event.seq, 0, signal)).toMatchObject({ kind: 'text' })
+    expect(await ctx.workspaceChanges.history(session.id, event, 0, signal)).toEqual({ kind: 'unavailable', reason: 'not-saved' })
   })
 
   it('ignores file-tool calls bound to a non-local host', async () => {

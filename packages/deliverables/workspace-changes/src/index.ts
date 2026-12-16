@@ -7,10 +7,11 @@
  * checkout update moved inside a window are excluded unless local work remains.
  * Each summary is announced by a `workspace/changes` Session event carrying the
  * summary itself; summaries and comparisons are served through the
- * `workspaceChanges` service until the Session is disposed. Outside a git
+ * `workspaceChanges` service. Saved comparisons survive Session disposal. Outside a git
  * repository, or without git, the summary lists file-tool edits only.
  */
 import { homedir, tmpdir } from 'node:os'
+import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-agent'
@@ -19,12 +20,13 @@ import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
+import { readHistory } from './history.ts'
 import { GitRunner } from './git.ts'
 import { TurnRecorder } from './recorder.ts'
 import type { WorkspaceChanges } from './types.ts'
 
 export type {
-  WorkspaceChangedFile, WorkspaceChanges, WorkspaceChangesSummary, WorkspaceDiffHunk, WorkspaceFileDiff,
+  WorkspaceChangedFile, WorkspaceChanges, WorkspaceChangesSummary, WorkspaceDiffHunk, WorkspaceFileDiff, WorkspaceHistoryDiff,
   WorkspacePendingChanges, WorkspacePendingFile, WorkspaceRestoreResult,
 } from './types.ts'
 
@@ -36,6 +38,8 @@ export const inject = ['subprocess', 'fs']
 
 /** Snapshot, capture, and comparison bounds. Invalid values fail plugin load. */
 export interface Config {
+  /** Private directory for saved comparisons. Omit to keep only live comparisons. */
+  historyRoot?: string
   /** Milliseconds one git command may run before the turn's record is abandoned. */
   timeoutMs: number
   /** Bytes of git output retained per command; a larger diff listing abandons the record. */
@@ -53,6 +57,7 @@ export interface Config {
 
 /** Schemastery validation for {@link Config}. */
 export const Config: z<Config> = z.object({
+  historyRoot: z.string(),
   timeoutMs: z.number().default(3_000),
   outputMaxBytes: z.number().default(8 * 1024 * 1024),
   maxFiles: z.number().default(50),
@@ -104,6 +109,7 @@ export function apply(ctx: Context, config: Config): void {
   ] as const) {
     if (!Number.isSafeInteger(value) || value < 1) throw new Error(`workspace-changes requires a positive integer ${field}`)
   }
+  if (config.historyRoot !== undefined && !isAbsolute(config.historyRoot)) throw new Error('workspace-changes requires an absolute historyRoot')
   const lifetime = new AbortController()
   const recorders = new Map<Session, TurnRecorder>()
   const mutations = new WeakMap<object, TurnRecorder>()
@@ -121,6 +127,7 @@ export function apply(ctx: Context, config: Config): void {
   const service: WorkspaceChanges = {
     summary: (sessionId, seq) => byId.get(sessionId)?.summary(seq),
     diff: (sessionId, seq, index, signal) => byId.get(sessionId)?.diff(seq, index, signal) ?? Promise.resolve(undefined),
+    history: (sessionId, event, index, signal) => readHistory(config.historyRoot, sessionId, event, index, signal),
     restore: (sessionId, seq, indexes, options, signal) =>
       byId.get(sessionId)?.restore(seq, indexes, options, signal) ?? Promise.resolve(undefined),
     pending: sessionId => byId.get(sessionId)?.pending(),
@@ -148,6 +155,7 @@ export function apply(ctx: Context, config: Config): void {
     if (recorder === undefined) {
       // The Session's directory now; `workspace-root/change` events report later moves.
       recorder = new TurnRecorder(session, ctx.get('workingDirectory')?.get(session) ?? original, {
+        ...config.historyRoot && { historyRoot: config.historyRoot },
         git: gitRunner(), tempRoot: tmpdir(), maxFiles: config.maxFiles,
         maxFileBytes: config.maxFileBytes, diffTimeoutMs: config.diffTimeoutMs,
         warn: (message) => { ctx.logger.warn(message) },

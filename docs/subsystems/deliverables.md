@@ -90,10 +90,14 @@ interface WorkspaceDiffHunk {
 ## `WorkspaceFileDiff` — one file's comparison
 
 ```ts type-equiv
-/** The comparison of one listed file's turn-start and turn-end contents, computed when asked for. */
+/** The comparison of one listed file's turn-start and turn-end contents. */
 type WorkspaceFileDiff =
   | {
     kind: 'text'
+    /** Present only on a historical comparison reconstructed from Git. */
+    recovered?: true
+    /** Original path when the turn renamed this file. */
+    previousPath?: string
     /** The listed file's `path`. */
     path: string
     /** The listed file's `display`. */
@@ -113,10 +117,42 @@ type WorkspaceFileDiff =
   | { kind: 'oversized'; path: string; display: string }
 ```
 
+## `WorkspaceChangesEvent` — changes recorded for a turn
+
+```ts type-equiv
+/**
+ * One `workspace/changes` event.
+ *
+ * The summary travels with the event — without its snapshot ids, which address a temporary directory — so a
+ * conversation keeps showing every turn's changed files after a Host restart and on another device.
+ * Saved comparisons stay on the recording Host. Restore requires the live snapshots.
+ */
+type WorkspaceChangesEvent = {
+  /** The turn this event closes. */
+  readonly turn: number
+  /** The turn's changed files; absent on an event recorded before the summary traveled with it. */
+  readonly summary?: WorkspaceChangesSummary
+  /** File index, one-based line and SHA-256 (base64url) of the path, position and unique added text. */
+  readonly additions?: readonly (readonly [number, number, string])[]
+  /** Host-local comparison digests or capture outcomes in file order. No file text enters the event. */
+  readonly previews?: readonly string[]
+}
+```
+
+## `WorkspaceHistoryDiff` — saved comparison or reason it is unavailable
+
+```ts type-equiv
+/** A read-only comparison or the reason this file cannot be shown. */
+type WorkspaceHistoryDiff = WorkspaceFileDiff | {
+  kind: 'unavailable'
+  reason: 'summary-only' | 'not-saved' | 'save-denied' | 'disk-full' | 'missing' | 'invalid' | 'denied' | 'read-failed' | 'index'
+}
+```
+
 ## `WorkspaceChanges` — the Host service serving summaries and comparisons
 
 ```ts type-equiv
-/** Serves the summaries and file comparisons the recorder keeps for live Sessions. */
+/** Serves live snapshots and saved per-file comparisons. */
 interface WorkspaceChanges {
   /**
    * The summary announced by one `workspace/changes` event.
@@ -135,6 +171,17 @@ interface WorkspaceChanges {
    * @throws when a snapshot read fails for a live Session.
    */
   diff(sessionId: SessionId, seq: number, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+  /**
+   * Read one saved comparison without opening the working copy or enabling restore.
+   * @param sessionId - the owner verified by the caller.
+   * @param event - the owned change announcement read from that Session.
+   * @param index - the file position in the announcement.
+   * @param signal - cancels the read.
+   * @returns the recorded comparison or a per-file explanation.
+   */
+  history(
+    sessionId: SessionId, event: { seq: number; time: number; data: WorkspaceChangesEvent }, index: number, signal: AbortSignal,
+  ): Promise<WorkspaceHistoryDiff>
   /**
    * Write a recorded turn's turn-start content back for the listed files it
    * changed. A file whose current content differs from what the turn left
@@ -222,7 +269,7 @@ interface WorkspaceChanges {
 
 ## Durable events and the served summary
 
-`tool-present` declaration-merges `deliverables/presented: { turn; callId; files: PresentedFile[] }` into `SessionEventMap`, appended once per successful final `present` result. `workspace-changes` appends `workspace/changes: { turn, summary? }` when a top-level turn stops. The logged summary omits temporary snapshot IDs and lets the client display the changed-files card after a Host restart. Older events may lack a summary. The recording Host serves the full summary through `workspaceChanges.summary(sessionId, seq)` until Session disposal. `workspaceChanges.diff(sessionId, seq, index, signal)` compares one listed file on the same terms, and `workspaceChanges.restore(sessionId, seq, indexes, options, signal)` writes the selected files' turn-start content back, removing a file the turn created and keeping a file edited since unless forced. `workspaceChanges.pending(sessionId)` merges every turn recorded since `acknowledge(sessionId)` or `acceptPending` into one list whose entries carry the window's file-level change — added, deleted, moved, or modified — and compare from their earliest un-acknowledged baseline, so a client reviews accumulated changes at the end of the conversation. A later event for the same turn replaces the earlier one, so a client keeps only the latest. The generated [persistence catalog](../persistence-catalog.md#deliverablespresented--log-only) records both declaration sites. Neither event reaches the model.
+`tool-present` declaration-merges `deliverables/presented: { turn; callId; files: PresentedFile[] }` into `SessionEventMap`, appended once per successful final `present` result. `workspace-changes` appends `workspace/changes: WorkspaceChangesEvent` when a top-level turn stops. The logged summary omits temporary snapshot IDs and lets the client display the changed-files card after a Host restart. Older events may lack a summary. After verifying that the Session owns the event, call `workspaceChanges.history(sessionId, event, index, signal)` to read a saved comparison on the recording Host. It cannot restore files. The recording Host serves the full summary through `workspaceChanges.summary(sessionId, seq)` until Session disposal. `workspaceChanges.diff(sessionId, seq, index, signal)` compares one listed file on the same terms, and `workspaceChanges.restore(sessionId, seq, indexes, options, signal)` writes the selected files' turn-start content back, removing a file the turn created and keeping a file edited since unless forced. `workspaceChanges.pending(sessionId)` merges every turn recorded since `acknowledge(sessionId)` or `acceptPending` into one list whose entries carry the window's file-level change — added, deleted, moved, or modified — and compare from their earliest un-acknowledged baseline, so a client reviews accumulated changes at the end of the conversation. A later event for the same turn replaces the earlier one, so a client keeps only the latest. The generated [persistence catalog](../persistence-catalog.md#deliverablespresented--log-only) records both declaration sites. Neither event reaches the model.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -236,7 +283,7 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 
 ### `ctx.workspaceChanges` — `WorkspaceChanges`
 
-Serves the summaries and file comparisons the recorder keeps for live Sessions.
+Serves live snapshots and saved per-file comparisons.
 
 ```ts cordis-catalog
 /**
@@ -257,6 +304,16 @@ summary(sessionId: SessionId, seq: number): WorkspaceChangesSummary | undefined
  * @throws when a snapshot read fails for a live Session.
  */
 diff(sessionId: SessionId, seq: number, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+
+/**
+ * Read one saved comparison without opening the working copy or enabling restore.
+ * @param sessionId - the owner verified by the caller.
+ * @param event - the owned change announcement read from that Session.
+ * @param index - the file position in the announcement.
+ * @param signal - cancels the read.
+ * @returns the recorded comparison or a per-file explanation.
+ */
+history( sessionId: SessionId, event: { seq: number; time: number; data: WorkspaceChangesEvent }, index: number, signal: AbortSignal, ): Promise<WorkspaceHistoryDiff>
 
 /**
  * Write a recorded turn's turn-start content back for the listed files it

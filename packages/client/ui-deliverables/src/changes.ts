@@ -73,8 +73,12 @@ export type ChangesSummary = Pick<WorkspaceChangesSummary, 'turn' | 'cwd' | 'fil
   recordedLines?: number[][]
 }
 
-/** The comparison the route serves, as the Host computed it. */
-export type ChangesDiff = WorkspaceFileDiff
+const unavailableReasons = [
+  'summary-only', 'not-saved', 'save-denied', 'disk-full', 'missing', 'invalid', 'denied', 'read-failed', 'session', 'event', 'index',
+] as const
+
+/** The comparison of one listed file or the reason the Host cannot supply it. */
+export type ChangesDiff = WorkspaceFileDiff | { kind: 'unavailable'; reason: typeof unavailableReasons[number] }
 
 /** Shared bound for line checks and rendered comparisons. */
 export const REVIEW_LINE_LIMIT = 5000
@@ -82,11 +86,11 @@ export const REVIEW_LINE_LIMIT = 5000
 /**
  * Index additions for line checks within the review limit.
  * @param diff - the recorded turn comparison.
- * @returns Added lines by turn-end number, or no candidates for an incomplete comparison.
+ * @returns Added lines by turn-end number, or no candidates for an incomplete or reconstructed comparison.
  */
 export function recordedAdditions(diff: ChangesDiff): Map<number, string> {
   const additions = new Map<number, string>()
-  if (diff.kind !== 'text' || diff.coarse || !diff.after) return additions
+  if (diff.kind !== 'text' || diff.recovered || diff.coarse || !diff.after) return additions
   let remaining = REVIEW_LINE_LIMIT
   for (const hunk of diff.hunks) {
     remaining -= hunk.lines.length
@@ -157,16 +161,19 @@ function isHunk(value: unknown): value is WorkspaceDiffHunk {
 /**
  * Validate a comparison read from the comparison route.
  * @param value - decoded JSON.
- * @returns whether the value is a text comparison with well-formed hunks, or a binary or oversized refusal.
+ * @returns whether the value carries a text comparison, a binary or size result, or a known reason for its absence.
  */
 export function isChangesDiff(value: unknown): value is ChangesDiff {
   if (!isRecord(value)) return false
   const { kind, path, display } = value
+  if (kind === 'unavailable') return unavailableReasons.some(reason => reason === value.reason)
   if (typeof path !== 'string' || path.length === 0 || typeof display !== 'string' || display.length === 0) return false
   if (kind === 'binary' || kind === 'oversized') return true
   if (kind !== 'text') return false
-  const { before, after, hunks, coarse } = value
+  const { before, after, hunks, coarse, recovered, previousPath } = value
   return typeof before === 'boolean' && typeof after === 'boolean' && typeof coarse === 'boolean'
+    && (recovered === undefined || recovered === true)
+    && (previousPath === undefined || (typeof previousPath === 'string' && previousPath.length > 0))
     && Array.isArray(hunks) && hunks.every(isHunk)
 }
 

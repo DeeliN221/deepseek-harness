@@ -101,7 +101,7 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:web/deepseek-search-llm-request` | event | `0c556c9b9f2a96238a6b9bbb99e748206cbff2ed6203041c9571f04ae5802f52` | [`{ type: "web/deepseek-search-llm-request" }`](#persistence-type-sha256-0c556c9b9f2a96238a6b9bbb99e748206cbff2ed6203041c9571f04ae5802f52) |
 | `event:working-directory/change` | event | `124aa62078ca3311353b39cc3bf6c75da281338be6bbf672f8b361d828cddca3` | [`{ type: "working-directory/change" }`](#persistence-type-sha256-124aa62078ca3311353b39cc3bf6c75da281338be6bbf672f8b361d828cddca3) |
 | `event:workspace-root/change` | event | `69b86a5b3408653d362631ec0e491e4047e8021d15725144721be907e8c320c2` | [`{ type: "workspace-root/change" }`](#persistence-type-sha256-69b86a5b3408653d362631ec0e491e4047e8021d15725144721be907e8c320c2) |
-| `event:workspace/changes` | event | `06e5c5d1f042f8e817b82643c4eda692b30a362d2e5bf48708047938434aafbe` | [`{ type: "workspace/changes" }`](#persistence-type-sha256-06e5c5d1f042f8e817b82643c4eda692b30a362d2e5bf48708047938434aafbe) |
+| `event:workspace/changes` | event | `4d511d703782c48800d6a6447f54a18a7debe98231473a1f1e4537e952db9d89` | [`{ type: "workspace/changes" }`](#persistence-type-sha256-4d511d703782c48800d6a6447f54a18a7debe98231473a1f1e4537e952db9d89) |
 
 ## Event envelope
 
@@ -1583,7 +1583,7 @@ Source: [`packages/session/working-directory/src/index.ts`](../packages/session/
 ```ts persistence-catalog
 /**
  * A completed top-level turn's changed files were summarized. The summary itself rides the event, so readers
- * reconstruct it from the log; `workspaceChanges` serves comparisons and restores while the Session lives.
+ * reconstruct it from the log; only live snapshots allow restore.
  * The latest event for one turn replaces earlier ones, an empty list superseding an earlier record.
  */
 'workspace/changes': WorkspaceChangesEvent
@@ -6451,7 +6451,7 @@ SHA-256: `e654ef7c095beb47a80ec17f29d528bd4e3f4bfa93fddc569872a5e533b3caf3`
 
 Array of [`WorkspaceChangedFile`](#persistence-type-sha256-cf06c1787b04d889065f9612ca79f87230f29ca5b29a2283680dee94de138290).
 
-<a id="persistence-type-sha256-0f835fb13395e1384c819ccee13ef7755c0aea0b421f956b4b6906bb130070be"></a>
+<a id="persistence-type-sha256-105d8574b403d9f3f7ee453b811866ef0986a833e1e7448df54e0c05d817419e"></a>
 
 <a id="persistence-type-packagesdeliverablesworkspace-changessrctypestsworkspacechangesevent"></a>
 
@@ -6459,13 +6459,14 @@ Array of [`WorkspaceChangedFile`](#persistence-type-sha256-cf06c1787b04d889065f9
 
 ### `WorkspaceChangesEvent`
 
-SHA-256: `0f835fb13395e1384c819ccee13ef7755c0aea0b421f956b4b6906bb130070be`
+SHA-256: `105d8574b403d9f3f7ee453b811866ef0986a833e1e7448df54e0c05d817419e`
 
 Sources: [`packages/deliverables/workspace-changes/src/types.ts`](../packages/deliverables/workspace-changes/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
 | `additions` | optional | [`tuple (3 positions)[]`](#persistence-type-sha256-50c46936af8758208b4c9d2bba51364f2187fdfc02fc2b26cdbb1d783e23d0ab) |
+| `previews` | optional | [`string[]`](#persistence-type-sha256-93c33d9687613293f8c95d46c4d922fe9ceae83b84c384beff5c3315abe005f2) |
 | `summary` | optional | [`WorkspaceChangesSummary`](#persistence-type-sha256-8d70ea380a22d9c27ba0e959bc3282569bed338b808c152a6058477af40821bc) |
 | `turn` | required | `number` |
 
@@ -11308,17 +11309,17 @@ SHA-256: `69b86a5b3408653d362631ec0e491e4047e8021d15725144721be907e8c320c2`
 | `time` | required | `number` |
 | `type` | required | `"workspace-root/change"` |
 
-<a id="persistence-type-sha256-06e5c5d1f042f8e817b82643c4eda692b30a362d2e5bf48708047938434aafbe"></a>
+<a id="persistence-type-sha256-4d511d703782c48800d6a6447f54a18a7debe98231473a1f1e4537e952db9d89"></a>
 
 <a id="persistence-type-eventworkspacechanges"></a>
 
 ### `{ type: "workspace/changes" }`
 
-SHA-256: `06e5c5d1f042f8e817b82643c4eda692b30a362d2e5bf48708047938434aafbe`
+SHA-256: `4d511d703782c48800d6a6447f54a18a7debe98231473a1f1e4537e952db9d89`
 
 | Property | Presence | Type |
 |---|---|---|
-| `data` | required | [`WorkspaceChangesEvent`](#persistence-type-sha256-0f835fb13395e1384c819ccee13ef7755c0aea0b421f956b4b6906bb130070be) |
+| `data` | required | [`WorkspaceChangesEvent`](#persistence-type-sha256-105d8574b403d9f3f7ee453b811866ef0986a833e1e7448df54e0c05d817419e) |
 | `ignorable` | optional | `true` |
 | `seq` | required | `number` |
 | `time` | required | `number` |

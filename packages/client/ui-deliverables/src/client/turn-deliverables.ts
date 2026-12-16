@@ -179,7 +179,12 @@ export const deliverablesDefinition: ConversationNodeDefinition<DeliverablesStat
     if (event.type === 'turn/start') return { id: String(event.data.turn), role: 'start' }
     if (event.type === 'tool/call') return { id: String(event.data.turn), role: 'update' }
     if (event.type === 'deliverables/presented') return isPresentedData(event.data) ? { id: String(event.data.turn), role: 'update' } : null
-    if (event.type === 'workspace/changes') return isChangesEvent(event.data) ? { id: String(event.data.turn), role: 'update' } : null
+    if (event.type === 'workspace/changes') {
+      if (!isChangesEvent(event.data)) return null
+      // Older Hosts also used this event to mark pending changes reviewed. Keep the turn's last file list.
+      if (event.data.summary === undefined && 'reviewed' in event.data && event.data.reviewed === true) return null
+      return { id: String(event.data.turn), role: 'update' }
+    }
     if (event.type === 'tool/result' && isAppendSurfaceEvent(event)) {
       return { id: String(event.data.turn), role: 'update' }
     }

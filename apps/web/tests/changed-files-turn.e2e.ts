@@ -15,7 +15,7 @@ import {
   fixtureUserPrompts, launchWebScaffold, recordFixture, watchConsole,
   webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { openSettings, connectFreshWorkspaceZh, expandOwningTurnProcess, ZH_BROWSER_LOCALE } from './support.ts'
+import { connectFreshWorkspaceZh, expandOwningTurnProcess, ZH_BROWSER_LOCALE } from './support.ts'
 
 const DIR = fileURLToPath(new URL('../../../snapshots/web/changed-files-turn', import.meta.url))
 const FIXTURE = join(DIR, 'session.v3.jsonl')
@@ -150,7 +150,7 @@ describe('web e2e: a git workspace turn ends with its changed files', () => {
     }
     const input = page.locator('[data-composer-input]').first()
     await input.fill(PROMPT)
-    await input.press('Enter')
+    await page.getByRole('button', { name: '发送消息' }).click()
     const observations = preparations.map(async (preparation) => {
       const { callId } = await Promise.race([
         preparation.ready.promise,
@@ -187,8 +187,12 @@ describe('web e2e: a git workspace turn ends with its changed files', () => {
     const announced = session.snapshotEvents().filter(event => event.type === 'workspace/changes').at(-1)
     expect(announced, 'the turn must announce its changed files').toBeDefined()
     if (announced === undefined) throw new Error('no changed-files announcement')
-    expect(announced.data).toEqual({ turn: 1 })
-    // The log carries only the turn; the Host serves the summary for the announcing event while the Session lives.
+    expect(announced.data.turn).toBe(1)
+    expect(announced.data.summary).not.toHaveProperty('snapshot')
+    expect(announced.data.previews).toHaveLength(4)
+    for (const ref of announced.data.previews ?? []) expect(ref).toMatch(/^[a-f0-9]{64}$/)
+    const saved = await scaffold.ctx.workspaceChanges.history(sessionId, announced, 2, new AbortController().signal)
+    expect(saved).toMatchObject({ kind: 'text', path: 'notes.txt', hunks: [{ lines: [' start', '+done'] }] })
     const summary = scaffold.ctx.workspaceChanges.summary(sessionId, announced.seq)
     if (summary === undefined) throw new Error('the Host serves no summary for the announcement')
     // app.local is ignored by the repository, so its counts come from the write call rather than git.
@@ -205,8 +209,9 @@ describe('web e2e: a git workspace turn ends with its changed files', () => {
     expect(await header.getByRole('tablist').count()).toBe(0)
     const compactHeight = await header.evaluate(element => element.getBoundingClientRect().height)
     expect(compactHeight).toBeLessThan(60)
-    await openSettings(page, 'zh')
+    await page.getByRole('button', { name: '设置', exact: true }).click()
     const settings = page.getByRole('dialog', { name: '设置' })
+    await settings.getByRole('button', { name: '通用设置' }).click()
     await settings.getByRole('switch', { name: '显示代码工作视图' }).click()
     await expect.poll(() => settings.getByRole('switch', { name: '显示代码工作视图' }).getAttribute('aria-checked')).toBe('true')
     await settings.getByRole('button', { name: '关闭', exact: true }).click()
@@ -232,11 +237,11 @@ describe('web e2e: a git workspace turn ends with its changed files', () => {
       const title = requiredElement(titles.children[0] as HTMLElement | undefined, 'title')
       const stat = requiredElement(titles.children[1] as HTMLElement | undefined, 'stat')
       const list = requiredElement(element.querySelector('ul'), 'list')
-      const row = requiredElement(list.querySelector('button'), 'row')
+      const row = requiredElement(list.querySelector('button[aria-label*="notes.txt"]'), 'row')
       const spacer = requiredElement(row.children[0] as HTMLElement | undefined, 'spacer')
       const path = requiredElement(row.children[1] as HTMLElement | undefined, 'path')
       const directory = requiredElement(list.querySelector('button[aria-expanded]'), 'directory row')
-      const nested = requiredElement([...list.querySelectorAll('button')].at(-1) as HTMLElement | undefined, 'nested row')
+      const nested = requiredElement(list.querySelector('button[aria-label*="util.ts"]'), 'nested row')
       return {
         spacerWidth: getComputedStyle(spacer).width,
         directoryPadding: getComputedStyle(directory).paddingLeft,
