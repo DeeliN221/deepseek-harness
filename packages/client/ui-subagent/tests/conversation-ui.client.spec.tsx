@@ -929,6 +929,7 @@ describe('CatalogTree', () => {
     render(<HeaderCatalog {...input} />)
 
     const runningRow = screen.getByRole('treeitem', { name: /running.*4\.6K tok · 1分10秒/ })
+    expect(within(runningRow).getByText('正在运行')).toBeTruthy()
     expect(within(runningRow).getByText('4.6K tok')).toBeTruthy()
     expect(within(runningRow).getByText('1分10秒')).toBeTruthy()
     const finishedRow = screen.getByRole('treeitem', { name: /finished.*已完成.*123 tok · 1小时02分03秒/ })
@@ -1424,6 +1425,7 @@ describe('CatalogTree', () => {
       ['missing', 'inactive', 'missing', 35],
       [extId, 'inactive', 'External', 40],
     ])
+    expect(rows[0]!.subtitle).toBe('running · builder')
     expect(rows[5]!.action).toBeUndefined()
     expect(rows[5]!.details?.statusText).toBe('External task')
     expect(rows[0]!.details).toEqual({

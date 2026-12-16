@@ -375,9 +375,10 @@ function CatalogRows({
               </span>
               <span className={css.content}>
                 <span className={`${css.label} ${isCurrent ? css.currentLabel : ''}`}>{primaryLabel}</span>
-                {secondaryLabel !== undefined && (
-                  <span className={css.secondaryLabel}>{secondaryLabel}</span>
-                )}
+                <span className={css.secondaryLabel}>
+                  {secondaryLabel !== primaryLabel && secondaryLabel}
+                  <span className={entry.activity === 'running' ? css.running : undefined}>{activity ?? mode}</span>
+                </span>
               </span>
               {metrics !== '' && (
                 <span className={css.metrics}>
@@ -526,7 +527,12 @@ export function subagentActivities(
       if (secondaryLabel !== undefined) description.push(t('hover.name', { name: secondaryLabel }))
       if (ancestors.length > 0) description.push(t('hover.from', { path: ancestors.join(' / ') }))
       const { childModel, worktreeBranch } = external ? {} : selectChildSessionDetails(list, entry.id)
-      const subtitle = [childModel, worktreeBranch].filter(Boolean).join(' · ')
+      const subtitle = [
+        running ? activityLabel : undefined,
+        secondaryLabel !== primaryLabel && secondaryLabel !== entry.id ? secondaryLabel : undefined,
+        childModel,
+        worktreeBranch,
+      ].filter(Boolean).join(' · ')
       items.push({
         id: entry.id,
         subtitle: subtitle || undefined,

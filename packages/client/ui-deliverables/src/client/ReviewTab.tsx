@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { ReactNode } from 'react'
 import {
   Button, IconChevronDownOutlineRegular, IconCompareSplitOutlineRegular, IconInspectOutlineRegular,
-  IconNowrapFillRegular, IconTerminalOutlineRegular, IconWrapFillRegular, Menu, PathLabel, Tooltip,
+  IconNowrapFillRegular, IconTerminalOutlineRegular, IconWarningTriangleOutlineRegular, IconWrapFillRegular, Menu, PathLabel, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
@@ -98,12 +98,12 @@ function LineCheck({ url, lines, checkLines, t }: Pick<ReviewTabProps, 'checkLin
   if (lines.length === 0) return <div>{t('review.unknown')}</div>
   const matched = result instanceof Set ? ranges(lines.filter(line => result.has(line))) : ''
   const uncertain = result instanceof Set ? ranges(lines.filter(line => !result.has(line))) : ''
-  return <div>
-    <Button size="sm" disabled={result === 'loading'} onClick={refresh}>{t('review.checkLines')}</Button>
+  return <div className={css.lineCheck}>
+    <Button size="sm" icon={<IconInspectOutlineRegular />} disabled={result === 'loading'} onClick={refresh}>{t('review.checkLines')}</Button>
     <div role="status">
       {result === 'loading' && t('diff.loading')}
-      {matched && <div>{t('review.match', { lines: matched })}</div>}
-      {uncertain && <div>{t('review.uncertain', { lines: uncertain })}</div>}
+      {matched && <div className={css.matched}>{t('review.match', { lines: matched })}</div>}
+      {uncertain && <div className={css.uncertain}>{t('review.uncertain', { lines: uncertain })}</div>}
     </div>
   </div>
 }
@@ -257,23 +257,25 @@ export function ReviewTab({
           })}
         </span>
       </div>
-      {file !== undefined && (!local || denied === url) && <div role="status" className={css.record}>
-        {t('review.readOnly')}
+      {file !== undefined && (!local || denied === url) && <div role="status" className={css.caution}>
+        <IconWarningTriangleOutlineRegular size={16} aria-hidden="true" />
+        <span>{turnCwd !== cwd ? t('review.moved', { cwd: cwd ?? '—' }) : t('review.readOnly')}</span>
       </div>}
       {file !== undefined && <details className={css.record}>
         <summary>{t('review.record', { cwd: turnCwd ?? '—' })}</summary>
-        <div>{title} {t('review.title', { turn: String(coordinates.turn) })}</div>
-        <div>{sessionId}</div>
-        {turnCwd !== cwd && <div role="status">{t('review.moved', { cwd: cwd ?? '—' })}</div>}
-        {quotes.map(quote => <div key={quote.seq}>
+        <div className={css.source}>
+          <span>{title} {t('review.title', { turn: String(coordinates.turn) })}</span>
+          <code>{sessionId}</code>
+        </div>
+        {quotes.map(quote => <div className={css.request} key={quote.seq}>
           <blockquote>{quote.text}</blockquote>
-          <Button size="sm" onClick={quote.reveal}>{t('review.revealRequest')}</Button>
+          <Button size="sm" className={css.jump} onClick={quote.reveal}>{t('review.revealRequest')}</Button>
           {missingRequest === quote.seq && <div role="status">{t('review.requestUnavailable')}</div>}
         </div>)}
-        <div>{t('review.scope')}</div>
         {local && lines
           ? <LineCheck key={diffUrl} url={diffUrl} lines={lines} checkLines={checkLines} t={t} />
-          : <div>{t('review.unknown')}</div>}
+          : local && <div>{t('review.unknown')}</div>}
+        <div className={css.scope}>{t('review.scope')}</div>
       </details>}
       {summaryState === 'loading' && <p className={diffCss.status} role="status">{t('diff.loading')}</p>}
       {summaryState !== 'ready' && summaryState !== 'loading' && <div className={diffCss.status}>

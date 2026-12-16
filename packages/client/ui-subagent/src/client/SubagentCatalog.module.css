@@ -242,15 +242,23 @@
 .label {
   color: inherit;
   font-size: 13px;
-  font-weight: 400;
-}
-
-.currentLabel {
   font-weight: 500;
 }
 
+.currentLabel {
+  font-weight: 600;
+}
+
 .secondaryLabel {
-  color: var(--dsw-alias-label-tertiary);
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.running {
+  font-weight: 600;
+  color: var(--dsw-alias-state-business-primary);
 }
 
 .metrics {

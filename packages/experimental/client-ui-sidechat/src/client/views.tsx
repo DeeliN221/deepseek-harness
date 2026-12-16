@@ -173,6 +173,7 @@ export function SidechatSelectionAction({
         dismiss()
       }}
     >
+      {origin === 'side' ? <IconQuoteOutlineRegular size={16} /> : <IconQueueOutlineRegular size={16} />}
       {label}
     </button>
   )

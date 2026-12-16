@@ -87,6 +87,10 @@
 }
 
 .selectionAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
   padding: 5px 10px;
   border: 0;
   border-inline-start: 0.5px solid var(--dsw-alias-border-l3);
@@ -98,7 +102,13 @@
   cursor: pointer;
 }
 
+@media (pointer: coarse) {
+  .selectionAction { min-height: 44px; }
+}
+
 .selectionAction:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
   background: var(--dsw-alias-button-floating-hover);
 }
 

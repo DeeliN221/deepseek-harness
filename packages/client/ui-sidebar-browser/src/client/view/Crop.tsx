@@ -1,7 +1,7 @@
 /** Preview and local screenshot selection. Only the confirmed PNG leaves this view. */
 import { useCallback, useRef, useState } from 'react'
 import type { PointerEvent, ReactNode } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, IconCloseOutlineRegular, IconScreenshotOutlineRegular, IconShieldOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { BrowserBodyProps } from './BrowserBody.tsx'
 import { previewSource } from './preview.ts'
 import css from './Browser.module.css'
@@ -141,17 +141,20 @@ export function Crop({ t, attach, close, sourceUrl, viewportId }: Pick<BrowserBo
     if (file && attach(file)) close()
     else setError(true)
   }, [file, attach, close])
-  const reselect = useCallback(() => { setFile(undefined) }, [])
+  const reselect = useCallback(() => { setFile(undefined); setError(false) }, [])
   const live = mode === 'preview' && !file
+  const picker = <input type="file" aria-label={t('crop.pick')} accept="image/png,image/jpeg,image/webp" onChange={(event) => {
+    const image = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (image) void load(image)
+  }} />
   return <section className={live ? css.liveCrop : css.crop} aria-label={t('crop')}>
     {mode === 'loading' && <p role="status">{t('loading')}</p>}
     {mode === 'manual' && <p role="status">{t('crop.manual')}</p>}
     {live && <p className={css.hint}>{t('crop.preview')}</p>}
-    <label hidden={live}>{t('crop.pick')}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => {
-      const image = event.currentTarget.files?.[0]
-      event.currentTarget.value = ''
-      if (image) void load(image)
-    }} /></label>
+    {mode === 'preview'
+      ? !live && <details className={css.localPick}><summary>{t('crop.pick')}</summary>{picker}</details>
+      : <label>{t('crop.pick')}{picker}</label>}
     {mode === 'local' && <div><label><input type="checkbox" checked={masking} onChange={(event) => {
       generation.current++
       setFile(undefined)
@@ -173,12 +176,16 @@ export function Crop({ t, attach, close, sourceUrl, viewportId }: Pick<BrowserBo
         width: `${100 * Math.abs(drag.a.x - drag.b.x)}%`, height: `${100 * Math.abs(drag.a.y - drag.b.y)}%` }} />}
     </div>
     <canvas hidden={!file} ref={preview} aria-label={t('crop.review')} />
-    {file && <p>{t('crop.review')}</p>}
+    {file && <p className={css.privacy}><IconShieldOutlineRegular size={16} />{t('crop.review')}</p>}
     {error && <p role="alert">{t('crop.error')}</p>}
     <div className={css.cropActions} hidden={live}>
-      {mode === 'preview' && file && <Button size="sm" onClick={reselect}>{t('crop')}</Button>}
-      <Button size="sm" onClick={close}>{t('crop.cancel')}</Button>
-      <Button size="sm" variant="primary" disabled={!file} onClick={confirm}>{t('crop.add')}</Button>
+      <Tooltip label={t('crop.cancel')}>
+        <Button aria-label={t('crop.cancel')} onClick={close}><IconCloseOutlineRegular size={16} /></Button>
+      </Tooltip>
+      {mode === 'preview' && file && <Tooltip label={t('crop')}>
+        <Button aria-label={t('crop')} onClick={reselect}><IconScreenshotOutlineRegular size={16} /></Button>
+      </Tooltip>}
+      <Button variant="primary" disabled={!file} onClick={confirm}>{t('crop.add')}</Button>
     </div>
   </section>
 }
