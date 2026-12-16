@@ -108,8 +108,8 @@ export interface SessionPanelActivityItem {
   readonly details?: SessionPanelActivityItemDetails | undefined
   /**
    * Optional priority weight (defaults to `1` when unspecified) used when
-   * total budgeted activity items across the Session panel exceed 10. Sections
-   * whose collapsible items have the lowest total weight auto-collapse first.
+   * the panel has more than 10 activity items. Among sections with no active
+   * items, those with the lowest total weight collapse first.
    */
   readonly weight?: number | undefined
 }

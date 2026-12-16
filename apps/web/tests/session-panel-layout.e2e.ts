@@ -672,8 +672,7 @@ describe.skipIf(MODE === 'record')('web e2e: Session panel layout', () => {
     await page.getByRole('button', { name: 'Session panel', exact: true }).waitFor()
     expect((await settledBox()).width).toBe(glyph.width)
 
-    // At rest the handle and fold icon do not show; over the non-grip part of the title row both show,
-    // while hovering the drag handle itself keeps the fold icon hidden and offers the grab cursor.
+    // The chevron stays visible while hover reveals the drag handle.
     await page.mouse.move(5, 5)
     const handle = (id: string) => head(id).evaluate((element) => {
       const mark = element.querySelector<HTMLElement>('[data-session-panel-grip]')!
@@ -689,12 +688,12 @@ describe.skipIf(MODE === 'record')('web e2e: Session panel layout', () => {
       }
     })
     const resting = { gripCursor: 'grab', size: [24, 24], center: 14 }
-    expect(await handle('subagents')).toEqual({ ...resting, opacity: '0', foldOpacity: '0' })
+    expect(await handle('subagents')).toEqual({ ...resting, opacity: '0', foldOpacity: '1' })
     await head('subagents').hover({ position: { x: 20, y: 12 } })
     await expect.poll(async () => (await handle('subagents')).opacity).toBe('1')
     expect(await handle('subagents')).toEqual({ ...resting, opacity: '1', foldOpacity: '1' })
     await head('subagents').locator('[data-session-panel-grip]').hover()
-    expect(await handle('subagents')).toEqual({ ...resting, opacity: '1', foldOpacity: '0' })
+    expect(await handle('subagents')).toEqual({ ...resting, opacity: '1', foldOpacity: '1' })
     // Clicking the title row collapses the section to title-only, and clicking again restores it.
     await head('subagents').click({ position: { x: 20, y: 12 } })
     expect(await section('subagents').getAttribute('data-section-collapsed')).toBe('')
@@ -708,7 +707,7 @@ describe.skipIf(MODE === 'record')('web e2e: Session panel layout', () => {
       draggable: (element as HTMLElement).draggable,
       handles: element.querySelectorAll('[data-session-panel-grip]').length,
     }))).toEqual({ draggable: false, handles: 0 })
-    expect(await panel.locator('h2 ~ [data-session-panel-grip]').evaluateAll(marks => marks.map(mark => mark.tagName))).toEqual(['SPAN', 'SPAN'])
+    expect(await panel.locator('[data-session-panel-section]:visible h2 ~ [data-session-panel-grip]').evaluateAll(marks => marks.map(mark => mark.tagName))).toEqual(['SPAN', 'SPAN'])
 
     /** Drag a section by its drag handle to a point `dy` below the top of another section, resting there. */
     const dragOnto = async (from: string, onto: string, dy: number): Promise<void> => {
@@ -738,8 +737,8 @@ describe.skipIf(MODE === 'record')('web e2e: Session panel layout', () => {
     expect(await section('background-jobs').evaluate(element => getComputedStyle(element).opacity)).toBe('0.5')
     await page.mouse.up()
     await expect.poll(order).toEqual(['environment', 'background-jobs', 'subagents'])
-    // The stored order names every live section, including Shared tasks, which shows nothing in this Session.
-    expect(await stored()).toEqual(['environment', 'background-jobs', 'subagents', 'shared-tasks'])
+    // The stored order includes the empty Turn files and Shared tasks sections.
+    expect(await stored()).toEqual(['environment', 'turn-files', 'background-jobs', 'subagents', 'shared-tasks'])
     await expect.poll(marks).toEqual([['environment', false, null], ['background-jobs', false, null], ['subagents', false, null]])
 
     // Over the upper half of Environment the line is on its bottom edge: a section lands after it, never before.
@@ -747,7 +746,7 @@ describe.skipIf(MODE === 'record')('web e2e: Session panel layout', () => {
     await expect.poll(marks).toEqual([['environment', false, 'after'], ['background-jobs', false, null], ['subagents', true, null]])
     await page.mouse.up()
     await expect.poll(order).toEqual(registered)
-    expect(await stored()).toEqual(['environment', 'subagents', 'background-jobs', 'shared-tasks'])
+    expect(await stored()).toEqual(['environment', 'subagents', 'turn-files', 'background-jobs', 'shared-tasks'])
 
     // The order survives a reload.
     await dragOnto('background-jobs', 'subagents', 6)

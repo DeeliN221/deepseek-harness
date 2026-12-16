@@ -1,31 +1,21 @@
 /** Files presented or linked in completed answers. */
-import { useCallback, useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { FileTypeIcon } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { pathPartsOf } from '@deepseek-ai/dsh-util-workspace-path'
-import { PanelFold } from './PanelFold.tsx'
 import type { TurnFilesSectionProps } from './slots.ts'
 import css from './TurnFilesSection.module.css'
 
-const RECENT = 3
-
 /**
- * List the latest turns with files and let readers reveal older groups.
+ * Render files from every Turn, newest first.
  * @param props - the current view's file and navigation actions and panel copy.
  * @returns the grouped links, or nothing for a session with no files.
  */
 export function TurnFilesSection({ turnFiles, dismissOverlay, t }: TurnFilesSectionProps): ReactNode {
-  const [limit, setLimit] = useState(RECENT)
-  const count = turnFiles?.groups.length ?? 0
-  const toggle = useCallback(() => {
-    setLimit(current => current >= count ? RECENT : current + 20)
-  }, [count])
   if (!turnFiles?.groups.length) return null
   const { groups, open, navigate } = turnFiles
-  const expanded = groups.length <= limit
-  const label = expanded ? t('activity.fold.less') : t('activity.fold.more')
   return (
     <div data-turn-files="">
-      {groups.slice(0, limit).map(({ turn, prompt, files }) => {
+      {groups.map(({ turn, prompt, files }) => {
         const entries = files.map(path => ({ path, ...pathPartsOf(path) }))
         return (
           <div key={turn}>
@@ -49,10 +39,6 @@ export function TurnFilesSection({ turnFiles, dismissOverlay, t }: TurnFilesSect
           </div>
         )
       })}
-      {groups.length > RECENT && (
-        <PanelFold expanded={expanded} label={label} name={t('activity.fold.name', { label, section: t('section.files') })}
-          onToggle={toggle} />
-      )}
     </div>
   )
 }

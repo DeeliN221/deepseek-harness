@@ -260,11 +260,11 @@ describe('SessionPanel.module.css docking geometry', () => {
 
 describe('SessionPanel.module.css section reordering', () => {
   it('gives the drag handle the grab cursor and lays it over the end of the title row, while the title toggle handles collapse', () => {
-    expect(declarationsOf('.head')).toMatchObject({ position: 'relative', '--section-fold-opacity': '0' })
+    expect(declarationsOf('.head')).toMatchObject({ position: 'relative' })
     expect(declarationsOf('.headToggle')).toMatchObject({ cursor: 'pointer' })
     expect(declarationsOf('.headToggle::after')).toMatchObject({ position: 'absolute', inset: '0' })
     expect(declarationsOf('.section[data-section-collapsed] > .body')).toEqual({ display: 'none' })
-    expect(declarationsOf('.headFoldIcon')).toMatchObject({ opacity: 'var(--section-fold-opacity)', 'pointer-events': 'none' })
+    expect(declarationsOf('.headFoldIcon')).toMatchObject({ 'pointer-events': 'none' })
     // Out of the row's flow: 2px in and 24px wide puts its center 14px from the row's end, the rows' More column.
     expect(declarationsOf('.grip')).toMatchObject({
       'position': 'absolute', 'top': '0', 'right': '2px', 'z-index': '1', 'width': '24px', 'height': '24px',
@@ -273,7 +273,7 @@ describe('SessionPanel.module.css section reordering', () => {
     })
   })
 
-  it('shows the handle in place of the trailing content on title-row hover and reveals the fold icon outside the handle', () => {
+  it('shows the handle in place of the trailing content on title-row hover', () => {
     expect(declarationsOf('.section[data-dragging] .grip')).toEqual({ opacity: '1' })
     // Hidden, not removed: the trailing content keeps its box, so the title beside it does not move.
     expect(declarationsOf('.section[data-dragging] > .head > .actions')).toEqual({ visibility: 'hidden' })
@@ -282,10 +282,6 @@ describe('SessionPanel.module.css section reordering', () => {
     const hover = [...css.matchAll(/@media \(hover: hover\) \{([\s\S]*?)\n\}/g)].map(block => block[1]).join('\n')
     expect(hover).toMatch(/\.head:hover > \.grip \{\s*opacity: var\(--section-grip-opacity\);/)
     expect(hover).toMatch(/\.head:hover:has\(> \.grip\) > \.actions \{\s*visibility: var\(--section-trailing-visibility\);/)
-    expect(hover).toMatch(new RegExp(
-      '\\.head:hover:not\\(:has\\(> \\.grip:hover\\)\\)'
-      + ":not\\(:has\\(> \\.actions :where\\(button, a, \\[role='button'\\]\\):hover\\)\\) \\{\\s*--section-fold-opacity: 1;",
-    ))
   })
 
   it('plays the entrance and the exit only on a panel that carries the mark', () => {
@@ -458,16 +454,11 @@ describe('ActivitySection.module.css row geometry', () => {
     expect(activityRule('.stopLabel')).toMatch(/line-height:\s*18px/)
   })
 
-  it('ellipsizes long item names, aligns the fold toggle icon and label with rows above, and separates expanded content', () => {
+  it('ellipsizes long item names and separates expanded content', () => {
     const text = activityRule('.text')
     expect(text).toMatch(/overflow:\s*hidden/)
     expect(text).toMatch(/text-overflow:\s*ellipsis/)
     expect(text).toMatch(/white-space:\s*nowrap/)
-    expect(activityRule('.foldRow')).toMatch(/padding:\s*2px 6px 0/)
-    expect(activityRule('.foldButton')).toMatch(/gap:\s*8px/)
-    expect(activityRule('.foldButton')).toMatch(/background:\s*transparent/)
-    expect(activityRule('.foldIcon')).toMatch(/width:\s*16px/)
-    expect(activityRule('.foldIcon')).toMatch(/height:\s*16px/)
     expect(activityRule('.content')).toMatch(/margin-top:\s*2px/)
   })
 })

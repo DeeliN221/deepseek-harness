@@ -799,37 +799,29 @@ describe('web e2e: agent teamwork panel', () => {
     }
   })
 
-  it('holds back the tasks past five behind the fold control and keeps the choice while the panel is hidden', async () => {
+  it('keeps active tasks visible until the reader collapses their title', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-team-task-fold'))
     const agent = scaffold.ctx.agents.list()[0]!
     const before = scaffold.ctx.agentTeams.listTasks(agent).filter(task => task.status !== 'deleted')
-    // Bring shared tasks to 11 (1 in progress, 9 pending, 1 completed) + 1 subagent = 12 total items (> 10 threshold):
-    // subagents has only 1 settled item (not eligible for 1-row fold), so shared-tasks folds to 4 active rows (7 hidden -> 5 visible).
     for (let index = before.length; index < 11; index++) {
       await scaffold.ctx.agentTeams.createTask(agent, { subject: `Fold task ${String(index)}`, description: 'Fills the list.', writeScopes: [] })
     }
     const section = await showSharedTasksSection(page)
     const tasks = section.locator('[data-activity-row]')
-    const fold = section.locator('[data-activity-fold]')
+    const title = section.locator('[data-section-collapse]')
+    expect(await section.locator('[data-activity-fold]').count()).toBe(0)
     const statuses = (): Promise<(string | null)[]> => tasks.evaluateAll(items => items.map(item => item.getAttribute('data-activity-status')))
-    // First 4 active tasks show (running then waiting); remaining 6 waiting + 1 done sit behind Expand.
-    await expect.poll(statuses, { timeout: 15_000 }).toEqual(['running', 'waiting', 'waiting', 'waiting'])
-    expect(await fold.textContent()).toBe('Expand')
-    // The fold control is a compact toggle outside the list (not an item row), with a leading fold chevron.
-    expect(await section.locator('ul [data-activity-fold]').count()).toBe(0)
-    expect(await fold.locator('svg').count()).toBe(1)
-    await section.getByRole('button', { name: 'Expand (Shared tasks)', exact: true }).click()
-    await expect.poll(statuses).toEqual([
+    await expect.poll(statuses, { timeout: 15_000 }).toEqual([
       'running', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'done',
     ])
-    const less = section.getByRole('button', { name: 'Collapse (Shared tasks)', exact: true })
-    expect([await less.textContent(), await less.getAttribute('aria-expanded')]).toEqual(['Collapse', 'true'])
-    // The choice is the Session's: it holds while the panel is hidden.
+    await title.click()
+    expect(await title.getAttribute('aria-expanded')).toBe('false')
+    expect(await tasks.filter({ visible: true }).count()).toBe(0)
     await dismissSessionPanel(page)
     await showSharedTasksSection(page)
-    await expect.poll(() => tasks.count()).toBe(11)
-    await less.click()
-    await expect.poll(() => tasks.count()).toBe(4)
+    expect(await title.getAttribute('aria-expanded')).toBe('false')
+    await title.click()
+    await expect.poll(() => tasks.filter({ visible: true }).count()).toBe(11)
     expect(tripwire.pageErrors).toEqual([])
     await dismissSessionPanel(page)
   })

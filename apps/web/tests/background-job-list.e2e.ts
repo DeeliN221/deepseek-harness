@@ -267,7 +267,7 @@ describe.skipIf(MODE === 'record')('web e2e: background job list', () => {
     await card.waitFor({ state: 'detached' })
   })
 
-  it('holds back rows past five active items once total activities exceed 10 and keeps the choice while hidden', async () => {
+  it('keeps live jobs visible and remembers the title choice after they finish', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-background-job-folds'))
     // Eight live jobs + 3 earlier settled jobs = 11 total (> 10 fold threshold).
     for (let index = 0; index < 8; index++) {
@@ -282,21 +282,17 @@ describe.skipIf(MODE === 'record')('web e2e: background job list', () => {
     const section = (await showSessionPanel(page)).locator(SECTION)
     const rows = section.locator('[data-activity-row]')
     const liveRows = section.locator('[data-activity-row][data-activity-status="running"]')
-    const folds = section.locator('[data-activity-fold]')
+    const title = section.locator('[data-section-collapse]')
+    expect(await section.locator('[data-activity-fold]').count()).toBe(0)
     const names = async (): Promise<(string | undefined)[]> => (await liveRows.allTextContents()).map(text => /fold-\d/.exec(text)?.[0])
-    // The four live jobs started last show, the most recent first; remaining 4 live + 3 settled sit behind Expand.
-    await expect.poll(names, { timeout: 20_000 }).toEqual(['fold-7', 'fold-6', 'fold-5', 'fold-4'])
-    expect(await folds.allTextContents()).toEqual(['Expand'])
-    expect(await section.locator('ul [data-activity-fold]').count()).toBe(0)
-    expect(await folds.first().locator('svg').count()).toBe(1)
-    const more = section.getByRole('button', { name: 'Expand (Background jobs)', exact: true })
-    await more.click()
     await expect.poll(names).toEqual(['fold-7', 'fold-6', 'fold-5', 'fold-4', 'fold-3', 'fold-2', 'fold-1', 'fold-0'])
     await expect.poll(() => rows.count()).toBe(11)
-    const less = section.getByRole('button', { name: 'Collapse (Background jobs)', exact: true })
-    expect([await less.textContent(), await less.getAttribute('aria-expanded')]).toEqual(['Collapse', 'true'])
-    // The same button stays under the pointer's focus across the change.
-    expect(await less.evaluate(element => element === document.activeElement)).toBe(true)
+    await title.click()
+    expect(await title.getAttribute('aria-expanded')).toBe('false')
+    expect(await rows.filter({ visible: true }).count()).toBe(0)
+    await title.press('Enter')
+    expect(await title.getAttribute('aria-expanded')).toBe('true')
+    expect(await title.evaluate(element => element === document.activeElement)).toBe(true)
     // The choice is the Session's: hiding the panel unmounts the section, and showing it again lists every row.
     await sessionPanelToggle(page).click()
     await section.getByRole('list').waitFor({ state: 'detached' })
@@ -304,15 +300,15 @@ describe.skipIf(MODE === 'record')('web e2e: background job list', () => {
     await expect.poll(() => liveRows.count(), { timeout: 10_000 }).toBe(8)
     await expect.poll(() => rows.count()).toBe(11)
 
-    // Released, all 8 jobs settle (11 settled total). Collapsing hides all 11 behind Expand; expanding restores them.
+    // The explicit choice persists when all jobs settle.
     await writeFile(join(scaffold.workspaceCwd, RELEASE), '')
     await expect.poll(() => liveRows.count(), { timeout: 30_000 }).toBe(0)
-    await expect.poll(() => rows.count()).toBe(11)
-    await section.getByRole('button', { name: 'Collapse (Background jobs)', exact: true }).click()
-    await expect.poll(() => rows.count()).toBe(0)
-    expect(await folds.allTextContents()).toEqual(['Expand'])
-    await section.getByRole('button', { name: 'Expand (Background jobs)', exact: true }).click()
-    await expect.poll(() => rows.count()).toBe(11)
+    await expect.poll(() => rows.filter({ visible: true }).count()).toBe(11)
+    await title.click()
+    expect(await title.getAttribute('aria-expanded')).toBe('false')
+    expect(await rows.filter({ visible: true }).count()).toBe(0)
+    await title.press('Space')
+    await expect.poll(() => rows.filter({ visible: true }).count()).toBe(11)
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
   }, 120_000)

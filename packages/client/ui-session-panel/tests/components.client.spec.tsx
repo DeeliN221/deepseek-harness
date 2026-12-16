@@ -276,13 +276,10 @@ it('reveals older deliveries and distinguishes files with the same name', () => 
   expect(screen.getByTitle('/b/note.md').textContent).toContain('/b/')
   fireEvent.click(screen.getByTitle('/b/note.md'))
   expect(open).toHaveBeenCalledWith('/b/note.md')
-  expect(screen.queryByTitle('/1.md')).toBeNull()
-  fireEvent.click(screen.getByText('展开'))
+  expect(screen.queryByText('展开')).toBeNull()
   fireEvent.click(screen.getByTitle('Question 1'))
   expect(navigate).toHaveBeenCalledWith(1)
   expect(dismissOverlay).toHaveBeenCalledTimes(2)
-  fireEvent.click(screen.getByText('收起'))
-  expect(screen.queryByTitle('/1.md')).toBeNull()
 })
 
 describe('SessionPanel', () => {
@@ -738,11 +735,13 @@ describe('SessionPanel', () => {
       expect(jobsToggle.getAttribute('aria-expanded')).toBe('true')
       expect(sectionOf('jobs').hasAttribute('data-section-collapsed')).toBe(false)
       expect(jobsBody.hidden).toBe(false)
-      expect(headOf('jobs').querySelector('[data-section-fold-icon]')).not.toBeNull()
+      const direction = () => headOf('jobs').querySelector('[data-section-fold-icon] svg')?.getAttribute('data-icon')
+      expect(direction()).toBe('dsw-icon-chevron-down-outline-regular')
       fireEvent.click(jobsToggle)
       expect(jobsToggle.getAttribute('aria-expanded')).toBe('false')
       expect(sectionOf('jobs').hasAttribute('data-section-collapsed')).toBe(true)
       expect(jobsBody.hidden).toBe(true)
+      expect(direction()).toBe('dsw-icon-chevron-right-outline-regular')
       // Clicking the drag handle does not toggle collapse.
       fireEvent.click(gripOf('jobs')!)
       expect(sectionOf('jobs').hasAttribute('data-section-collapsed')).toBe(true)
@@ -750,6 +749,7 @@ describe('SessionPanel', () => {
       expect(jobsToggle.getAttribute('aria-expanded')).toBe('true')
       expect(sectionOf('jobs').hasAttribute('data-section-collapsed')).toBe(false)
       expect(jobsBody.hidden).toBe(false)
+      expect(direction()).toBe('dsw-icon-chevron-down-outline-regular')
     })
 
     it.each([
@@ -918,7 +918,7 @@ describe('SessionPanel', () => {
     })
   })
 
-  it('omits empty activity sections in SessionPanel and renders populated ones with [attention][total] badges and weighted auto-collapse', () => {
+  it('omits empty activity sections in SessionPanel and renders populated ones with total counts and weighted auto-collapse', () => {
     const sections: readonly SessionPanelSection[] = [
       { id: 'environment', label: '环境', kind: 'slot' },
       { id: 'empty-act', label: '空活动', kind: 'activity' },
@@ -964,8 +964,6 @@ describe('SessionPanel', () => {
     expect(jobsSection.querySelectorAll('[data-activity-row]')).toHaveLength(4)
     expect(view.container.querySelector('[data-activity-fold]')).toBeNull()
 
-    // Past 10 total items, only the lowest-collapsed-weight section collapses (jobs: 3 hidden, weight 3 < team: 4 hidden, weight 4),
-    // showing at most 4 active rows (8 <= 10 visible), leaving team expanded, and retaining jobs expansion across hide/show.
     const manyItems = new Map<string, readonly SessionPanelActivityItem[]>([
       ['jobs', [
         ...Array.from({ length: 6 }, (_, i): SessionPanelActivityItem => ({
@@ -979,38 +977,23 @@ describe('SessionPanel', () => {
     view.rerender(<SessionPanel {...crowded.props} useSections={selectorOf(sections)} />)
     const jobsNow = view.container.querySelector('[data-session-panel-section="jobs"]')!
     const teamNow = view.container.querySelector('[data-session-panel-section="team"]')!
-    expect(jobsNow.querySelectorAll('[data-activity-row]')).toHaveLength(4)
-    expect(teamNow.querySelectorAll('[data-activity-row]')).toHaveLength(4)
-    expect(teamNow.querySelector('[data-activity-fold]')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '展开（后台任务）' }))
+    const title = (id: string) => view.container.querySelector(`[data-session-panel-section="${id}"] [data-section-collapse]`)!
+    expect(title('jobs').getAttribute('aria-expanded')).toBe('true')
     expect(jobsNow.querySelectorAll('[data-activity-row]')).toHaveLength(7)
+    expect(title('team').getAttribute('aria-expanded')).toBe('false')
+    expect(teamNow.querySelector('[hidden] [data-activity-row]')).not.toBeNull()
+    fireEvent.click(title('team'))
+    expect(title('team').getAttribute('aria-expanded')).toBe('true')
+    expect(teamNow.querySelectorAll('[data-activity-row]')).toHaveLength(4)
+    expect(view.container.querySelector('[data-activity-fold]')).toBeNull()
     const hidden = panelProps(true, { pinned: false, overlay: null }, vi.fn(), manyItems)
     view.rerender(<SessionPanel {...hidden.props} useSections={selectorOf(sections)} />)
     expect(view.container.querySelector('[data-session-panel-section="jobs"]')).toBeNull()
     view.rerender(<SessionPanel {...crowded.props} useSections={selectorOf(sections)} />)
-    expect(view.container.querySelector('[data-session-panel-section="jobs"]')?.querySelectorAll('[data-activity-row]')).toHaveLength(7)
-
-    // Manually expanding a fold neither pushes other sections to fold (team stayed open at 4 rows above)
-    // nor unfolds other auto-collapsed sections: with 7 jobs (manually expanded) + 7 team (14 > 10),
-    // both remain auto-collapsed so jobs shows all 7 rows with its Collapse toggle while team stays folded.
-    const heavyBoth = new Map<string, readonly SessionPanelActivityItem[]>([
-      ['jobs', manyItems.get('jobs')!],
-      ['team', Array.from({ length: 7 }, (_, i): SessionPanelActivityItem => ({ id: `th${i}`, status: 'done', text: `task ${i}` }))],
-    ])
-    view.rerender(<SessionPanel {...panelProps(true, DOCKED, vi.fn(), heavyBoth).props} useSections={selectorOf(sections)} />)
-    expect(view.container.querySelector('[data-session-panel-section="jobs"]')?.querySelectorAll('[data-activity-row]')).toHaveLength(7)
-    expect(view.container.querySelector('[data-session-panel-section="jobs"] [data-activity-fold]')).not.toBeNull()
-    expect(view.container.querySelector('[data-session-panel-section="team"]')?.querySelectorAll('[data-activity-row]')).toHaveLength(0)
-    expect(view.container.querySelector('[data-session-panel-section="team"] [data-activity-fold]')).not.toBeNull()
-    // Closing the manually opened fold collapses jobs back to 4 active rows while team stays folded.
-    fireEvent.click(screen.getByRole('button', { name: '收起（后台任务）' }))
-    expect(view.container.querySelector('[data-session-panel-section="jobs"]')?.querySelectorAll('[data-activity-row]')).toHaveLength(4)
-    expect(view.container.querySelector('[data-session-panel-section="team"]')?.querySelectorAll('[data-activity-row]')).toHaveLength(0)
-    // Collapsing jobs via its section title excludes its 7 items from the budget, so team expands (7 <= 10).
-    fireEvent.click(view.container.querySelector('[data-session-panel-section="jobs"] [data-section-collapse]')!)
-    expect(view.container.querySelector('[data-session-panel-section="team"]')?.querySelectorAll('[data-activity-row]')).toHaveLength(7)
-    expect(view.container.querySelector('[data-session-panel-section="team"] [data-activity-fold]')).toBeNull()
-    expect(view.container.querySelectorAll('[data-session-panel-section="jobs"] [data-activity-row]')).toHaveLength(7)
+    expect(title('team').getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(title('team'))
+    expect(title('team').getAttribute('aria-expanded')).toBe('false')
+    expect(title('jobs').getAttribute('aria-expanded')).toBe('true')
   })
 })
 
@@ -1349,7 +1332,6 @@ describe('ActivitySection', () => {
     const view = render(
       <ActivitySection
         activityId="demo"
-        sectionTitle="Demo"
         items={items}
         dismissOverlay={dismissOverlay}
         renderSlot={renderSlot}
@@ -1420,8 +1402,6 @@ describe('ActivitySection', () => {
     fireEvent.contextMenu(expandButton)
     expect(onContextMenu).toHaveBeenCalledTimes(2)
 
-    // Settled rows sit behind Expand when 2+ are hidden; expanding shows relative time with ago and stopped duration.
-    fireEvent.click(screen.getByRole('button', { name: '展开（Demo）' }))
     expect(view.container.querySelector('[data-activity-row="done-row"] [data-activity-time]')?.textContent).toBe('2分钟前')
     const doneAnchor = view.container.querySelector('[data-activity-row="done-row"]')!
     fireEvent.pointerEnter(doneAnchor, { pointerType: 'mouse' })
@@ -1437,7 +1417,6 @@ describe('ActivitySection', () => {
     view.rerender(
       <ActivitySection
         activityId="custom-status"
-        sectionTitle="Custom"
         items={[
           { id: 'c1', status: 'done', text: 'Custom', time: 160_000 },
           { id: 'void-run', status: 'running', text: 'Untimed task', time: null },
@@ -1474,9 +1453,7 @@ describe('ActivitySection', () => {
     const view = render(
       <ActivitySection
         activityId="with-actions"
-        sectionTitle="Actions"
         items={items}
-        fold={false}
         dismissOverlay={dismissOverlay}
         renderSlot={renderSlot}
         useContextMenu={contextMenuHook()}
@@ -1550,7 +1527,6 @@ describe('ActivitySection', () => {
     const view = render(
       <ActivitySection
         activityId="jobs"
-        sectionTitle="Jobs"
         items={[baseRow, untimedRow]}
         canHover
         dismissOverlay={vi.fn()}
@@ -1590,7 +1566,6 @@ describe('ActivitySection', () => {
     view.rerender(
       <ActivitySection
         activityId="jobs"
-        sectionTitle="Jobs"
         items={[baseRow, untimedRow]}
         canHover={false}
         dismissOverlay={vi.fn()}
@@ -1703,7 +1678,6 @@ describe('ActivitySection', () => {
     view.rerender(
       <ActivitySection
         activityId="jobs"
-        sectionTitle="Jobs"
         items={[{ ...baseRow, status: 'canceled' }, untimedRow]}
         dismissOverlay={vi.fn()}
         renderSlot={renderSlot}
@@ -1715,7 +1689,6 @@ describe('ActivitySection', () => {
     view.rerender(
       <ActivitySection
         activityId="jobs"
-        sectionTitle="Jobs"
         items={[baseRow, untimedRow]}
         dismissOverlay={vi.fn()}
         renderSlot={renderSlot}
@@ -1733,7 +1706,6 @@ describe('ActivitySection', () => {
     view.rerender(
       <ActivitySection
         activityId="jobs"
-        sectionTitle="Jobs"
         items={[{ ...baseRow, status: 'canceled' }, untimedRow]}
         dismissOverlay={vi.fn()}
         renderSlot={renderSlot}
@@ -1762,180 +1734,21 @@ describe('ActivitySection', () => {
       { id: 'bottom', items: Array.from({ length: 4 }, (_, i) => mk(`d${i}`, 'done')) },
     ])]).toEqual([])
 
-    // Item weights default to 1 when unspecified and are used verbatim with no active-item adjustment.
-    // top: 6 running (weight 0.1 each) => 2 collapsible items (shows 4), total collapsed weight 0.2.
-    // mid: 3 done (weight 0.2 each) => 3 collapsible items, total collapsed weight 0.6.
-    // bottom: 2 done (weight 0, weight 0.5) => 2 collapsible items, total collapsed weight 0.5.
-    // Total = 11 > 10. top collapses first (weight 0.2, hides 2 -> visible 9 <= 10) and loop stops.
     expect([...selectAutoCollapsedSections([
       { id: 'top', items: Array.from({ length: 6 }, (_, i) => mk(`tr${i}`, 'running', 0.1)) },
       { id: 'mid', items: Array.from({ length: 3 }, (_, i) => mk(`md${i}`, 'done', 0.2)) },
       { id: 'bottom', items: [mk('bd0', 'done', 0), mk('bd1', 'done', 0.5)] },
-    ])]).toEqual(['top'])
-
-    // Tie on collapsed weight: lower section in the panel (larger index) collapses first.
-    // top: 6 active (2 hidden, default weight 2); bottom: 5 active + 1 done (2 hidden, default weight 2). Total = 12 > 10.
-    // Collapsing bottom hides 2 -> visible = 10 <= 10, so only bottom collapses.
-    expect([...selectAutoCollapsedSections([
-      { id: 'top', items: Array.from({ length: 6 }, (_, i) => mk(`tr${i}`, 'running')) },
-      { id: 'bottom', items: [...Array.from({ length: 5 }, (_, i) => mk(`br${i}`, 'waiting')), mk('bd0', 'done')] },
     ])]).toEqual(['bottom'])
 
-    // Tie when collapsing both is needed: bottom collapses first, then top.
     expect([...selectAutoCollapsedSections([
-      { id: 'top', items: Array.from({ length: 6 }, (_, i) => mk(`tr${i}`, 'running')) },
-      { id: 'mid', items: Array.from({ length: 3 }, (_, i) => mk(`mr${i}`, 'running')) },
-      { id: 'bottom', items: [...Array.from({ length: 4 }, (_, i) => mk(`br${i}`, 'attention')), mk('bd0', 'done'), mk('bd1', 'done')] },
-    ])]).toEqual(['bottom', 'top'])
-
-    // Sections that would hide fewer than 2 items (<= 5 active with 0 settled, or <= 4 active with 1 settled) are ineligible.
+      { id: 'top', items: Array.from({ length: 6 }, (_, i) => mk(`t${i}`, 'done')) },
+      { id: 'bottom', items: Array.from({ length: 6 }, (_, i) => mk(`b${i}`, 'done')) },
+    ])]).toEqual(['bottom'])
     expect([...selectAutoCollapsedSections([
       { id: 'a', items: Array.from({ length: 5 }, (_, i) => mk(`a${i}`, 'running')) },
       { id: 'b', items: [...Array.from({ length: 4 }, (_, i) => mk(`b${i}`, 'running')), mk('bd', 'done')] },
       { id: 'c', items: [mk('c0', 'running'), mk('cd', 'done')] },
     ])]).toEqual([])
-  })
-
-  it('keeps the >5 active threshold, folds to at most 4 active rows when >= 2 rows hide, and expands everything when fold is false', () => {
-    // Up to 5 active rows with 0 settled rows do not fold (only 1 row past 4, keeping the >5 active threshold).
-    const fiveOngoing = Array.from({ length: 5 }, (_, i): SessionPanelActivityItem => ({ id: `f-r${i}`, status: 'running', text: `Run ${i}`, time: i }))
-    const fiveView = render(
-      <ActivitySection
-        activityId="jobs"
-        sectionTitle="后台任务"
-        items={fiveOngoing}
-        dismissOverlay={vi.fn()}
-        renderSlot={renderSlot}
-        useContextMenu={contextMenuHook()}
-        t={t}
-      />,
-    )
-    expect(fiveView.container.querySelectorAll('[data-activity-row]')).toHaveLength(5)
-    expect(fiveView.container.querySelector('[data-activity-fold]')).toBeNull()
-    fiveView.unmount()
-
-    // 6 active rows fold to 4 active rows (2 hidden) + compact toggle outside the list with a leading fold chevron (not a row).
-    const sixOngoing = Array.from({ length: 6 }, (_, i): SessionPanelActivityItem => ({ id: `s-r${i}`, status: 'running', text: `Run ${i}`, time: i }))
-    const sixView = render(
-      <ActivitySection
-        activityId="jobs"
-        sectionTitle="后台任务"
-        items={sixOngoing}
-        dismissOverlay={vi.fn()}
-        renderSlot={renderSlot}
-        useContextMenu={contextMenuHook()}
-        t={t}
-      />,
-    )
-    expect(sixView.container.querySelectorAll('[data-activity-row]')).toHaveLength(4)
-    const sixFold = sixView.container.querySelector('[data-activity-fold]')!
-    expect(sixFold).not.toBeNull()
-    expect(sixFold.closest('ul')).toBeNull()
-    expect(sixFold.querySelector('svg')).not.toBeNull()
-    expect(sixView.container.querySelector('[data-session-panel-row="fold"]')).toBeNull()
-    fireEvent.click(sixFold)
-    expect(sixView.container.querySelectorAll('[data-activity-row]')).toHaveLength(6)
-    sixView.unmount()
-
-    // A single settled row does not fold (avoids replacing 1 row with 1 toggle).
-    const singleSettled = render(
-      <ActivitySection
-        activityId="jobs"
-        sectionTitle="后台任务"
-        items={[{ id: 'd0', status: 'done', text: 'Done 0', time: 1 }]}
-        dismissOverlay={vi.fn()}
-        renderSlot={renderSlot}
-        useContextMenu={contextMenuHook()}
-        t={t}
-      />,
-    )
-    expect(singleSettled.container.querySelectorAll('[data-activity-row]')).toHaveLength(1)
-    expect(singleSettled.container.querySelector('[data-activity-fold]')).toBeNull()
-    singleSettled.unmount()
-
-    // Settled-only section with 2+ items shows 0 rows (no empty list) + "Expand" toggle until expanded.
-    const settled = Array.from({ length: 7 }, (_, i): SessionPanelActivityItem => ({ id: `d${i}`, status: 'done', text: `Done ${i}`, time: i }))
-    const settledOnly = render(
-      <ActivitySection
-        activityId="jobs"
-        sectionTitle="后台任务"
-        items={settled}
-        dismissOverlay={vi.fn()}
-        renderSlot={renderSlot}
-        useContextMenu={contextMenuHook()}
-        t={t}
-      />,
-    )
-    expect(settledOnly.container.querySelectorAll('[data-activity-row]')).toHaveLength(0)
-    expect(settledOnly.container.querySelector('ul')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '展开（后台任务）' }))
-    expect(settledOnly.container.querySelectorAll('[data-activity-row]')).toHaveLength(7)
-    expect(screen.getByRole('button', { name: '收起（后台任务）' }).getAttribute('aria-expanded')).toBe('true')
-    settledOnly.unmount()
-
-    // Mixed section (7 active + 7 settled): shows first 4 active + "Expand"; expanding shows remaining active then settled.
-    const ongoing = Array.from({ length: 7 }, (_, i): SessionPanelActivityItem => ({ id: `r${i}`, status: 'running', text: `Run ${i}`, time: i }))
-    const view = render(
-      <ActivitySection
-        activityId="jobs"
-        sectionTitle="后台任务"
-        items={[...ongoing, ...settled]}
-        dismissOverlay={vi.fn()}
-        renderSlot={renderSlot}
-        useContextMenu={contextMenuHook()}
-        t={t}
-      />,
-    )
-    expect(view.container.querySelectorAll('[data-activity-row]')).toHaveLength(4)
-    fireEvent.click(screen.getByRole('button', { name: '展开（后台任务）' }))
-    const rows = [...view.container.querySelectorAll('[data-activity-row]')]
-    expect(rows).toHaveLength(14)
-    expect(rows.slice(0, 7).every(r => r.getAttribute('data-activity-status') === 'running')).toBe(true)
-    expect(rows.slice(7).every(r => r.getAttribute('data-activity-status') === 'done')).toBe(true)
-
-    // With fold={false}, all rows render expanded and no fold control appears.
-    view.rerender(
-      <ActivitySection
-        activityId="jobs"
-        sectionTitle="后台任务"
-        items={[...ongoing, ...settled]}
-        fold={false}
-        dismissOverlay={vi.fn()}
-        renderSlot={renderSlot}
-        useContextMenu={contextMenuHook()}
-        t={t}
-      />,
-    )
-    expect(view.container.querySelectorAll('[data-activity-row]')).toHaveLength(14)
-    expect(view.container.querySelector('[data-activity-fold]')).toBeNull()
-  })
-
-  it('retains fold expansion across remounts when lifted expanded state is supplied', () => {
-    const ongoing = Array.from({ length: 7 }, (_, i): SessionPanelActivityItem => ({ id: `r${i}`, status: 'running', text: `Run ${i}` }))
-    const settled = Array.from({ length: 7 }, (_, i): SessionPanelActivityItem => ({ id: `d${i}`, status: 'done', text: `Done ${i}` }))
-    let lifted = false
-    const renderControlled = () => (
-      <ActivitySection
-        activityId="jobs"
-        sectionTitle="后台任务"
-        items={[...ongoing, ...settled]}
-        dismissOverlay={vi.fn()}
-        expanded={lifted}
-        onExpandedChange={(_id, next) => { lifted = next }}
-        renderSlot={renderSlot}
-        useContextMenu={contextMenuHook()}
-        t={t}
-      />
-    )
-    const first = render(renderControlled())
-    expect(first.container.querySelectorAll('[data-activity-row]')).toHaveLength(4)
-    fireEvent.click(screen.getByRole('button', { name: '展开（后台任务）' }))
-    expect(lifted).toBe(true)
-    first.unmount()
-
-    const reopened = render(renderControlled())
-    expect(reopened.container.querySelectorAll('[data-activity-row]')).toHaveLength(14)
-    expect(screen.getByRole('button', { name: '收起（后台任务）' }).getAttribute('aria-expanded')).toBe('true')
   })
 
   it('renders a custom item icon when provided, falls back to ActivityStatusIcon when omitted, and omits duplicate hover status time', () => {
@@ -1944,7 +1757,6 @@ describe('ActivitySection', () => {
     const view = render(
       <ActivitySection
         activityId="apps"
-        sectionTitle="自动电脑操作"
         items={[
           {
             id: 'a1',

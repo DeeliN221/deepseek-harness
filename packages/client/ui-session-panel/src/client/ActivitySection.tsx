@@ -1,10 +1,7 @@
 /**
  * Standard Session panel renderer for `sessionPanelActivities` sections: displays
  * active work (`attention` → `running` → `waiting`) followed by settled work
- * (`done`, `failed`, `canceled`, `inactive`) in one unified list. When folding
- * is active and hiding rows past up to four active items hides at least two
- * rows (preserving the `> 5` active threshold while avoiding one-row folds),
- * shows up to four active rows and holds the rest behind a compact fold toggle.
+ * newest first.
  * Computes elapsed/relative times automatically from numeric `time` timestamps
  * (or renders literal string labels directly), owns
  * the hover-revealed two-press stop confirmation, and dispatches custom status
@@ -13,7 +10,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import {
-  HoverCard, HoverCardGroup, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
+  HoverCard, HoverCardGroup, IconChevronDownOutlineRegular,
   IconRightUpOutlineRegular, IconStopFillRegular, relativeTime, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ContextMenuBindings } from '@deepseek-ai/dsh-client-ui-context-menu/client'
@@ -24,12 +21,6 @@ import type { NS, SessionPanelKey } from './locales.ts'
 import { PanelDetails, type PanelDetailsRenderProps } from './PanelDetails.tsx'
 import type { PanelDetailsFact, SessionPanelProps } from './slots.ts'
 import css from './ActivitySection.module.css'
-
-/** Active rows shown when a section folds (at most four so a >5-active fold hides at least two rows). */
-const FOLD_LIMIT = 4
-
-/** Minimum hidden rows required to fold a section, avoiding one-row folds where the toggle replaces one item. */
-const MIN_FOLD_HIDDEN = 2
 
 /** How long an armed stop waits on non-hover/touch screens before disarming. */
 const STOP_ARM_TOUCH_MS = 4_000
@@ -127,14 +118,8 @@ function effectiveItemWeight(item: SessionPanelActivityItem): number {
 }
 
 /**
- * Choose which activity sections auto-collapse when total activity items across
- * the budgeted panel sections exceed `maxVisible` (default `10`). A section is
- * eligible when folding past up to four active rows hides at least two items
- * (keeping the `> 5` active threshold for active-only sections while avoiding
- * one-row folds). Eligible sections collapse in ascending order of total
- * effective weight of their collapsed items — breaking ties by collapsing
- * sections lower in the panel (larger index) first — until visible items reach
- * `<= maxVisible` or no eligible sections remain.
+ * Keep sections with active work open. Collapse settled sections with the
+ * lowest total weight first, starting at the bottom for equal weights.
  * @param sections - budgeted activity sections in top-to-bottom panel display order.
  * @param maxVisible - visible item budget before auto-collapsing (defaults to `10`).
  * @returns ids of the sections that should auto-collapse.
@@ -148,17 +133,9 @@ export function selectAutoCollapsedSections(
   for (let index = 0; index < sections.length; index += 1) {
     const section = sections[index] as { readonly id: string; readonly items: readonly SessionPanelActivityItem[] }
     visible += section.items.length
-    const { ongoing, settled } = groupActivityItems(section.items)
-    const defaultShown = Math.min(ongoing.length, FOLD_LIMIT)
-    const hiddenCount = section.items.length - defaultShown
-    if (hiddenCount < MIN_FOLD_HIDDEN) continue
-    let weight = 0
-    for (let i = defaultShown; i < ongoing.length; i += 1) {
-      weight += effectiveItemWeight(ongoing[i] as SessionPanelActivityItem)
-    }
-    for (const item of settled) {
-      weight += effectiveItemWeight(item)
-    }
+    if (section.items.some(item => isActiveStatus(item.status))) continue
+    const hiddenCount = section.items.length
+    const weight = section.items.reduce((total, item) => total + effectiveItemWeight(item), 0)
     candidates.push({ id: section.id, index, weight, hidden: hiddenCount })
   }
   const collapsed = new Set<string>()
@@ -491,23 +468,12 @@ function ActivityItemRow({
 export interface ActivitySectionProps {
   /** Activity id, also keying the item status, details, content, and actions slots. */
   readonly activityId: string
-  /** Localized section title, used in accessible fold labels. */
-  readonly sectionTitle: string
   /** Non-empty activity item list reported by the activity for this Session. */
   readonly items: readonly SessionPanelActivityItem[]
   /** Close the panel overlay after an item click navigates elsewhere. */
   readonly dismissOverlay: () => void
   /** Whether the primary pointing device supports hover; defaults to `true`. */
   readonly canHover?: boolean | undefined
-  /**
-   * Whether folding past up to four active rows is enabled; defaults to `true`.
-   * `SessionPanel` sets this from {@link selectAutoCollapsedSections}.
-   */
-  readonly fold?: boolean | undefined
-  /** Optional lifted expanded state retained across panel hide/show cycles. */
-  readonly expanded?: boolean | undefined
-  /** Called with the activity id and next expanded state when the user toggles the fold control. */
-  readonly onExpandedChange?: ((activityId: string, expanded: boolean) => void) | undefined
   /** Slot renderer from `SessionPanel`. */
   readonly renderSlot: SessionPanelProps['renderSlot']
   /** Global context-menu trigger bindings for items with a `contextMenu` target. */
@@ -519,36 +485,21 @@ export interface ActivitySectionProps {
 /**
  * Render one activity section as a single ordered list (active items
  * `attention` → `running` → `waiting`, followed by settled items newest-first).
- * When `fold` is true and hiding rows past up to four active items hides at
- * least two items, shows up to four active items plus a clickable toggle
- * revealing the remaining active items and all settled items.
- * @param props - activity identity, items, overlay callback, fold controls, slot renderer, context-menu hook, and copy.
+ * @param props - activity items, row actions, slots, and localized copy.
  * @returns the activity section list.
  */
 export function ActivitySection({
-  activityId, sectionTitle, items, dismissOverlay, canHover = true, fold = true, expanded, onExpandedChange,
+  activityId, items, dismissOverlay, canHover = true,
   renderSlot, useContextMenu, t,
 }: ActivitySectionProps): ReactNode {
   const { getTriggerProps } = useContextMenu()
   const [expandedId, setExpandedId] = useState<string | undefined>(undefined)
-  const [localExpanded, setLocalExpanded] = useState(false)
   const stopSeqRef = useRef(0)
   const [stopState, setStopState] = useState<StopControllerState>(() => ({ stopping: new Map() }))
   const [now, setNow] = useState(() => Date.now())
 
-  const isExpanded = expanded ?? localExpanded
-  const toggleFold = useCallback((): void => {
-    const next = !isExpanded
-    if (onExpandedChange !== undefined) onExpandedChange(activityId, next)
-    else setLocalExpanded(next)
-  }, [activityId, isExpanded, onExpandedChange])
-
   const { ongoing, settled } = useMemo(() => groupActivityItems(items), [items])
-  const ordered = useMemo(() => [...ongoing, ...settled], [ongoing, settled])
-  const defaultShown = Math.min(ongoing.length, FOLD_LIMIT)
-  const hiddenCount = ordered.length - defaultShown
-  const foldable = fold && hiddenCount >= MIN_FOLD_HIDDEN
-  const shown = foldable && !isExpanded ? ordered.slice(0, defaultShown) : ordered
+  const shown = useMemo(() => [...ongoing, ...settled], [ongoing, settled])
 
   const hasLiveTimer = shown.some(item => item.status === 'running' && typeof item.time === 'number')
   const hasRelativeTimer = !hasLiveTimer && shown.some(item => hasStoppedTime(item.status) && typeof item.time === 'number')
@@ -669,8 +620,6 @@ export function ActivitySection({
     )
   }
 
-  const foldLabel = isExpanded ? t('activity.fold.less') : t('activity.fold.more')
-
   return (
     <div data-session-panel-activities={activityId}>
       <HoverCardGroup>
@@ -680,23 +629,6 @@ export function ActivitySection({
           </ul>
         )}
       </HoverCardGroup>
-      {foldable && (
-        <div className={css.foldRow}>
-          <button
-            type="button"
-            className={css.foldButton}
-            data-activity-fold=""
-            aria-expanded={isExpanded}
-            aria-label={t('activity.fold.name', { label: foldLabel, section: sectionTitle })}
-            onClick={toggleFold}
-          >
-            <span className={css.foldIcon} aria-hidden="true">
-              {isExpanded ? <IconChevronUpOutlineRegular size={14} /> : <IconChevronDownOutlineRegular size={14} />}
-            </span>
-            <span>{foldLabel}</span>
-          </button>
-        </div>
-      )}
     </div>
   )
 }

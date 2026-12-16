@@ -1082,13 +1082,13 @@ describe('web e2e: persisted subagent conversation and human continuation', () =
     await page.keyboard.press('Escape')
   })
 
-  it('holds back the subagents past five behind the fold control and keeps the choice while the panel is hidden', async () => {
+  it('opens all settled subagents from the title and keeps that choice while hidden', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-subagent-fold'))
     const parent = scaffold.ctx.agents.get(parentId)
     if (parent === undefined) throw new Error('fold fixture requires the live parent')
     await page.getByRole('tree', { name: 'Sessions' })
       .getByRole('treeitem', { name: /Ask a research subagent to/ }).click()
-    // Eight catalog-only members (+ 3 existing = 11 total, > 10 fold threshold), all settled so all 11 fold behind Show 11 more.
+    // Eight catalog members bring the settled count to eleven.
     const createdAfter = Date.now() + 60_000
     for (let index = 0; index < 8; index++) {
       parent.session.append('subagent/catalog', {
@@ -1101,28 +1101,25 @@ describe('web e2e: persisted subagent conversation and human continuation', () =
     }
     const section = await showSubagentsSection(page)
     const rows = section.locator('[data-activity-row]')
-    const fold = section.locator('[data-activity-fold]')
+    const title = section.locator('[data-section-collapse]')
+    expect(await section.locator('[data-activity-fold]').count()).toBe(0)
     const labels = async (): Promise<string[]> => (await rows.locator('[data-activity-text]').allTextContents())
       .map(label => /^fold member \d/.exec(label)?.[0] ?? 'earlier')
-    // Zero active members and 11 settled (> 10 total): all 11 sit behind Expand.
-    await expect.poll(() => fold.textContent(), { timeout: 15_000 }).toBe('Expand')
-    expect(await rows.count()).toBe(0)
-    expect(await section.locator('ul [data-activity-fold]').count()).toBe(0)
-    expect(await fold.locator('svg').count()).toBe(1)
-    await section.getByRole('button', { name: 'Expand (Subagents)', exact: true }).click()
+    await expect.poll(() => title.getAttribute('aria-expanded'), { timeout: 15_000 }).toBe('false')
+    expect(await rows.filter({ visible: true }).count()).toBe(0)
+    await title.click()
     await expect.poll(labels).toEqual([
       'fold member 7', 'fold member 6', 'fold member 5', 'fold member 4', 'fold member 3', 'fold member 2', 'fold member 1', 'fold member 0',
       'earlier', 'earlier', 'earlier',
     ])
-    const less = section.getByRole('button', { name: 'Collapse (Subagents)', exact: true })
-    expect([await less.textContent(), await less.getAttribute('aria-expanded')]).toEqual(['Collapse', 'true'])
+    expect(await title.getAttribute('aria-expanded')).toBe('true')
     // The choice is the Session's: it holds while the panel is hidden.
     await dismissSessionPanel(page)
     await showSubagentsSection(page)
-    await expect.poll(() => rows.count()).toBe(11)
-    await less.click()
-    await expect.poll(() => rows.count()).toBe(0)
-    expect(await fold.textContent()).toBe('Expand')
+    await expect.poll(() => rows.filter({ visible: true }).count()).toBe(11)
+    await title.click()
+    expect(await title.getAttribute('aria-expanded')).toBe('false')
+    expect(await rows.filter({ visible: true }).count()).toBe(0)
     expect(tripwire.pageErrors).toEqual([])
     await dismissSessionPanel(page)
   })

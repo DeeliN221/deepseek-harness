@@ -228,7 +228,6 @@
   min-height: 24px;
   padding: 0 6px;
   border-radius: var(--dsw-radius-sm);
-  --section-fold-opacity: 0;
 }
 
 .titleHeading {
@@ -268,7 +267,6 @@
 .head:has(> .titleHeading > .headToggle:focus-visible) {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
-  --section-fold-opacity: 1;
 }
 
 .headFoldIcon {
@@ -279,12 +277,7 @@
   width: 16px;
   height: 16px;
   color: var(--dsw-alias-label-tertiary);
-  opacity: var(--section-fold-opacity);
   pointer-events: none;
-}
-
-.section[data-section-collapsed] > .head > .headFoldIcon {
-  opacity: 1;
 }
 
 /* Compact total count badge beside an activity section title. */
@@ -422,10 +415,6 @@
 
   .grip:hover {
     color: var(--dsw-alias-label-primary);
-  }
-
-  .head:hover:not(:has(> .grip:hover)):not(:has(> .actions :where(button, a, [role='button']):hover)) {
-    --section-fold-opacity: 1;
   }
 }
 

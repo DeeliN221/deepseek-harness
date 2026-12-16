@@ -18,7 +18,7 @@ import css from './SessionPanel.module.css'
 
 const EMPTY_ITEMS: readonly SessionPanelActivityItem[] = []
 
-/** Maximum total items across all activity sections before sections fold past five active rows. */
+/** Maximum total items across all activity sections before settled sections collapse. */
 const ACTIVITY_PANEL_FOLD_THRESHOLD = 10
 
 /**
@@ -243,19 +243,10 @@ export function SessionPanel({
   const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const canHover = useMediaQuery('(hover: hover)')
   const panel = useRef<HTMLElement>(null)
-  const [expandedSections, setExpandedSections] = useState<Readonly<Record<string, boolean>>>({})
-  const setSectionExpanded = useCallback((id: string, next: boolean): void => {
-    setExpandedSections(current => ({ ...current, [id]: next }))
-  }, [])
-  const [collapsedSections, setCollapsedSections] = useState<Readonly<Record<string, boolean>>>({})
-  const toggleSectionCollapsed = useCallback((id: string): void => {
-    setCollapsedSections(current => ({ ...current, [id]: current[id] !== true }))
-  }, [])
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({})
   const activityEntries: { readonly id: string; readonly items: readonly SessionPanelActivityItem[] }[] = []
   for (const section of sections) {
     if (section.kind !== 'activity') continue
-    // Sections collapsed to title-only do not count toward the 10-item budget; manually expanding a fold does not alter the budget.
-    if (collapsedSections[section.id] === true) continue
     const items = itemsByActivity?.get(section.id) ?? EMPTY_ITEMS
     if (items.length > 0) activityEntries.push({ id: section.id, items })
   }
@@ -301,7 +292,7 @@ export function SessionPanel({
             const titleId = `${panelElementId(sessionId)}-${section.id}`
             const items = section.kind === 'activity' ? (itemsByActivity?.get(section.id) ?? EMPTY_ITEMS) : EMPTY_ITEMS
             if (section.kind === 'activity' && items.length === 0) return null
-            const sectionCollapsed = collapsedSections[section.id] === true
+            const sectionCollapsed = collapsedSections[section.id] ?? autoCollapsed.has(section.id)
             return (
               <section
                 key={section.id}
@@ -320,7 +311,7 @@ export function SessionPanel({
                       className={css.headToggle}
                       data-section-collapse=""
                       aria-expanded={!sectionCollapsed}
-                      onClick={() => { toggleSectionCollapsed(section.id) }}
+                      onClick={() => setCollapsedSections(current => ({ ...current, [section.id]: !sectionCollapsed }))}
                     >
                       <span className={css.title}>{section.label}</span>
                     </button>
@@ -352,13 +343,9 @@ export function SessionPanel({
                     ? (
                       <ActivitySection
                         activityId={section.id}
-                        sectionTitle={section.label}
                         items={items}
                         dismissOverlay={owner.dismissOverlay}
                         canHover={canHover}
-                        fold={autoCollapsed.has(section.id)}
-                        expanded={expandedSections[section.id] ?? false}
-                        onExpandedChange={setSectionExpanded}
                         renderSlot={renderSlot}
                         useContextMenu={useContextMenu}
                         t={t}
