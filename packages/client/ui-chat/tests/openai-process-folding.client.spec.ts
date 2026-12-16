@@ -310,6 +310,26 @@ describe('OpenAI Turn process folding projection', () => {
     expect(turnProcessAlwaysOpen(turnProcessNode(snap, 3))).toBe(true)
   })
 
+  it('keeps one fold control when an older page starts inside a long Turn', () => {
+    const assembler = createAssembler([
+      at(1, 'turn/start', { turn: 1 }), userEvent(2, 'question'),
+      ...Array.from({ length: 1030 }, (_, index) => assistantEvent(index + 3, 1, index + 1, [
+        { type: 'text', text: `reply ${index}` },
+      ])),
+      at(1033, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ])
+    for (const pending of [true, true, false]) {
+      const snapshot = chatSnapshot(assembler)
+      expect(assembler.windowPending()).toBe(pending)
+      expect(snapshot.nodes.values().filter(node => node.kind === 'turn-process')).toHaveLength(1)
+      expect(turnProcessNode(snapshot, 1)?.data.answerAnchorSeq).toBe(1032)
+      if (pending) {
+        expect(assembler.expandOlder()).toBe(true)
+        assembler.flush()
+      }
+    }
+  })
+
   it('preserves answer boundary and folding across partial window and prepend replay', () => {
     const tail: SessionEventLikeEntry[] = [
       at(8, 'step/start', { turn: 1, step: 2 }),

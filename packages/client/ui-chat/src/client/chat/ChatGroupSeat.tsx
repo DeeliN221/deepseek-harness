@@ -141,11 +141,25 @@ export const ChatGroupSeat = memo(function ChatGroupSeat({
 }: ChatGroupSeatProps) {
   const members = useChatGroup(groupKey, group => group?.members)
   const visibleMembers = members?.filter(member => visibleNodeKeys === undefined || visibleNodeKeys.has(member.key)) ?? []
+  const disclosure = useDisclosure()
+  const first = visibleMembers[0]
+  if (first === undefined) return null
+  return <VisibleGroup {...props} groupKey={groupKey} useChatGroup={useChatGroup}
+    useGroupHeaderAction={useGroupHeaderAction} firstKey={first.key} visibleMembers={visibleMembers} disclosure={disclosure} />
+})
+
+// Keep the reader's choice in the seat, but bind visibility and scrolling when the elements mount.
+function VisibleGroup({
+  groupKey, useChatGroup, useGroupHeaderAction, firstKey, visibleMembers, disclosure, ...props
+}: Omit<ChatGroupSeatProps, 'visibleNodeKeys'> & {
+  readonly firstKey: NodeReference['key']
+  readonly visibleMembers: readonly NodeReference[]
+  readonly disclosure: ReturnType<typeof useDisclosure>
+}) {
   const turn = useChatGroup(groupKey, group => group?.data.turn)
   const closed = useChatGroup(groupKey, group => group?.data.closed)
   const foldCompleted = props.usePresentation(policy => policy.foldCompletedTurns)
-  const { expanded: open, setExpanded: setOpen } = useDisclosure()
-  const firstKey = visibleMembers[0]?.key ?? ''
+  const { expanded: open, setExpanded: setOpen } = disclosure
   const bottom = props.useChatNodeBottom(firstKey)
   const deferCollapse = bottom === true && props.deferCollapse
   const presentation = props.useChatNodeProcess(firstKey)
@@ -199,7 +213,6 @@ export const ChatGroupSeat = memo(function ChatGroupSeat({
   const shownCap = !grouped ? false : open ? true : undefined
   const [closingCap, setClosingCap] = useState(shownCap ?? true)
   if (shownCap !== undefined && shownCap !== closingCap) setClosingCap(shownCap)
-  if (members === undefined || visibleMembers.length === 0) return null
   const capped = grouped && (!deferCompletedTurns || (shownCap ?? closingCap))
   const classes = [css.body, !capped ? css.expandedBody : '',
     capped && edges.canScrollUp ? css.fadeTop : '', capped && edges.canScrollDown ? css.fadeBottom : '']
@@ -221,4 +234,4 @@ export const ChatGroupSeat = memo(function ChatGroupSeat({
       </div>
     </div>
   )
-})
+}

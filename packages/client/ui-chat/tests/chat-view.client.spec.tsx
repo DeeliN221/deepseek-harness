@@ -1678,6 +1678,55 @@ describe('ChatView', () => {
     expect(document.activeElement).not.toBe(document.body)
   })
 
+  it('keeps process details collapsed when earlier groups enter the render window', () => {
+    const groups = new ConversationGroupStore<ProcessGroupData>()
+    const chat = installGroupedSnapshot(new ChatSnapshotBuilder(), new ProcessState(), groups, chatSnapshotFixture({
+      nodes: [
+        userInTurn(1, 'old question', 1), reasoningAssistant(2, 'old analysis', 1, 1),
+        assistant(3, 'old answer', 1, 2),
+        ...Array.from({ length: 240 }, (_, i) => userInTurn(i + 5, `later ${i}`, 2)),
+      ],
+      turnTimings: new Map([[1, { startTime: 0 }], [2, { startTime: 5_000 }]]),
+      turnEnds: new Map([[1, 4]]),
+    }))
+    const h = makeHarness({ chat })
+    h.setGrouped(groups)
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.queryByText('old question')).toBeNull()
+    fireEvent.click(view.getByText('加载更早'))
+    expect(view.getByText('old question').closest('[hidden]')).toBeNull()
+    const group = view.container.querySelector<HTMLElement>('[data-chat-group-key]')!
+    expect(group.getAttribute('hidden')).toBe('until-found')
+    fireEvent.click(view.container.querySelector('[data-turn-process="1"]')!)
+    expect(group.hasAttribute('hidden')).toBe(false)
+    const body = group.querySelector<HTMLElement>('[data-step-process-body]')!
+    expect(body.getAttribute('hidden')).toBe('until-found')
+    fireEvent.click(group.querySelector('[data-process-activity]')!)
+    expect(body.hasAttribute('hidden')).toBe(false)
+  })
+
+  it('shows newly admitted local history on the click that expands the conversation window', () => {
+    const nodes = Array.from({ length: 260 }, (_, i) => userInTurn(i + 1, `prompt ${i}`, 1))
+    const h = makeHarness({ nodes: nodes.slice(2) })
+    const historyWindow = {
+      revision: 0, pending: true,
+      expandOlder: () => {
+        h.set({ nodes })
+        h.setConversation({ ...EMPTY_CONVERSATION_SNAPSHOT, historyWindow: { ...historyWindow, revision: 1, pending: false } })
+        return true
+      },
+      revealThrough: vi.fn(() => false),
+    }
+    h.setConversation({ ...EMPTY_CONVERSATION_SNAPSHOT, historyWindow })
+    const view = render(<h.ChatView {...h.props} />)
+    fireEvent.click(view.getByText('加载更早'))
+    expect(view.queryByText('prompt 2')).not.toBeNull()
+    expect(view.queryByText('prompt 0')).toBeNull()
+    fireEvent.click(view.getByText('加载更早'))
+    expect(view.queryByText('prompt 0')).not.toBeNull()
+    expect(h.loadOlder).not.toHaveBeenCalled()
+  })
+
   it('renders a bounded tail and reveals locally loaded history before requesting another page', async () => {
     const nodes: ConversationNode[] = []
     const turnEnds = new Map<number, number>()

@@ -375,22 +375,19 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
   }
 
   private admitOlder(previousFloor: number, nextFloor: number | undefined): void {
-    const wasCompleted = this.windowCompleted
+    const previousTurn = this.turnFloor
     this.windowWasPaged = true
     this.setWindowFloor(nextFloor)
     this.windowCompleted = nextFloor === undefined
     for (const context of this.contexts.values()) {
-      const seq = this.contextSeq(context)
-      if (seq === undefined) continue
-      const wasVisible = wasCompleted || seq >= previousFloor
-      const isVisible = nextFloor === undefined || seq >= nextFloor
-      if (!wasVisible && isVisible) this.markDirty(context)
+      if (!this.inWindow(context, previousFloor, previousTurn) && this.inWindow(context)) this.markDirty(context)
     }
   }
 
-  private inWindow(context: InternalContext): boolean {
-    const floor = this.windowSeqFloor
+  private inWindow(context: InternalContext, floor = this.windowSeqFloor, turn = this.turnFloor): boolean {
     if (floor === undefined) return true
+    // A page can start midway through a Turn. Its Turn-wide rows still govern the visible Steps.
+    if (turn !== undefined && context.locationData.turn?.turn === turn) return true
     const location = this.contextLocation(context)
     if (location === undefined || location.kind === 'session' || location.kind === 'unresolved') return true
     const seq = this.contextSeq(context)

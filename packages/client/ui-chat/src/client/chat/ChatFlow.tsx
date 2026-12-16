@@ -48,7 +48,7 @@ export const ChatFlow = memo(function ChatFlow({
       // Turn process controls sit outside the ordered Chat node list, but remain structural rows
       // for any Turn represented in the bounded projection.
       return node?.kind === 'turn-process'
-        && location?.kind === 'turn'
+        && (location?.kind === 'turn' || location?.kind === 'step')
         && visibleTurns.has(location.turn.turn)
     })
   }

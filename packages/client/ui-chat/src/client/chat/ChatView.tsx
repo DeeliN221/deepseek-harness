@@ -96,12 +96,13 @@ export function ChatView({
   const historyPageResult = useSession(snapshot => snapshot.historyPageResult)
   const historyPageResults = useSession(snapshot => snapshot.historyPageResults)
   const currentHistoryPage = useSession(snapshot => snapshot.historyPageId)
-  const pendingRemoteAnchor = useRef<{
+  const pendingHistoryAnchor = useRef<{
     readonly sessionId: string
     readonly key: string
     /** Window head index when the click captured the anchor: the base for rows inserted above. */
     readonly index?: number
     readonly pageId?: number
+    readonly localRevision?: number
   } | null>(null)
   const entries = useMemo<readonly RenderEntry[]>(() => groupedEntries
     ?? order.map(key => ({ kind: 'node', key: key as NodeKey })), [groupedEntries, order])
@@ -118,7 +119,7 @@ export function ChatView({
       localReader.current = { sessionId, position }
       chatScroll.save(position)
       const page = readHistoryPageState?.()
-      if (position !== null && pendingRemoteAnchor.current === null && page?.result === 'pending') {
+      if (position !== null && pendingHistoryAnchor.current === null && page?.result === 'pending') {
         observedSharedPage.current = { sessionId, pageId: undefined }
         retrySharedPage(value => value + 1)
       }
@@ -126,7 +127,7 @@ export function ChatView({
   }), [chatScroll, readHistoryPageState, sessionId])
   const readerAtRender = localReader.current
   const observedAtRender = observedSharedPage.current
-  const pendingAtRender = pendingRemoteAnchor.current
+  const pendingAtRender = pendingHistoryAnchor.current
   const readerForRender = readerAtRender.sessionId === sessionId
     ? readerAtRender : { sessionId, position: savedPosition }
   let observedForRender = observedAtRender.sessionId === sessionId
@@ -152,13 +153,13 @@ export function ChatView({
   useLayoutEffect(() => {
     // A reader event may have landed while React was preparing this render.
     if (readerAtRender.sessionId === sessionId && (localReader.current !== readerAtRender
-      || observedSharedPage.current !== observedAtRender || pendingRemoteAnchor.current !== pendingAtRender)) {
+      || observedSharedPage.current !== observedAtRender || pendingHistoryAnchor.current !== pendingAtRender)) {
       retrySharedPage(value => value + 1)
       return
     }
     localReader.current = readerForRender
     observedSharedPage.current = observedForRender
-    pendingRemoteAnchor.current = pendingPage
+    pendingHistoryAnchor.current = pendingPage
     savedAnchor.current = savedForRender
   })
   const savedAnchorKey = savedForRender.key
@@ -181,10 +182,18 @@ export function ChatView({
     && pendingPage.pageId !== undefined && committedHistoryPages?.includes(pendingPage.pageId) === true
   const historyPageApplying = pendingPage !== null && pendingPage.sessionId === sessionId
     && pendingPage.pageId !== undefined && historyPageConsumed?.(pendingPage.pageId) === true
-  const committedAnchorIndex = (historyPageCommitted || historyPageApplying) && pendingPage !== null
+  const firstKey = order[0]
+  const firstSeq = firstKey === undefined ? null : nodeStore.get(firstKey)?.anchorSeq ?? null
+  const previousHistory = useRef({ sessionId, firstSeq, orderLength: order.length })
+  const historyChanged = pendingPage !== null && previousHistory.current.sessionId === sessionId
+    && (pendingPage.localRevision !== undefined ? pendingPage.localRevision !== historyRevision
+      : historyWindowTriggered(previousHistory.current, { firstSeq, orderLength: order.length }))
+  // Mount the requested rows before the viewport measures the retained head. Other readers keep their slice.
+  const keepAbove = pendingPage?.index === undefined ? 0 : Math.floor(CHAT_RENDER_WINDOW_NODES * 0.75)
+  const committedAnchorIndex = (historyChanged || historyPageCommitted || historyPageApplying) && pendingPage !== null
     ? savedAnchorIndex(order, pendingPage.key) : -1
   const committedWindow = committedAnchorIndex < 0 || order.length <= CHAT_RENDER_WINDOW_NODES ? null : renderWindowAnchor(order, sessionId,
-    historyRenderWindow(order.length, committedAnchorIndex))
+    historyRenderWindow(order.length, committedAnchorIndex, keepAbove))
   const activeRenderWindow = committedWindow
     ?? (renderWindow?.sessionId === sessionId ? renderWindow : savedWindow ?? renderWindow)
   const renderBounds = useMemo(
@@ -337,8 +346,6 @@ export function ChatView({
   const deferCollapse = deferCompletedTurns
     && !pendingInputs.some(item => 'requestId' in item && item.placement === 'transcript')
 
-  const firstKey = order[0]
-  const firstSeq = firstKey === undefined ? null : nodeStore.get(firstKey)?.anchorSeq ?? null
   const renderControlState = useRef({
     order, renderBounds, renderOrder, groupedView, sessionId, turnNavigationItems, railItems, historyWindow, historyRevision,
   })
@@ -358,7 +365,15 @@ export function ChatView({
         return true
       }
     }
-    return currentHistoryWindow?.expandOlder() ?? false
+    if (currentHistoryWindow === undefined) return false
+    const previous = pendingHistoryAnchor.current
+    const key = currentOrder[currentBounds.start]
+    if (key !== undefined) pendingHistoryAnchor.current = {
+      sessionId: currentSession, key, index: currentBounds.start, localRevision: currentHistoryWindow.revision,
+    }
+    if (currentHistoryWindow.expandOlder()) return true
+    pendingHistoryAnchor.current = previous
+    return false
   }, [])
   const revealTurn = useCallback((turn: number, requestKey?: string): boolean => {
     const { order: currentOrder, renderBounds: currentBounds, sessionId: currentSession,
@@ -397,14 +412,14 @@ export function ChatView({
   const beforeLoadOlder = useCallback(() => {
     const { renderOrder: currentRenderOrder, renderBounds: currentBounds, sessionId: currentSession } = renderControlState.current
     const key = currentRenderOrder[0]
-    if (key !== undefined) pendingRemoteAnchor.current = { sessionId: currentSession, key, index: currentBounds.start }
+    if (key !== undefined) pendingHistoryAnchor.current = { sessionId: currentSession, key, index: currentBounds.start }
   }, [])
   const readerPositionChanged = useCallback((position: ChatScrollPosition | null) => {
     localReader.current = { sessionId, position }
-    const pending = pendingRemoteAnchor.current
+    const pending = pendingHistoryAnchor.current
     if (pending === null) return
     if (pending.sessionId !== sessionId || position === null) {
-      pendingRemoteAnchor.current = null
+      pendingHistoryAnchor.current = null
       return
     }
     let key = position.windowAnchorKey ?? position.anchorKey
@@ -417,19 +432,19 @@ export function ChatView({
       if (mountedMember === undefined) return
       key = mountedMember
     }
-    pendingRemoteAnchor.current = { ...pending, key }
+    pendingHistoryAnchor.current = { ...pending, key }
   }, [sessionId])
   const historyPageStarted = useCallback(() => {
-    const pending = pendingRemoteAnchor.current
+    const pending = pendingHistoryAnchor.current
     const pageId = readHistoryPageId?.()
     if (pending !== null && pending.sessionId === sessionId && pageId !== undefined) {
-      pendingRemoteAnchor.current = { ...pending, pageId }
+      pendingHistoryAnchor.current = { ...pending, pageId }
     }
   }, [readHistoryPageId, sessionId])
   const beforeConsumeOlder = useCallback((position: ChatScrollPosition | null) => {
     const pageId = readHistoryPageId?.()
     if (pageId === undefined) return
-    const pending = pendingRemoteAnchor.current
+    const pending = pendingHistoryAnchor.current
     if (pending?.sessionId !== sessionId || pending.pageId !== pageId) {
       beforeLoadOlder()
       historyPageStarted()
@@ -502,42 +517,23 @@ export function ChatView({
     setRenderWindow(null)
     scroll.returnToBottom()
   }, [scroll.returnToBottom, sessionId])
-  const previousHistory = useRef({ sessionId, firstSeq, orderLength: order.length })
   useLayoutEffect(() => {
     const previous = previousHistory.current
     let rangeUpdated = false
     if (previous.sessionId !== sessionId) {
-      if (pendingRemoteAnchor.current?.sessionId !== sessionId) pendingRemoteAnchor.current = null
+      if (pendingHistoryAnchor.current?.sessionId !== sessionId) pendingHistoryAnchor.current = null
       setRenderWindow(null)
       rangeUpdated = true
-    } else if (pendingRemoteAnchor.current !== null && historyWindowTriggered(
-      { firstSeq: previous.firstSeq, orderLength: previous.orderLength },
-      { firstSeq, orderLength: order.length },
-    )) {
-      // 历史页由读者自己点击触发：窗口把四分之三的预算留在锚点行上方，点击加载的内容才会
-      // 出现在读者眼前（零偏移会把刚加载的页卸载掉，点一次看起来毫无反应）。锚点行的落点由
-      // 提交后实测的一次性 prepend 校正完成，不再依赖与真实布局不一致的 scrollTop 估算。
-      const pending = pendingRemoteAnchor.current
-      const index = order.indexOf(pending.key)
-      if (index >= 0) {
-        const keepAbove = pending.index === undefined ? 0 : Math.floor(CHAT_RENDER_WINDOW_NODES * 0.75)
-        const next = historyRenderWindow(order.length, index, keepAbove)
-        if (next.start > 0 || next.end < order.length) {
-          setRenderWindow(renderWindowAnchor(order, sessionId, next))
-          rangeUpdated = true
-        }
-      }
-      pendingRemoteAnchor.current = null
-    } else if (historyPageCommitted) {
+    } else if (historyChanged || historyPageCommitted) {
       if (committedWindow !== null) {
         setRenderWindow(committedWindow)
         rangeUpdated = true
       }
-      pendingRemoteAnchor.current = null
+      pendingHistoryAnchor.current = null
       if (sharedPage !== undefined && sharedPage.id !== pendingPage?.pageId
         && sharedPage.id !== observedSharedPage.current.pageId) retrySharedPage(value => value + 1)
     } else if (pendingPageResult === 'error' || pendingPageResult === 'invalidated') {
-      pendingRemoteAnchor.current = null
+      pendingHistoryAnchor.current = null
       if (sharedPage !== undefined && sharedPage.id !== pendingPage?.pageId
         && sharedPage.id !== observedSharedPage.current.pageId) retrySharedPage(value => value + 1)
     }
@@ -550,7 +546,7 @@ export function ChatView({
       setRenderWindow(renderWindowAnchor(order, sessionId, renderBounds))
     }
   }, [
-    committedWindow, historyPageCommitted, pendingPage, pendingPageResult, sharedPage?.id,
+    committedWindow, firstSeq, historyChanged, historyPageCommitted, pendingPage, pendingPageResult, sharedPage?.id,
     openState, order, renderBounds,
     renderOrder.length, renderWindow, scroll.followingTail, sessionId,
   ])

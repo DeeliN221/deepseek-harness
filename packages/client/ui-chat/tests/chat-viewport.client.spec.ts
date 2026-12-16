@@ -67,6 +67,25 @@ it('uses the first paging anchor for one-shot history prepending without reading
   expect(h.column.scrollTop).toBe(120)
 })
 
+it.each(['pointerdown', 'touchstart'])('keeps the history control in place when %s precedes scroll delivery', (intent) => {
+  const h = fixture()
+  const button = document.createElement('button')
+  h.column.append(button)
+  h.row(h.column, 'old', 40)
+  h.viewport.beginManualPaging()
+  h.prepend(300)
+  h.viewport.preserve()
+  expect(h.column.scrollTop).toBe(300)
+  // Publishing the held state can synchronously commit layout before the next listener runs.
+  h.viewport.connect({
+    scroll: () => {}, scrollEnd: () => {}, resize: () => {}, interact: () => {},
+    history: () => { h.viewport.preserve() },
+  })
+  h.column.scrollTop = 0
+  button.dispatchEvent(new Event(intent, { bubbles: true }))
+  expect(h.column.scrollTop).toBe(0)
+})
+
 it('uses a collapsed group paging anchor when no ordinary content row is visible', () => {
   const h = fixture()
   const group = h.row(h.column, 'group', 0)
