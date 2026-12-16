@@ -14,24 +14,26 @@ import type { ReactNode } from 'react'
 import type { PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-files/client'
 import type { ContextMenuTriggerProps } from '@deepseek-ai/dsh-client-ui-context-menu/client'
-import { PathLabel } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './TextPreview.module.css'
 
 /** The inputs both navigator Factory positions render from. */
 type NavigatorSeatProps = Pick<PropsRuntime<'sidebar.right.pane.tab'>, 'useTabInfo'> & PropsRenderFactories
 
+type PreviewNavigatorProps = NavigatorSeatProps & { file: string }
+
 /** The workspace navigator after the preview's content. */
-const NavigatorSeat = memo(function NavigatorSeat({ useTabInfo, renderFactorySlot }: NavigatorSeatProps): ReactNode {
+const NavigatorSeat = memo(function NavigatorSeat({ useTabInfo, renderFactorySlot, file }: PreviewNavigatorProps): ReactNode {
   const { tab } = useTabInfo()
   const onOpen = useCallback((address: string): void => {
     tab.actions.openResource(address, { replaceTab: true })
   }, [tab.actions])
-  return renderFactorySlot('sidebar.files.navigator', { useTabInfo, page: false, onOpen })
+  return renderFactorySlot('sidebar.files.navigator', { useTabInfo, page: false, onOpen, file })
 })
 
 /** The navigator's toggle at the header's end. */
-const NavigatorToggleSeat = memo(function NavigatorToggleSeat({ useTabInfo, renderFactorySlot }: NavigatorSeatProps): ReactNode {
-  return renderFactorySlot('sidebar.files.navigator.toggle', { useTabInfo })
+const NavigatorToggleSeat = memo(function NavigatorToggleSeat(props: PreviewNavigatorProps): ReactNode {
+  const { useTabInfo, renderFactorySlot, file } = props
+  return renderFactorySlot('sidebar.files.navigator.toggle', { useTabInfo, file })
 })
 
 /**
@@ -70,14 +72,14 @@ export function PreviewFrame({
     <div className={css.preview} {...data}>
       {banner}
       <div className={css.header}>
-        <PathLabel path={path} className={css.path} data-textpreview-path {...pathTrigger} />
+        {renderFactorySlot('sidebar.files.address', { useTabInfo, file: path, pathTrigger })}
         {tools}
         <div className={css.externalActions}>{handoff}</div>
-        <NavigatorToggleSeat useTabInfo={useTabInfo} renderFactorySlot={renderFactorySlot} />
+        <NavigatorToggleSeat file={path} useTabInfo={useTabInfo} renderFactorySlot={renderFactorySlot} />
       </div>
       <div className={css.content} data-textpreview-content>
         {children}
-        <NavigatorSeat useTabInfo={useTabInfo} renderFactorySlot={renderFactorySlot} />
+        <NavigatorSeat file={path} useTabInfo={useTabInfo} renderFactorySlot={renderFactorySlot} />
       </div>
       {footer}
     </div>

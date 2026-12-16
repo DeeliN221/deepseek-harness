@@ -37,6 +37,8 @@ import css from './FilesBody.module.css'
 
 /** What a navigator occurrence is drawn for. */
 export interface FileNavigatorInput {
+  /** The file path resolved by the preview Host. */
+  readonly file?: string
   /** The tab the navigator is drawn beside, and its pane. */
   readonly useTabInfo: UseSidebarRightTabInfo
   /** Drawn for the `files` page: always shown and filling the page. */
@@ -274,7 +276,7 @@ function markedPathOf(
  * @returns the navigator, or nothing while hidden or without a workspace.
  */
 export function FileNavigator({
-  useTabInfo, page, onOpen, sessionId, useSessions, useStore, actions, useRowWidth, useCanOpen, useSearchPreferences,
+  useTabInfo, page, file, onOpen, sessionId, useSessions, useStore, actions, useRowWidth, useCanOpen, useSearchPreferences,
   attach, placeBeside, hold, navigate, toggle, scrolled, bodyDrawn, currentDrawn, navigatorDrawn,
   setQuery, toggleSearch, retrySearch, setSearchPreferences, searchDrawn, t, renderFactorySlot, useContextMenu,
 }: FactoryComponentPropsOf<'sidebar.files.navigator'>): ReactNode {
@@ -340,7 +342,8 @@ export function FileNavigator({
   // preview beside it reads no such parameters and never inherits the mark.
   const target = page ? tab.navigation.params?.path : undefined
   const revealPath = target === undefined || cwd === undefined ? undefined : resolveWorkspacePath(cwd, target)
-  const relativePath = markedPathOf(tree, page, tab.contentId, revealPath, sessionId, cwd)
+  const address = file === undefined ? tab.contentId : sessionFileAddress(sessionId, file)
+  const relativePath = markedPathOf(tree, page, address, revealPath, sessionId, cwd)
   // A page's mark is a directory, so its last segment may name one; a file tab
   // marks the file it shows, and only a regular file is that.
   const last = page ? 'any' : 'file'
@@ -355,7 +358,8 @@ export function FileNavigator({
   // through the same keys that mark its row. The folder belongs to the page, so
   // a preview's tree beside it never inherits it.
   const asked = useMemo(
-    () => page ? location?.ancestors.map(ancestor => ancestor.path) : undefined,
+    () => page ? location?.ancestors.map(ancestor => ancestor.path)
+      : location?.current === undefined ? undefined : [location.current],
     [page, location],
   )
   const entries = useMemo(
@@ -374,9 +378,9 @@ export function FileNavigator({
   // its own root rather than the browsed tree's.
   const resultCurrent = useMemo(() => {
     if (resultTree === undefined) return undefined
-    const path = relativeFileOf(tab.contentId, sessionId, resultTree.root, cwd)
+    const path = relativeFileOf(address, sessionId, resultTree.root, cwd)
     return path === undefined ? undefined : locateFile(resultTree, path, last).current
-  }, [resultTree, tab.contentId, sessionId, cwd, last])
+  }, [resultTree, address, sessionId, cwd, last])
   const resultEntries = useMemo(
     () => resultTree === undefined ? undefined : workspaceEntries(resultTree.levels, showHidden),
     [resultTree, showHidden],
@@ -496,10 +500,10 @@ export function FileNavigator({
       {state?.navigating && <p className={css.note} role="status">{t('loading')}</p>}
       {state?.navigationFailure !== undefined && <p className={css.note} role="alert">{failureLine(t, state.navigationFailure)}</p>}
       {searchBarOpen && <div className={css.searchBar}>
-        {!page && <Tooltip label={t('path.parent')} side="bottom" portal>
+        {!page && parentDirectory !== undefined && parentDirectory !== directory && <Tooltip label={t('path.parent')} side="bottom" portal>
           <button type="button" className={css.tool} aria-label={t('path.parent')} data-files-parent
-            disabled={state?.navigating || parentDirectory === undefined || parentDirectory === directory}
-            onClick={() => { if (parentDirectory !== undefined) navigate(paneId, parentDirectory) }}>
+            disabled={state?.navigating}
+            onClick={() => { navigate(paneId, parentDirectory) }}>
             <IconChevronUpOutlineRegular />
           </button>
         </Tooltip>}

@@ -941,8 +941,9 @@ describe('TextPreview — workspace navigator Factories', () => {
     const none: TextPreviewProps['useDocumentPreviews'] = select => select([])
     const view = render(<TextPreview {...props} renderFactorySlot={renderFactorySlot} useDocumentPreviews={none} />)
     expect(renderFactorySlot.mock.calls).toEqual([
-      ['sidebar.files.navigator.toggle', { useTabInfo: props.useTabInfo }],
-      ['sidebar.files.navigator', { useTabInfo: props.useTabInfo, page: false, onOpen: expect.any(Function) as FileNavigatorInput['onOpen'] }],
+      ['sidebar.files.address', expect.objectContaining({ file: ABSOLUTE_PATH })],
+      ['sidebar.files.navigator.toggle', { useTabInfo: props.useTabInfo, file: ABSOLUTE_PATH }],
+      ['sidebar.files.navigator', { useTabInfo: props.useTabInfo, page: false, file: ABSOLUTE_PATH, onOpen: expect.any(Function) as FileNavigatorInput['onOpen'] }],
     ])
     expect(view.container.querySelector('[data-textpreview-state="loading"]')).not.toBeNull()
     expect(seats(view.container)).toEqual({
@@ -1049,7 +1050,7 @@ describe('TextPreview — workspace navigator Factories', () => {
     expect(h.instance.getSnapshot().byTab[TAB_ID]?.scrollTop).toBe(40)
     // The preview read its metadata again, so it re-rendered.
     expect(h.useResource).toHaveBeenCalled()
-    expect(renderFactorySlot).not.toHaveBeenCalled()
+    expect(renderFactorySlot.mock.calls.map(([name]) => name)).toEqual(['sidebar.files.address'])
   })
 
 })

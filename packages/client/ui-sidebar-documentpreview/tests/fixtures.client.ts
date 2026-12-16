@@ -218,7 +218,9 @@ export function harness(
     useSessions,
     useDocumentPreviews: () => definitions,
     renderSlot,
-    renderFactorySlot: (key: string) => createElement('div', { 'data-navigator-factory': key }),
+    renderFactorySlot: (key: string, input: { file?: string; pathTrigger?: object }) => key === 'sidebar.files.address'
+      ? createElement('span', { 'data-textpreview-path': true, title: input.file, ...input.pathTrigger }, input.file)
+      : createElement('div', { 'data-navigator-factory': key }),
     t,
   }) as TextPreviewProps
   return {

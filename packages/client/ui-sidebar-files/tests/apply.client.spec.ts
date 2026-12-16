@@ -254,12 +254,13 @@ describe('ui-sidebar-files apply', () => {
       ['sidebar.files.tree', undefined, 'sidebarFiles'],
       ['sidebar.files.navigator', undefined, 'sidebarFiles'],
       ['sidebar.files.navigator.toggle', undefined, 'sidebarFiles'],
+      ['sidebar.files.address', undefined, 'sidebarFiles'],
       ['sidebar.right.pane.tab', FILES_ID, 'sidebarFiles'],
       ['sidebar.right.pane.tab.title', FILES_ID, undefined],
     ])
     expect(slots.registerFactory.mock.calls.map(([options]) => [options.name, options.scope]))
-      .toEqual([['sidebar.files.tree', 'root'], ['sidebar.files.navigator', 'session'], ['sidebar.files.navigator.toggle', 'session']])
-    const [tree, factory, toggle, body, title] = registered
+      .toEqual([['sidebar.files.tree', 'root'], ['sidebar.files.navigator', 'session'], ['sidebar.files.navigator.toggle', 'session'], ['sidebar.files.address', 'session']])
+    const [tree, factory, toggle, , body, title] = registered
     expect([factory?.component, toggle?.component, body?.component, title?.component])
       .toEqual([FileNavigator, NavigatorToggle, FilesBody, FilesTitle])
     expect(tree?.component).toBe(FileTree)

@@ -119,7 +119,9 @@ export function createList(remote: WorkspaceFilesListRemote): ListWorkspaceDirec
 /** The tree's injected business face, as the navigator receives it. */
 export interface FilesInjected {
   /** Validate and open an absolute directory using the authenticated owner's Host filesystem. */
-  readonly navigate: (paneId: PaneId, path: string) => void
+  readonly navigate: (paneId: PaneId, path: string, show?: boolean) => void
+  /** Open a preview's containing directory and discard a previous search. */
+  readonly locate: (paneId: PaneId, path: string) => void
   /**
    * Register a navigator mounted for one tab in one pane, until the returned
    * release. A pane's records — the store's tree, the scroll offset, the file
@@ -745,12 +747,23 @@ export function filesFace(
       for (const home of homes.values()) if (home.pane === pane) answerNavigation(home)
     }
     const face: FilesInjected = {
-      navigate(paneId, path) {
+      locate(paneId, path) {
+        const pane = panes.get(paneId)
+        if (pane?.lifetime === undefined) return
+        pane.navigating?.abort()
+        pane.navigating = undefined
+        endSearch(pane)
+        pane.revealed = undefined
+        actions.navigated(paneId, path)
+        actions.shown(paneId, true)
+      },
+      navigate(paneId, path, show) {
         const pane = panes.get(paneId)
         if (pane?.lifetime === undefined) return
         pane.navigating?.abort()
         const controller = new AbortController()
         pane.navigating = controller
+        if (show) actions.shown(paneId, true)
         actions.navigating(paneId)
         list(sessionId, path, controller.signal).then((result) => {
           if (controller.signal.aborted || pane.navigating !== controller) return

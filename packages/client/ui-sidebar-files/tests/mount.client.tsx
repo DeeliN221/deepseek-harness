@@ -26,6 +26,7 @@ import type { FilesInjected } from '../src/client/face.ts'
 import { FileNavigator } from '../src/client/FileNavigator.tsx'
 import { FilesBody } from '../src/client/FilesBody.tsx'
 import type { FilesBodyProps } from '../src/client/FilesBody.tsx'
+import { DirectoryBar } from '../src/client/DirectoryBar.tsx'
 import { NavigatorToggle } from '../src/client/NavigatorToggle.tsx'
 import { zh } from '../src/client/locales.ts'
 import type { WorkspaceSearchPreferenceBook } from '../src/client/search-preferences.ts'
@@ -349,19 +350,22 @@ export function mountBody(cwd: string | null = ROOT, placement: Partial<Placemen
  * @param cwd - the session's working directory; `null` for a session without one.
  * @param book - the search preferences, shared with another mount when given.
  * @returns the mounted hands.
+ * @param file - preview path supplied by the document header.
  */
 export function mountNavigator(
   contentId: string,
   placement: Partial<Placement> = {},
   cwd: string | null = ROOT,
   book?: WorkspaceSearchPreferenceBook,
+  file?: string,
 ): Mounted {
   return mount({ contentId, ...placement, cwd }, shared => (
     <>
-      <NavigatorToggle {...factoryProps(shared)} />
+      {file !== undefined && <DirectoryBar {...factoryProps(shared)} file={file} />}
+      <NavigatorToggle {...factoryProps(shared)} {...(file === undefined ? {} : { file })} />
       {/* The slot renderer wraps an occurrence without a box of its own. */}
       <div style={{ display: 'contents' }}>
-        <FileNavigator {...factoryProps(shared)} page={false} />
+        <FileNavigator {...factoryProps(shared)} page={false} {...(file === undefined ? {} : { file })} />
       </div>
     </>
   ), true, book)

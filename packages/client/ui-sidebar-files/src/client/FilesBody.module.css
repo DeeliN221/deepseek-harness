@@ -177,12 +177,11 @@
   margin-left: 4.5px;
 }
 
-/* The margin plus the header's gap keeps the path 16px clear of reload. */
 .path {
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
-  margin-right: 12px;
+  align-items: center;
 }
 
 .pathButton {
@@ -196,6 +195,8 @@
   background: transparent;
   border: none;
   border-radius: var(--dsw-radius-sm);
+  align-items: center;
+  min-height: 28px;
   cursor: text;
 }
 
@@ -585,6 +586,7 @@
   }
 
   /* Below 16px, mobile browsers zoom the page when a field takes focus. */
+  .pathInput,
   .searchInput,
   .ruleInput {
     font-size: 16px;

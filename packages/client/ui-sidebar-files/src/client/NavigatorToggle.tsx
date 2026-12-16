@@ -11,6 +11,8 @@ import type { ReactNode } from 'react'
 import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { UseSidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { IconFolderCloseRegular, IconFolderOpenRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
+import { containingDirectory } from './DirectoryBar.tsx'
 import type { FilesInjected } from './face.ts'
 import type { createFilesStore } from './store.ts'
 import type {} from './locales.ts'
@@ -18,6 +20,7 @@ import css from './FilesBody.module.css'
 
 /** The tab whose pane's navigator this control toggles. */
 export interface NavigatorToggleInput {
+  readonly file?: string
   readonly useTabInfo: UseSidebarRightTabInfo
 }
 
@@ -29,7 +32,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       props: NavigatorToggleInput
       store: ReturnType<typeof createFilesStore>
       locale: 'sidebarFiles'
-      inject: Pick<FilesInjected, 'toggleDrawn'>
+      inject: Pick<FilesInjected, 'toggleDrawn' | 'locate'>
     }
   }
 }
@@ -40,7 +43,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
  * @returns the toggle, or nothing without a workspace.
  */
 export function NavigatorToggle(
-  { useTabInfo, sessionId, useSessions, useStore, actions, toggleDrawn, t }: FactoryComponentPropsOf<'sidebar.files.navigator.toggle'>,
+  { useTabInfo, sessionId, useSessions, useStore, actions, toggleDrawn, locate, file, t }: FactoryComponentPropsOf<'sidebar.files.navigator.toggle'>,
 ): ReactNode {
   const { panel } = useTabInfo()
   const cwd = useSessions(sessions => selectSessionDirectory(sessions, sessionId))
@@ -48,6 +51,8 @@ export function NavigatorToggle(
   // Stable, so the control registers once per drawing rather than on every render.
   const toggleRef = useCallback((button: HTMLElement | null) => { toggleDrawn(panel.id, button) }, [toggleDrawn, panel.id])
   if (cwd === undefined) return null
+  const directory = file === undefined ? undefined : containingDirectory(resolveWorkspacePath(cwd, file))
+  if (!open && file !== undefined && !directory) return null
   const label = t(open ? 'navigator.hide' : 'navigator.show')
   return (
     <Tooltip label={label} side="bottom" delayMs={500}>
@@ -58,7 +63,10 @@ export function NavigatorToggle(
         aria-label={label}
         aria-expanded={open}
         data-files-navigator-toggle
-        onClick={() => { actions.shown(panel.id, !open) }}
+        onClick={() => {
+          if (!open && directory) locate(panel.id, directory)
+          else actions.shown(panel.id, !open)
+        }}
       >
         {open ? <IconFolderOpenRegular /> : <IconFolderCloseRegular />}
       </button>

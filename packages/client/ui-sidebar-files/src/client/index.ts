@@ -24,6 +24,7 @@ import { FileNavigator } from './FileNavigator.tsx'
 import { FilesBody } from './FilesBody.tsx'
 import { FilesTitle } from './FilesTitle.tsx'
 import { en, ja, es, fr, de, ru, pt, zh } from './locales.ts'
+import { DirectoryBar } from './DirectoryBar.tsx'
 import { NavigatorToggle } from './NavigatorToggle.tsx'
 import { createSearchPreferenceBook, SEARCH_PREFERENCES_KEY } from './search-preferences.ts'
 import { createFilesStore } from './store.ts'
@@ -38,6 +39,7 @@ export type { FilesBodyProps } from './FilesBody.tsx'
 // Also keeps the Factory declaration in this entry's emitted types, which an `import type {}` would not.
 export type { TreeEntry, TreeEntryMeta, TreeEntryKind, TreeDirectoryState, FileTreeInput } from './FileTree.tsx'
 export type { FileNavigatorInput } from './FileNavigator.tsx'
+export type { DirectoryBarInput } from './DirectoryBar.tsx'
 export type { NavigatorToggleInput } from './NavigatorToggle.tsx'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -185,6 +187,9 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.slots.registerFactory({
     name: 'sidebar.files.navigator.toggle', scope: 'session', locale: NS, store, inject: injectFace,
   }, NavigatorToggle), 'ui-sidebar-files: navigator toggle factory')
+  ctx.effect(() => ctx.slots.registerFactory({
+    name: 'sidebar.files.address', scope: 'session', locale: NS, store, inject: injectFace,
+  }, DirectoryBar), 'ui-sidebar-files: address factory')
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
     {
       name: 'sidebar.right.pane.tab', key: FILES_ID, locale: NS, store, inject: injectFace,

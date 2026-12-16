@@ -252,7 +252,7 @@ export function locateFile(tree: FilesTreeState, relativePath: string, last: 'fi
  */
 export function relativeFileOf(address: string, sessionId: SessionId, root: string, workspaceRoot = root): string | undefined {
   const file = parseFileAddress(address)
-  if (file?.scope !== 'session' || file.sessionId !== sessionId) return undefined
+  if (file === undefined || (file.scope === 'session' && file.sessionId !== sessionId)) return undefined
   const path = file.path.replace(/\\/g, '/')
   // A browsed directory re-roots the tree, so an address relative to the
   // Session's directory resolves against `workspaceRoot` first.
