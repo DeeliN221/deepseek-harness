@@ -29,7 +29,10 @@ import {
   webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
 import { createChatScrollFixture } from './chat-scroll-fixture.ts'
-import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './support.ts'
+import {
+  connectFreshWorkspace, newEnglishPage, revealNavigationDrawer, saveFailureShot,
+  startWithComposerPresetNoticeDismissed, startWithSessionPanelHidden,
+} from './support.ts'
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('./expected/composer-draft-scroll', import.meta.url))
 /**
@@ -87,7 +90,7 @@ function conversationScroll(page: Page): Promise<{ top: number; scrollable: bool
 
 /**
  * Replace the draft through real gestures: select-all, delete, then insert
- * the rows with soft line breaks (the composer's Enter submits).
+ * the rows with soft line breaks.
  * @param page - the page under test.
  * @param rows - draft lines; a trailing empty row leaves a trailing newline.
  */
@@ -100,6 +103,17 @@ async function typeDraft(page: Page, rows: readonly string[]): Promise<void> {
     if (index > 0) await page.keyboard.press('Shift+Enter')
     if (row !== '') await page.keyboard.insertText(row)
   }
+}
+
+/** Open the seeded chat from either the sidebar or the narrow navigation drawer. */
+async function openHistory(page: Page): Promise<void> {
+  await revealNavigationDrawer(page, 'en')
+  await page.getByRole('button', { name: 'Search sessions' }).click()
+  await page.getByRole('textbox', { name: 'Search session names', exact: true }).fill(HISTORY.markers.user(1))
+  const result = page.getByRole('tree', { name: 'Search results' }).getByRole('treeitem')
+  await expect.poll(() => result.count(), { timeout: 60_000 }).toBe(1)
+  await result.click()
+  await page.getByText(HISTORY.markers.assistant(HISTORY.turns), { exact: false }).last().waitFor()
 }
 
 /** The composer's scroll surface as the browser lays it out. */
@@ -360,12 +374,7 @@ describe('web e2e: composer draft scrolling', () => {
     // macOS key bindings map Home and End to scrolling the document, which in
     // the composer scrolled the conversation instead of moving the caret.
     // Other platforms move the caret natively, so the case holds everywhere.
-    await page.getByRole('button', { name: 'Search sessions' }).click()
-    await page.getByRole('textbox', { name: 'Search session names', exact: true }).fill(HISTORY.markers.user(1))
-    const result = page.getByRole('tree', { name: 'Search results' }).getByRole('treeitem')
-    await expect.poll(() => result.count(), { timeout: 60_000 }).toBe(1)
-    await result.click()
-    await page.getByText(HISTORY.markers.assistant(HISTORY.turns), { exact: false }).last().waitFor()
+    await openHistory(page)
     // A line break rather than wrapping keeps both line ends independent of font metrics.
     await typeDraft(page, LINE_ROWS)
     const [first, second] = LINE_ROWS
@@ -391,6 +400,82 @@ describe('web e2e: composer draft scrolling', () => {
     await expect.poll(() => draftText(page)).toBe(`${first}\n[${second}]`)
     expect((await conversationScroll(page)).top).toBe(before.top)
     expect(tripwire.pageErrors).toEqual([])
+  }, 90_000)
+
+  it('keeps long drafts, history and Send reachable on narrow screens', async () => {
+    const mobile = await browser.newPage({
+      viewport: { width: 390, height: 844 }, locale: 'en-US', timezoneId: 'Asia/Shanghai',
+      isMobile: true, hasTouch: true,
+      userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36',
+    })
+    const errors = watchConsole(mobile)
+    try {
+      await startWithSessionPanelHidden(mobile)
+      await startWithComposerPresetNoticeDismissed(mobile)
+      await mobile.goto(scaffold.authenticatedUrl)
+      await openHistory(mobile)
+      const draft = mobile.locator('[data-input-scroll]')
+      const send = mobile.getByRole('button', { name: 'Send message', exact: true })
+      const height = (): Promise<number> => draft.evaluate(el => el.clientHeight)
+      await typeDraft(mobile, ['short'])
+      const oneLine = await height()
+      await typeDraft(mobile, DRAFT_ROWS.slice(0, 4))
+      const fourLines = await height()
+      expect(fourLines).toBeGreaterThan(oneLine)
+      await typeDraft(mobile, DRAFT_ROWS)
+      const tall = await height()
+      expect(tall).toBeGreaterThan(fourLines)
+      // A keyboard may shrink the visual viewport alone.
+      await mobile.evaluate(() => {
+        const view = window.visualViewport
+        if (!view) throw new Error('Missing visual viewport')
+        Object.defineProperty(view, 'height', { configurable: true, value: 400 })
+        view.dispatchEvent(new Event('resize'))
+      })
+      const compact = await measureComposer(mobile)
+      expect(compact.clientHeight).toBeLessThan(tall)
+      expect(compact.lastLineOffset).toBeGreaterThanOrEqual(0)
+      expect(compact.lastLineOffset).toBeLessThan(compact.clientHeight)
+      await mobile.evaluate(() => {
+        const view = window.visualViewport
+        if (!view) throw new Error('Missing visual viewport')
+        Reflect.deleteProperty(view, 'height')
+        view.dispatchEvent(new Event('resize'))
+      })
+      expect(await height()).toBe(tall)
+      const history = mobile.locator('[data-conversation-scroll]')
+      const seat = mobile.locator('[data-composer-seat]')
+      for (const viewport of [{ width: 390, height: 844 }, { width: 360, height: 640 }, { width: 360, height: 400 }]) {
+        await mobile.setViewportSize(viewport)
+        await expect.poll(height).toBeLessThan(viewport.height / 2)
+        const metrics = await measureComposer(mobile)
+        expect(metrics.overflows).toBe(true)
+        expect(metrics.clientHeight).toBeGreaterThan(fourLines)
+        const historyTop = await history.evaluate(el => el.getBoundingClientRect().top)
+        const seatTop = await seat.evaluate(el => el.getBoundingClientRect().top)
+        expect(seatTop - historyTop).toBeGreaterThan(44)
+        expect(await send.evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(viewport.height)
+        await send.tap({ trial: true })
+      }
+      const box = await draft.boundingBox()
+      if (!box) throw new Error('Missing draft scrollport')
+      const before = await conversationScroll(mobile)
+      await mobile.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await mobile.mouse.wheel(0, -2000)
+      await expect.poll(async () => (await measureComposer(mobile)).scrollTop).toBe(0)
+      expect((await measureComposer(mobile)).firstLineOffset).toBeGreaterThanOrEqual(0)
+      expect((await conversationScroll(mobile)).top).toBe(before.top)
+      const historyTop = await history.evaluate(el => el.getBoundingClientRect().top)
+      await mobile.mouse.move(box.x + box.width / 2, historyTop + 22)
+      await mobile.mouse.wheel(0, -200)
+      await expect.poll(async () => (await conversationScroll(mobile)).top).toBeLessThan(before.top)
+      expect((await measureComposer(mobile)).scrollTop).toBe(0)
+      await typeDraft(mobile, [])
+      expect(await height()).toBe(oneLine)
+      expect(errors.pageErrors).toEqual([])
+    } finally {
+      await mobile.close()
+    }
   }, 90_000)
 
   it('commits exactly the fixtures it reads', async () => {

@@ -271,6 +271,25 @@ export const InputBar = memo(function InputBar({
     revealSelection()
   }, [draft !== ''])
 
+  // A virtual keyboard can shrink only the visual viewport, leaving dvh
+  // unchanged. Pinch zoom should magnify the draft without reflowing it.
+  useEffect(() => {
+    const viewport = window.visualViewport
+    const scroll = scrollRef.current
+    if (!mobile || !viewport || !scroll) return
+    const resize = (): void => {
+      if (viewport.scale !== 1) return
+      scroll.style.setProperty('--draft-viewport-height', `${viewport.height}px`)
+      if (scroll.contains(document.activeElement)) revealDraftSelection(scrollRef)
+    }
+    resize()
+    viewport.addEventListener('resize', resize)
+    return () => {
+      viewport.removeEventListener('resize', resize)
+      scroll.style.removeProperty('--draft-viewport-height')
+    }
+  }, [mobile])
+
   // Wheel chaining on the draft scrollport, one lifetime (it is never
   // unmounted — the inert state renders the same element disabled). While the
   // capped box can still move in this direction, keep the native scroll; only

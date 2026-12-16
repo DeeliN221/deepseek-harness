@@ -140,15 +140,21 @@
   height: 0;
 }
 
-/* The draft's scrollport, and the ONLY scrolling box in the composer. The
-   contenteditable grows with its content inside; the 14-line cap lives here
-   because this is the box the cap describes. */
+/* The editable surface grows inside the draft's only scrollport. */
 .scroll {
   max-height: var(--dsh-composer-text-max-height);
   overflow-y: auto;
   /* Keeps the bar off the card's right border; .input's right pad gives the
      4px back so the text column is unchanged. */
   margin-right: 4px;
+}
+
+@media (max-width: 767px) {
+  .scroll {
+    /* Split the visible space with the transcript, allowing for the action
+       row and keeping the hero's two-line minimum on short screens. */
+    max-height: max(52px, var(--draft-viewport-height, 100dvh) / 2 - 48px);
+  }
 }
 
 /* The card's corner arc still overlaps the scrollport's top (8px top
