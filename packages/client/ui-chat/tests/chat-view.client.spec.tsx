@@ -1695,6 +1695,7 @@ describe('ChatView', () => {
     expect(view.queryByText('old question')).toBeNull()
     fireEvent.click(view.getByText('加载更早'))
     expect(view.getByText('old question').closest('[hidden]')).toBeNull()
+    expect(view.getByText('later 239').closest('[hidden]')).toBeNull()
     const group = view.container.querySelector<HTMLElement>('[data-chat-group-key]')!
     expect(group.getAttribute('hidden')).toBe('until-found')
     fireEvent.click(view.container.querySelector('[data-turn-process="1"]')!)
@@ -1724,6 +1725,7 @@ describe('ChatView', () => {
     expect(view.queryByText('prompt 0')).toBeNull()
     fireEvent.click(view.getByText('加载更早'))
     expect(view.queryByText('prompt 0')).not.toBeNull()
+    expect(view.getByText('prompt 259')).toBeDefined()
     expect(h.loadOlder).not.toHaveBeenCalled()
   })
 
@@ -1773,7 +1775,7 @@ describe('ChatView', () => {
       const nextKeys = [...view.container.querySelectorAll<HTMLElement>('[data-chat-flow-key]')]
         .map(row => row.dataset.chatFlowKey)
       expect(nextKeys.some(key => key !== undefined && !visibleKeys.has(key))).toBe(true)
-      expect(nextKeys.length).toBe(240)
+      expect(nextKeys.slice(-visibleKeys.size)).toEqual([...visibleKeys])
       visibleKeys = new Set(nextKeys)
     }
     expect(view.getByText('prompt 1')).toBeDefined()
@@ -1887,11 +1889,11 @@ describe('ChatView', () => {
         .filter(rowKey => positions.has(rowKey))
       windows.push(rows)
       expect(rows.length).toBeGreaterThan(0)
-      expect(rows.length).toBeLessThanOrEqual(240)
+      expect(rows.length).toBeGreaterThanOrEqual(windows.at(-2)?.length ?? 0)
       expect(new Set(rows).size).toBe(rows.length)
       const start = expected.indexOf(rows[0]!)
       expect(start).toBeGreaterThanOrEqual(0)
-      expect(rows).toEqual(expected.slice(start, start + rows.length))
+      expect(rows).toEqual(expected.slice(start))
       return rows
     }
     readerScroll(scroller, 400)
@@ -1961,6 +1963,9 @@ describe('ChatView', () => {
     }
     expect(manualClicks).toBeGreaterThanOrEqual(2)
     expect(record()[0]).toBe('fixture:user:1')
+    readerScroll(scroller, 760)
+    readerScroll(scroller, 0)
+    expect(record()).toEqual(nodes.map(key))
     expect(windows.length).toBeGreaterThan(8)
     expect(h.loadOlder).toHaveBeenCalledTimes(3)
   }, 30_000)
@@ -2514,6 +2519,7 @@ describe('ChatView', () => {
     act(() => { h.prepareOlder(() => { h.setChat({ nodes: [...older, ...current, live] }) }) })
     await historyFrame()
     expect(h.consumeOlder).toHaveBeenCalledOnce()
+    expect(view.getByText('live reply')).toBeDefined()
     expect(view.container.querySelectorAll('[data-chat-flow-key]').length).toBe(240)
   }, 20_000)
 
@@ -3072,7 +3078,7 @@ describe('ChatView', () => {
       expect(h.loadOlder).toHaveBeenCalledOnce()
       expect(h.consumeOlder).not.toHaveBeenCalled()
 
-      // Move well into the same group while that request is in flight.
+      // Reading down to the tail keeps the entire manually revealed group mounted.
       for (let step = 0; step < 4; step++) {
         readerScroll(scroller, 700)
         readerScroll(scroller, 1_800)
@@ -3081,8 +3087,8 @@ describe('ChatView', () => {
       expect(h.chatScroll.read()?.anchorKey).toBe(groupAnchor)
       const representative = mountedMembers()[0]
       if (representative === undefined) throw new Error('expected a mounted group member')
-      expect(mountedMembers()).not.toContain(firstKey)
-      expect(Number(representative.slice('fixture:tool:long-'.length))).toBeGreaterThan(180)
+      expect(representative).toBe(firstKey)
+      expect(mountedMembers()).toHaveLength(600)
       expect(h.chatScroll.read()).toMatchObject({ anchorKey: groupAnchor, windowAnchorKey: representative })
 
       act(() => { h.prepareOlder(() => {
@@ -3095,7 +3101,7 @@ describe('ChatView', () => {
       expect(h.consumeOlder).toHaveBeenCalledOnce()
       expect(h.chatScroll.read()).toMatchObject({ anchorKey: groupAnchor, windowAnchorKey: representative })
       expect(mountedMembers()).toContain(representative)
-      expect(mountedMembers()).not.toContain(firstKey)
+      expect(mountedMembers()).toHaveLength(600)
 
       // Remount with the same per-session scroll memory and a new scrollport.
       view.rerender(<div />)
@@ -3109,7 +3115,7 @@ describe('ChatView', () => {
         .map(row => row.dataset.chatNodeKey)
       expect(restoredGroup.dataset.chatAnchorKey).toBe(groupAnchor)
       expect(restoredMembers).toContain(representative)
-      expect(restoredMembers).not.toContain(firstKey)
+      expect(restoredMembers.length).toBeLessThanOrEqual(240)
       expect(h.chatScroll.read()).toMatchObject({ anchorKey: groupAnchor, windowAnchorKey: representative })
     } finally {
       if (originalHitTest !== undefined) Object.defineProperty(document, 'elementsFromPoint', originalHitTest)
@@ -3149,8 +3155,8 @@ describe('ChatView', () => {
 
     const anchor = view.container.querySelector<HTMLElement>('[data-chat-node-key="fixture:user:1101"]')
     expect(anchor).not.toBeNull()
-    // 点击加载的历史页挂在读者锚点行上方：窗口保留锚点行、把四分之三的预算留在它上方，
-    // 落点由提交后实测的一次性 prepend 校正完成（不再依赖与真实布局不一致的 scrollTop 估算）。
+    expect(view.getByText('prompt 0')).toBeDefined()
+    expect(view.getByText('prompt 259')).toBeDefined()
     expect(view.container.querySelector('[data-chat-node-key]')).not.toBe(anchor)
     expect(view.getByText('older 500')).toBeDefined()
     expect(h.chatScroll.read()?.anchorKey).toBe('fixture:user:1101')

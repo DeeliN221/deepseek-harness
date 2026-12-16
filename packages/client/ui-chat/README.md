@@ -160,7 +160,7 @@ Process rows share one text and icon color in every Work details mode: tertiary 
 <a id="scroll-ownership"></a>
 ## Scroll ownership
 
-**Load earlier** shows older rows above the current reading position on the same click, including rows already loaded but outside the local history window. Process groups keep their disclosure state as they enter and leave the rendered range.
+**Load earlier** adds rows above the current reading position and keeps the messages already on the page in order. Readers can scroll back to the latest reply and up again without reloading those rows. Process groups keep their disclosure state. Opening a Session or jumping outside the rendered range starts with a bounded set of rows.
 
 Chat waits for initial history before automatic content, scroll, or size updates initialize reading state. Running Sessions restore their initial visibility and position before fold animations become eligible.
 

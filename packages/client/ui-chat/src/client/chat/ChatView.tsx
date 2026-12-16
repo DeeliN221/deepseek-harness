@@ -99,8 +99,8 @@ export function ChatView({
   const pendingHistoryAnchor = useRef<{
     readonly sessionId: string
     readonly key: string
-    /** Window head index when the click captured the anchor: the base for rows inserted above. */
-    readonly index?: number
+    /** The reader can move while a page loads. Keep both original edges independent of that position. */
+    readonly retained?: ChatRenderWindowAnchor
     readonly pageId?: number
     readonly localRevision?: number
   } | null>(null)
@@ -189,11 +189,18 @@ export function ChatView({
     && (pendingPage.localRevision !== undefined ? pendingPage.localRevision !== historyRevision
       : historyWindowTriggered(previousHistory.current, { firstSeq, orderLength: order.length }))
   // Mount the requested rows before the viewport measures the retained head. Other readers keep their slice.
-  const keepAbove = pendingPage?.index === undefined ? 0 : Math.floor(CHAT_RENDER_WINDOW_NODES * 0.75)
-  const committedAnchorIndex = (historyChanged || historyPageCommitted || historyPageApplying) && pendingPage !== null
-    ? savedAnchorIndex(order, pendingPage.key) : -1
-  const committedWindow = committedAnchorIndex < 0 || order.length <= CHAT_RENDER_WINDOW_NODES ? null : renderWindowAnchor(order, sessionId,
-    historyRenderWindow(order.length, committedAnchorIndex, keepAbove))
+  let committedWindow: ChatRenderWindowAnchor | null = null
+  if (order.length > CHAT_RENDER_WINDOW_NODES && pendingPage !== null
+    && (historyChanged || historyPageCommitted || historyPageApplying)) {
+    const retained = pendingPage.retained
+    const head = savedAnchorIndex(order, retained?.firstKey ?? pendingPage.key)
+    if (head >= 0 && retained !== undefined) {
+      const end = retained.history === 'tail' ? order.length : order.indexOf(retained.lastKey) + 1
+      committedWindow = renderWindowAnchor(order, sessionId, historyRenderWindow(order.length, { start: head, end }), true)
+    } else if (head >= 0 && renderWindow?.history === undefined) {
+      committedWindow = renderWindowAnchor(order, sessionId, anchoredRenderWindow(order.length, head, CHAT_RENDER_WINDOW_NODES, 0))
+    }
+  }
   const activeRenderWindow = committedWindow
     ?? (renderWindow?.sessionId === sessionId ? renderWindow : savedWindow ?? renderWindow)
   const renderBounds = useMemo(
@@ -347,19 +354,24 @@ export function ChatView({
     && !pendingInputs.some(item => 'requestId' in item && item.placement === 'transcript')
 
   const renderControlState = useRef({
-    order, renderBounds, renderOrder, groupedView, sessionId, turnNavigationItems, railItems, historyWindow, historyRevision,
+    order, renderBounds, renderOrder, groupedView, sessionId, turnNavigationItems, railItems, historyWindow, activeRenderWindow,
   })
   useLayoutEffect(() => {
     renderControlState.current = {
-      order, renderBounds, renderOrder, groupedView, sessionId, turnNavigationItems, railItems, historyWindow, historyRevision,
+      order, renderBounds, renderOrder, groupedView, sessionId, turnNavigationItems, railItems, historyWindow, activeRenderWindow,
     }
   })
+  const beforeLoadOlder = useCallback(() => {
+    const { order, renderBounds, sessionId } = renderControlState.current
+    const retained = renderWindowAnchor(order, sessionId, renderBounds, true)
+    if (retained !== null) pendingHistoryAnchor.current = { sessionId, key: retained.firstKey, retained }
+  }, [])
   const revealEarlier = useCallback((): boolean => {
     const { order: currentOrder, renderBounds: currentBounds, sessionId: currentSession,
       historyWindow: currentHistoryWindow } = renderControlState.current
     const next = earlierRenderWindow(currentOrder.length, currentBounds)
     if (next !== null) {
-      const anchor = renderWindowAnchor(currentOrder, currentSession, next)
+      const anchor = renderWindowAnchor(currentOrder, currentSession, next, true)
       if (anchor !== null) {
         setRenderWindow(anchor)
         return true
@@ -367,14 +379,14 @@ export function ChatView({
     }
     if (currentHistoryWindow === undefined) return false
     const previous = pendingHistoryAnchor.current
-    const key = currentOrder[currentBounds.start]
-    if (key !== undefined) pendingHistoryAnchor.current = {
-      sessionId: currentSession, key, index: currentBounds.start, localRevision: currentHistoryWindow.revision,
+    beforeLoadOlder()
+    if (pendingHistoryAnchor.current !== null) pendingHistoryAnchor.current = {
+      ...pendingHistoryAnchor.current, localRevision: currentHistoryWindow.revision,
     }
     if (currentHistoryWindow.expandOlder()) return true
     pendingHistoryAnchor.current = previous
     return false
-  }, [])
+  }, [beforeLoadOlder])
   const revealTurn = useCallback((turn: number, requestKey?: string): boolean => {
     const { order: currentOrder, renderBounds: currentBounds, sessionId: currentSession,
       turnNavigationItems: currentTurns } = renderControlState.current
@@ -409,11 +421,6 @@ export function ChatView({
     }
     return currentHistoryWindow?.revealThrough(turn, seq) ?? false
   }, [])
-  const beforeLoadOlder = useCallback(() => {
-    const { renderOrder: currentRenderOrder, renderBounds: currentBounds, sessionId: currentSession } = renderControlState.current
-    const key = currentRenderOrder[0]
-    if (key !== undefined) pendingHistoryAnchor.current = { sessionId: currentSession, key, index: currentBounds.start }
-  }, [])
   const readerPositionChanged = useCallback((position: ChatScrollPosition | null) => {
     localReader.current = { sessionId, position }
     const pending = pendingHistoryAnchor.current
@@ -445,7 +452,7 @@ export function ChatView({
     const pageId = readHistoryPageId?.()
     if (pageId === undefined) return
     const pending = pendingHistoryAnchor.current
-    if (pending?.sessionId !== sessionId || pending.pageId !== pageId) {
+    if (pending?.sessionId !== sessionId || pending.pageId !== pageId || pending.retained === undefined) {
       beforeLoadOlder()
       historyPageStarted()
     }
@@ -455,7 +462,8 @@ export function ChatView({
     const { order: currentOrder, renderBounds: currentBounds, sessionId: currentSession } = renderControlState.current
     const next = laterRenderWindow(currentOrder.length, currentBounds)
     if (next === null) return false
-    const anchor = renderWindowAnchor(currentOrder, currentSession, next)
+    const history = renderControlState.current.activeRenderWindow?.history !== undefined
+    const anchor = renderWindowAnchor(currentOrder, currentSession, next, history)
     if (anchor === null) return false
     setRenderWindow(anchor)
     return true
@@ -514,7 +522,7 @@ export function ChatView({
   const focusTranscript = useCallback(() => { listRef.current?.focus({ preventScroll: true }) }, [listRef])
   const returnToBottom = useCallback(() => {
     if (savedAnchor.current?.sessionId === sessionId) savedAnchor.current = { sessionId, key: null }
-    setRenderWindow(null)
+    setRenderWindow(current => current?.history === 'tail' ? current : null)
     scroll.returnToBottom()
   }, [scroll.returnToBottom, sessionId])
   useLayoutEffect(() => {
@@ -541,7 +549,7 @@ export function ChatView({
 
     if (rangeUpdated || openState !== 'open') return
     if (scroll.followingTail) {
-      if (renderWindow !== null && renderWindow.sessionId === sessionId) setRenderWindow(null)
+      if (renderWindow !== null && renderWindow.sessionId === sessionId && renderWindow.history !== 'tail') setRenderWindow(null)
     } else if ((renderWindow === null || renderWindow.sessionId !== sessionId) && renderOrder.length > 0) {
       setRenderWindow(renderWindowAnchor(order, sessionId, renderBounds))
     }

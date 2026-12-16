@@ -902,7 +902,7 @@ it.each([true, false])('reveals older rows only when the reader clicks history (
   fireEvent.click(within(h.view.container).getByRole('button', { name: 'Load earlier' }))
   act(() => { vi.advanceTimersByTime(32) })
   expect(revealEarlier).toHaveBeenCalledOnce()
-  expect(bounds).toEqual({ start: 400, end: 640 })
+  expect(bounds).toEqual({ start: 400, end: 820 })
 })
 
 
@@ -933,13 +933,13 @@ it.each([
   fireEvent.click(within(h.view.container).getByRole('button', { name: 'Load earlier' }))
   h.update({ renderOrder: order.slice(bounds.start, bounds.end) })
   if (!hasMore) act(() => { vi.advanceTimersByTime(32) })
-  expect(bounds).toEqual({ start: expectedStart, end: expectedStart + 240 })
+  expect(bounds).toEqual({ start: expectedStart, end: start + 240 })
   expect(loadOlder).not.toHaveBeenCalled()
 
   for (let page = 1; page <= 3; page++) {
     h.scroller.scrollTop = 600
     fireEvent.wheel(h.scroller, { deltaY: 15_000 })
-    const expected = { start: expectedStart + page * 60, end: expectedStart + page * 60 + 240 }
+    const expected = { start: start === expectedStart ? start + page * 60 : expectedStart, end: start + page * 60 + 240 }
     expect(bounds).toEqual(expected)
     h.update({ renderOrder: order.slice(bounds.start, bounds.end) })
     act(() => { vi.advanceTimersByTime(32) })
@@ -989,7 +989,7 @@ it('does not reveal local history above a 924px viewport until it is clicked', (
   fireEvent.click(within(h.view.container).getByRole('button', { name: 'Load earlier' }))
   act(() => { vi.advanceTimersByTime(32) })
   expect(revealEarlier).toHaveBeenCalledOnce()
-  expect(bounds).toEqual({ start: 0, end: 240 })
+  expect(bounds).toEqual({ start: 0, end: 420 })
 })
 
 it('starts a page only from the history control at the measured floor', () => {
@@ -1024,6 +1024,6 @@ it('starts a page only from the history control at the measured floor', () => {
   fireEvent.click(within(h.view.container).getByRole('button', { name: 'Load earlier' }))
   act(() => { vi.advanceTimersByTime(32) })
   expect(revealEarlier).toHaveBeenCalledOnce()
-  expect(bounds).toEqual({ start: 0, end: 240 })
+  expect(bounds).toEqual({ start: 0, end: 300 })
   expect(loadOlder).not.toHaveBeenCalled()
 })

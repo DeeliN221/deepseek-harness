@@ -17,8 +17,6 @@ import { ChatViewport } from '../src/client/chat/use-chat-viewport.ts'
 
 const ROW = 4
 const CLIENT = 200
-/** Rows the clicked page keeps mounted below its anchor: the three-quarter window leaves one quarter. */
-const BELOW = Math.floor(CHAT_RENDER_WINDOW_NODES / 4)
 
 interface Transcript {
   readonly scroller: HTMLDivElement
@@ -125,12 +123,11 @@ describe('history that arrives above the reader', () => {
 
     // The click captures the reader's row before the page lands.
     expect(t.viewport.beginHistoryPrepend()).toBe(true)
-    // The page commits: 500 older rows land at the head of the order, and ChatView
-    // re-anchors with three quarters of the window kept above the retained row.
+    // The old range shifts down by the number of rows inserted in the order.
     const older = 500
     const anchorNewIndex = anchorIndex + older
-    t.mount(historyRenderWindow(t.order + older, anchorNewIndex, Math.floor(CHAT_RENDER_WINDOW_NODES * 0.75)), older)
-    expect(t.bounds).toEqual({ start: anchorNewIndex - 180, end: anchorNewIndex + BELOW })
+    t.mount(historyRenderWindow(t.order + older, { start: anchorNewIndex, end: t.bounds.end + older }), older)
+    expect(t.bounds).toEqual({ start: anchorNewIndex - 180, end: anchorNewIndex + CHAT_RENDER_WINDOW_NODES })
     // The commit's measured correction is what keeps the row still.
     const landing = t.viewport.finishHistoryPrepend()
     const observed = { drift: t.screenOffset(anchorNewIndex), landing: landing !== null }
@@ -149,7 +146,7 @@ describe('history that arrives above the reader', () => {
     // The click captures the row, then mounts rows the bounded window had dropped.
     expect(t.viewport.beginHistoryPrepend()).toBe(true)
     const next = earlierRenderWindow(t.order, t.bounds, CHAT_RENDER_WINDOW_NODES)
-    expect(next).toEqual({ start: 580, end: 820 })
+    expect(next).toEqual({ start: 580, end: 1_000 })
     t.mount(next!)
     const grownAbove = (anchorIndex - next!.start) * ROW
     t.viewport.finishHistoryPrepend()
@@ -166,15 +163,15 @@ describe('history that arrives above the reader', () => {
     expect(t.viewport.beginHistoryPrepend()).toBe(true)
     const older = 600
     const anchorNewIndex = 3_760 + older
-    t.mount(historyRenderWindow(t.order + older, anchorNewIndex, Math.floor(CHAT_RENDER_WINDOW_NODES * 0.75)), older)
+    t.mount(historyRenderWindow(t.order + older, { start: anchorNewIndex, end: t.bounds.end + older }), older)
     t.viewport.finishHistoryPrepend()
     const mounted = [...t.scroller.querySelectorAll<HTMLElement>('[data-chat-flow-key]')]
       .map(row => Number(row.textContent))
     t.detach()
 
-    // 180 inserted rows sit above the reader, and the quarter below keeps the page readable forward.
+    // The entire previous page remains below the 180 inserted rows.
     expect(mounted[0]).toBe(anchorNewIndex - 180)
     expect(mounted).toContain(anchorNewIndex)
-    expect(mounted.at(-1)).toBe(anchorNewIndex + BELOW - 1)
+    expect(mounted.at(-1)).toBe(anchorNewIndex + CHAT_RENDER_WINDOW_NODES - 1)
   })
 })

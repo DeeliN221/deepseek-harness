@@ -104,7 +104,7 @@ describe('history loading intent', () => {
     expect(h.prepend).toHaveBeenCalledOnce()
     available = true
     h.check()
-    expect(bounds).toEqual({ start: 0, end: 240 })
+    expect(bounds).toEqual({ start: 0, end: 420 })
     expect(h.onIntent).toHaveBeenLastCalledWith('none')
     expect(h.loadOlder).not.toHaveBeenCalled()
     h.navigation.dispose()
@@ -132,14 +132,14 @@ describe('history loading intent', () => {
     h.navigation.loadEarlier()
     available = true
     h.check()
-    expect(bounds).toEqual({ start: 0, end: 240 })
+    expect(bounds).toEqual({ start: 0, end: 420 })
     expect(h.onIntent).toHaveBeenLastCalledWith('none')
     expect(h.loadOlder).not.toHaveBeenCalled()
     const next = laterRenderWindow(1_000, bounds)
     if (next === null) throw new Error('Expected a later local window')
     bounds = next
     h.check()
-    expect(bounds).toEqual({ start: 60, end: 300 })
+    expect(bounds).toEqual({ start: 0, end: 480 })
     h.navigation.dispose()
   })
 

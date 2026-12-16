@@ -1,4 +1,4 @@
-/** Bounded projection of the loaded Chat order into the transcript renderer. */
+/** Chat starts with a bounded range. Each manual history request extends that range. */
 
 export const CHAT_RENDER_WINDOW_NODES = 240
 
@@ -8,11 +8,12 @@ export interface ChatRenderWindowBounds {
   readonly end: number
 }
 
-/** Stable keys retained while a reader is away from the tail. */
+/** Stable edges of a reading range. Manual history can stay connected to the live tail. */
 export interface ChatRenderWindowAnchor {
   readonly sessionId: string
   readonly firstKey: string
   readonly lastKey: string
+  readonly history?: 'range' | 'tail'
 }
 
 /** Reading facts that decide whether a loaded history page committed. */
@@ -28,30 +29,24 @@ export interface HistoryProjection {
  * order length is the reliable commit signal.
  * @param previous - projection before the commit was observed.
  * @param current - projection of the committed order.
- * @returns whether the committed order must re-anchor the bounded render window.
+ * @returns whether the committed order must re-anchor the render window.
  */
 export function historyWindowTriggered(previous: HistoryProjection, current: HistoryProjection): boolean {
   return previous.firstSeq !== current.firstSeq || previous.orderLength !== current.orderLength
 }
 
 /**
- * Re-anchor the bounded window after a history prepend so the rows that arrived
- * above the retained head are mounted where the reader asked for them.
- * The reader's own click is what loads history, so the page must appear above the
- * row they clicked from: the window starts as many rows above the head as were
- * inserted, and the reader's row keeps its screen position through the measured
- * one-shot prepend correction. Dropping the offset (starting at the head) would
- * silently unmount the page the click just loaded.
+ * Prepend a page to the mounted rows, filling the initial budget for short transcripts.
  * @param length - complete loaded order length.
- * @param anchorIndex - index of the retained head row in the committed order.
- * @param keepAbove - rows to keep mounted above the retained head.
- * @param limit - node budget of the window.
- * @returns the window bounds.
+ * @param current - previous edges in the new order.
+ * @param limit - initial window size.
+ * @returns the continuous range including both the page and the previous rows.
  */
 export function historyRenderWindow(
-  length: number, anchorIndex: number, keepAbove = 0, limit = CHAT_RENDER_WINDOW_NODES,
+  length: number, current: ChatRenderWindowBounds, limit = CHAT_RENDER_WINDOW_NODES,
 ): ChatRenderWindowBounds {
-  return anchoredRenderWindow(length, anchorIndex, limit, Math.max(0, keepAbove))
+  const page = anchoredRenderWindow(length, current.start, limit, Math.floor(limit * 0.75))
+  return { start: page.start, end: Math.max(page.end, current.end) }
 }
 
 /** Return the newest suffix that fits the transcript node budget. */
@@ -87,10 +82,10 @@ export function resolveRenderWindow(
   if (order.length <= limit) return tailRenderWindow(order.length, limit)
   if (anchor === null || anchor.sessionId !== sessionId) return tailRenderWindow(order.length, limit)
   const start = order.indexOf(anchor.firstKey)
+  if (start >= 0 && anchor.history === 'tail') return { start, end: order.length }
   const last = order.indexOf(anchor.lastKey)
   if (start < 0 || last < start) return tailRenderWindow(order.length, limit)
-  const end = Math.min(last + 1, start + Math.max(1, limit), order.length)
-  return end > start ? { start, end } : tailRenderWindow(order.length, limit)
+  return { start, end: last + 1 }
 }
 
 /** Capture the keys at the current range edges for stable prepend and append behavior. */
@@ -98,30 +93,35 @@ export function renderWindowAnchor(
   order: readonly string[],
   sessionId: string,
   bounds: ChatRenderWindowBounds,
+  history = false,
 ): ChatRenderWindowAnchor | null {
   const firstKey = order[bounds.start]
   const lastKey = order[bounds.end - 1]
-  return firstKey === undefined || lastKey === undefined ? null : { sessionId, firstKey, lastKey }
+  if (firstKey === undefined || lastKey === undefined) return null
+  const anchor = { sessionId, firstKey, lastKey }
+  return history ? { ...anchor, history: bounds.end === order.length ? 'tail' : 'range' } : anchor
 }
 
-/** Move the window toward older loaded rows while retaining its previous head as an anchor. */
+/** Extend the range upward when older rows are already loaded. */
 export function earlierRenderWindow(
   length: number,
   current: ChatRenderWindowBounds,
   limit = CHAT_RENDER_WINDOW_NODES,
 ): ChatRenderWindowBounds | null {
   if (current.start <= 0) return null
-  return anchoredRenderWindow(length, current.start, limit, Math.floor(limit * 0.75))
+  return historyRenderWindow(length, current, limit)
 }
 
-/** Move a bounded local slice toward newer rows without declaring the global tail followed. */
+/** Advance a navigation slice or extend previously requested history toward the tail. */
 export function laterRenderWindow(
   length: number,
   current: ChatRenderWindowBounds,
   limit = CHAT_RENDER_WINDOW_NODES,
 ): ChatRenderWindowBounds | null {
   if (current.end >= length) return null
-  const nextStart = Math.min(current.start + Math.max(1, Math.floor(limit / 4)), Math.max(0, length - limit))
+  const step = Math.max(1, Math.floor(limit / 4))
+  if (current.end - current.start > limit) return { start: current.start, end: Math.min(length, current.end + step) }
+  const nextStart = Math.min(current.start + step, Math.max(0, length - limit))
   if (nextStart <= current.start) return null
   return { start: nextStart, end: Math.min(length, nextStart + Math.max(1, limit)) }
 }

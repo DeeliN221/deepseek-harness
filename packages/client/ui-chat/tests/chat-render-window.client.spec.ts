@@ -21,10 +21,10 @@ describe('bounded Chat render window', () => {
     expect(range.end - range.start).toBe(CHAT_RENDER_WINDOW_NODES)
   })
 
-  it('reveals older locally loaded nodes in a bounded slice before another page', () => {
+  it('keeps the entire previous range when revealing older local nodes', () => {
     const current = { start: 600, end: 840 }
     const earlier = earlierRenderWindow(1_000, current)
-    expect(earlier).toEqual({ start: 420, end: 660 })
+    expect(earlier).toEqual({ start: 420, end: 840 })
     expect(earlier?.start).toBeLessThan(current.start)
     expect(earlier?.start).toBeGreaterThan(0)
     expect(earlier?.end).toBeLessThan(1_000)
@@ -106,8 +106,8 @@ it('pages both directions through more than 240 nodes and keeps historical windo
     const next = earlierRenderWindow(order.length, range)
     expect(next).not.toBeNull()
     if (next === null) throw new Error('Older rows became unreachable')
-    expect(next.end - next.start).toBeLessThanOrEqual(240)
-    expect(next.end).toBeGreaterThan(range.start)
+    expect(next.end).toBe(range.end)
+    expect(next.start).toBeLessThan(range.start)
     range = next
   }
   const anchor = renderWindowAnchor(order, 'session-a', range)
@@ -117,10 +117,11 @@ it('pages both directions through more than 240 nodes and keeps historical windo
     const next = laterRenderWindow(appended.length, range)
     expect(next).not.toBeNull()
     if (next === null) throw new Error('Newer rows became unreachable')
-    expect(next.end - next.start).toBeLessThanOrEqual(240)
-    expect(next.start).toBeLessThan(range.end)
+    expect(next.start).toBe(range.start)
+    expect(next.end).toBeGreaterThan(range.end)
     range = next
   }
   expect(appended.slice(range.start, range.end).at(-1)).toBe('node-1000')
-  expect(resolveRenderWindow(appended, 'session-a', null)).toEqual(range)
+  expect(range).toEqual({ start: 0, end: appended.length })
+  expect(resolveRenderWindow(appended, 'session-a', null)).toEqual(tailRenderWindow(appended.length))
 })
