@@ -11,6 +11,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import type { ChatViewSlotProps, UserMessageNode } from '@deepseek-ai/dsh-client-ui-chat/client'
 import { ChatView } from '../src/client/chat/ChatView.tsx'
+import { createChatStore } from '../src/client/stores.ts'
 import { zh } from '../src/client/locale.ts'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
 import { installTurnNavigatorObserver } from './turn-navigator-fixture.ts'
@@ -62,7 +63,7 @@ function createSession(id: 'A' | 'B', first: number, pageId: number, pending: bo
   }
   const props = {
     sessionId: id as SessionId, useSession, useChat, useConversation, useSessions: sessionList,
-    useContextMenu: contextMenuHook(), usePresentation: presentation,
+    useContextMenu: contextMenuHook(), usePresentation: presentation, useStore: bindSnapshotSelector(createChatStore().create()),
     useProjection: () => undefined, useFilePathBase: filePathBase, useInteractionIds: interactionIds,
     dispatchInteraction: () => null, fileDrag: {}, useResource: () => ({ status: 'none', value: undefined }),
     resolveFilePath: (path: string) => path, openFile: async () => {}, openExternalLink: () => {},

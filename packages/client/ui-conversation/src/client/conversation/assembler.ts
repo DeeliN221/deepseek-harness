@@ -514,6 +514,9 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
     const fresh = entries
       .filter(entry => !this.inputs.has(entry.event.seq))
       .sort((left, right) => left.event.seq - right.event.seq)
+    // A short initial window can pass the first-paint limit through remote pages alone.
+    // Keep those pages materialized when the same loaded window is rebuilt.
+    if (fresh.length > 0) this.windowWasPaged = true
     for (const entry of fresh) this.inputs.set(entry.event.seq, entry)
     this.hasMore = hasMore
     const previousTimeline = this.locationIndex.snapshot()

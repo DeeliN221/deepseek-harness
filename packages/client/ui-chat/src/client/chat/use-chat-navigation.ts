@@ -12,6 +12,10 @@ import type { ChatViewport, ViewportLanding } from './use-chat-viewport.ts'
 export interface ChatNavigationInput extends Pick<ChatViewSlotProps, 'loadOlder' | 'loadThrough' | 'consumeOlder'> {
   readonly firstSeq: ChatNode['anchorSeq'] | null
   readonly hasMore: boolean
+  /** First mounted key changes when the render window expands within a loaded page. */
+  readonly renderedHead?: string | null
+  readonly historyPageCommitted?: boolean
+  readonly localHistory?: boolean
   readonly loadingOlder: boolean
   readonly historyLoadStatus: SessionSnapshot['historyLoadStatus']
   readonly isOpen: boolean
@@ -51,7 +55,7 @@ type NavigationViewport = Pick<ChatViewport,
   'preserving' | 'beginPreserving' | 'beginPaging' | 'stopPreserving' | 'preserve' | 'capturePosition'
   | 'scrollToTurn' | 'scrollToTurnAtOrAfter' | 'beginManualPaging'
   | 'beginHistoryPrepend' | 'cancelHistoryPrepend'>
-  & Partial<Pick<ChatViewport, 'historyPosition'>>
+  & Partial<Pick<ChatViewport, 'historyPosition' | 'nearHistoryStart' | 'historyInputHeld' | 'canScrollUp'>>
 type NavigationReading = Pick<ChatReading,
   'pending' | 'followingTail' | 'pauseFollowing' | 'acceptNavigation' | 'preservePosition'>
 
@@ -63,6 +67,8 @@ export class ChatNavigation {
   private historyFrame: number | null = null
   private historyIntent: HistoryIntent = 'none'
   private historyRequested = false
+  private continuous = false
+  private awaitingPrepend = false
 
   constructor(
     private readonly viewport: NavigationViewport,
@@ -77,20 +83,35 @@ export class ChatNavigation {
    * @param input - history state from the latest committed render.
    */
   setInput(input: ChatNavigationInput): void {
+    const previous = this.input
     this.input = input
+    if (input.historyPageCommitted || previous.firstSeq !== input.firstSeq || previous.renderedHead !== input.renderedHead
+      || previous.historyRevision !== input.historyRevision) this.awaitingPrepend = false
+    if (previous.historyLoadStatus !== input.historyLoadStatus || previous.loadingOlder !== input.loadingOlder) {
+      this.historyRequested = false
+    }
+    if (!input.isOpen || input.historyLoadStatus === 'error' || (!input.hasMore && !input.localHistory)) {
+      this.stopHistory()
+    }
+  }
+
+  private stopHistory(): void {
+    this.continuous = false
+    this.awaitingPrepend = false
     this.historyRequested = false
-    if (!input.isOpen || input.historyLoadStatus === 'error' || !input.hasMore) this.setHistoryIntent('none')
+    this.setHistoryIntent('none')
   }
 
   /** Cancel navigation when opening a Chat view. */
   reset(): void {
-    this.setHistoryIntent('none')
+    this.stopHistory()
     this.clearTask()
     this.onBusyTurn(null)
   }
 
   /** Cancel local callbacks; late history completions cannot revive a task. */
   dispose(): void {
+    this.stopHistory()
     this.clearTask()
     if (this.historyFrame !== null) cancelAnimationFrame(this.historyFrame)
     this.historyFrame = null
@@ -98,6 +119,12 @@ export class ChatNavigation {
 
   /** Release the jump, paging anchor, and busy indicator without cancelling shared history I/O. */
   cancel(): void {
+    this.stopHistory()
+    this.releasePosition()
+  }
+
+  /** Following new input releases the anchor but keeps upward paging enabled in this view. */
+  releasePosition(): void {
     this.setHistoryIntent('none')
     this.input.readerPositionChanged?.(null)
     this.clearTask()
@@ -106,16 +133,16 @@ export class ChatNavigation {
 
   /** Release a jump after reader input without cancelling an accepted history click. */
   readerInteracted(): void {
-    this.clearTask()
+    this.clearTask(this.awaitingPrepend)
     this.onBusyTurn(null)
   }
 
-  private clearTask(): void {
+  private clearTask(keepPrepend = false): void {
     this.cancelFrame()
     this.jump = null
     this.localLanding = null
     this.viewport.stopPreserving()
-    this.viewport.cancelHistoryPrepend()
+    if (!keepPrepend) this.viewport.cancelHistoryPrepend()
   }
 
   /**
@@ -154,21 +181,13 @@ export class ChatNavigation {
     return true
   }
 
-  /** Request and consume one page, retaining the click until success, exhaustion, or failure. */
+  /** Start paging at the reader's request and keep filling the space above their position. */
   readonly loadEarlier = (): void => {
     this.cancel()
+    this.continuous = true
     this.setHistoryIntent('manual')
     this.reading.pauseFollowing()
-    // A bounded render window may hide rows the Session already loaded: revealing
-    // them is synchronous so the click never waits for a frame or the Host. The
-    // reader's row is captured first, so rows mounted above it land on the same
-    // screen position instead of pulling the transcript up.
-    this.viewport.beginHistoryPrepend()
-    if (this.input.revealEarlier?.() === true) {
-      this.setHistoryIntent('none')
-      return
-    }
-    this.viewport.cancelHistoryPrepend()
+    if (this.revealLocalHistory()) return
     if (this.input.historyLoadStatus === 'error') {
       this.historyRequested = true
       this.input.beforeLoadOlder?.()
@@ -183,13 +202,20 @@ export class ChatNavigation {
     this.onHistoryIntent(intent)
   }
 
-  /**
-   * Coalesce event-driven checks for an explicit click; waiting never schedules its own next frame.
-   * Scrolling the transcript never loads history: only the history control (or an explicit Turn
-   * jump) asks for older content, so a reader who moves never pays for a page they did not request.
-   */
+  private revealLocalHistory(): boolean {
+    this.viewport.beginHistoryPrepend()
+    if (this.input.revealEarlier?.() === true) {
+      this.awaitingPrepend = true
+      this.setHistoryIntent('none')
+      return true
+    }
+    this.viewport.cancelHistoryPrepend()
+    return false
+  }
+
+  /** Coalesce scroll and commit notifications. Waiting for a page never polls. */
   requestHistoryCheck(): void {
-    if (this.historyIntent !== 'manual') return
+    if (!this.continuous || this.awaitingPrepend) return
     if (!this.input.isOpen || this.input.historyLoadStatus === 'error') return
     if (this.historyFrame !== null || typeof requestAnimationFrame !== 'function') return
     this.historyFrame = requestAnimationFrame(() => {
@@ -200,27 +226,20 @@ export class ChatNavigation {
 
   private checkHistory(): void {
     const input = this.input
-    if (this.historyIntent !== 'manual') return
+    if (!this.continuous || this.awaitingPrepend) return
+    if (this.historyIntent !== 'manual' && (!this.viewport.nearHistoryStart || this.viewport.historyInputHeld
+      || (this.reading.followingTail && this.viewport.canScrollUp))) return
     if (!input.isOpen || this.jump !== null || this.historyRequested || input.loadingOlder) return
     if (input.historyLoadStatus === 'error') return
     if (input.historyLoadStatus === 'pendingConsumption') {
-      // A prepared page waits for an explicit consumption: the click that requested it, or a
-      // later click when another view prepared it.
       this.viewport.beginManualPaging()
       this.reading.pauseFollowing()
       this.consumeHistory()
       return
     }
-    // Loaded rows remain revealable after remote history is exhausted: the click consumes
-    // them before it spends a Host page. Both paths keep the reader's captured row still.
-    this.viewport.beginHistoryPrepend()
-    if (input.revealEarlier?.() === true) {
-      this.setHistoryIntent('none')
-      return
-    }
-    this.viewport.cancelHistoryPrepend()
+    if (this.revealLocalHistory()) return
     if (!input.hasMore) {
-      this.setHistoryIntent('none')
+      this.stopHistory()
       return
     }
     input.beforeLoadOlder?.()
@@ -233,9 +252,12 @@ export class ChatNavigation {
   private consumeHistory(): void {
     this.input.beforeConsumeOlder?.(this.viewport.historyPosition?.() ?? null)
     this.historyRequested = true
-    if (this.input.consumeOlder()) this.setHistoryIntent('none')
-    else {
-      this.historyRequested = false
+    if (this.input.consumeOlder()) {
+      this.awaitingPrepend = true
+      this.setHistoryIntent('none')
+    } else {
+      this.stopHistory()
+      this.viewport.cancelHistoryPrepend()
       this.viewport.stopPreserving()
     }
   }

@@ -14,7 +14,10 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { isAtOrOutside } from '../contract/group-tree.ts'
 import type { ChatFlowHookContext, ChatScrollPosition, ChatViewSlotProps, OpenFileOptions } from '../contract/slots.ts'
+import type { ChatNode } from '../contract/chat-nodes.ts'
 import type { ChatSnapshot } from '../contract/snapshot.ts'
+import { turnProcessOpen } from '../stores.ts'
+import { turnProcessAlwaysOpen, turnProcessLockedOpen } from '../contract/turn-process.ts'
 import { markdownLabels } from '../markdown-labels.ts'
 import { TurnNavigator } from './TurnNavigator.tsx'
 import { ChatAside } from './ChatAside.tsx'
@@ -69,7 +72,7 @@ const MOTION_TAIL_MS = 800
  * ordered business Node crosses the keyed renderer seat.
  */
 export function ChatView({
-  useSession, useChat, useConversation, useSessions, renderSlot,
+  useSession, useChat, useConversation, useSessions, renderSlot, useStore,
   sessionId, onRevealRequest, openFile, openExternalLink, resolveFilePath, useContextMenu, useResource,
   loadOlder, historyPageId: readHistoryPageId, historyPageState: readHistoryPageState,
   historyPageConsumed, consumeOlder, loadThrough, loadImage, inspectCall, inspectRequest, chatScroll, forkAt,
@@ -206,16 +209,11 @@ export function ChatView({
   const renderBounds = useMemo(
     () => resolveRenderWindow(order, sessionId, activeRenderWindow), [activeRenderWindow, order, sessionId],
   )
-  const renderOrder = useMemo(
-    () => renderBounds.start === 0 && renderBounds.end === order.length
-      ? order
-      : order.slice(renderBounds.start, renderBounds.end),
-    [order, renderBounds.end, renderBounds.start],
-  )
-  const visibleNodeKeys = useMemo(() => new Set(renderOrder), [renderOrder])
   // A folded Conversation withholds inherited history: the Chat requests no older pages and shows no history control.
   const inheritedFolded = useConversation(snapshot => snapshot.inheritedHistoryFolded === true)
   const hasMore = useSession(s => s.hasMore) && !inheritedFolded
+  const localHistory = historyWindow?.pending === true || renderBounds.start > 0
+  const foldCompleted = usePresentation(policy => policy.foldCompletedTurns)
   const deferCompletedTurns = usePresentation(policy => policy.collapseTiming === 'next-input')
   const transcriptView = usePresentation(policy => policy.mode)
   // The rail's items are accumulated in the Chat snapshot, so this selector is
@@ -353,6 +351,34 @@ export function ChatView({
   const deferCollapse = deferCompletedTurns
     && !pendingInputs.some(item => 'requestId' in item && item.placement === 'transcript')
 
+  // Before the owning Step arrives, page-leading context can still have a Session location.
+  // Apply the adjacent partial Turn's fold until the next page resolves that location.
+  let prefix = 0
+  if (foldCompleted && historyLoadStatus !== 'error' && (hasMore || historyWindow?.pending)) {
+    for (const key of order) {
+      const node = nodeStore.get(key)
+      if (node?.kind !== 'context' || node.location.kind !== 'session') break
+      prefix++
+    }
+  }
+  const owner = prefix > 0 ? order[prefix] : undefined
+  const process = owner === undefined ? undefined : nodeStore.processSource(owner).getSnapshot()
+  const ownerNode = owner === undefined ? undefined : nodeStore.get(owner) as ChatNode | undefined
+  const latest = process?.turn === latestTurn
+  const open = useStore(state => process !== undefined && turnProcessOpen(state, process.spec, latest && deferCollapse))
+  const midTurn = ownerNode?.location.kind === 'step' && ownerNode.location.step.step > 1
+  // A partial live Turn can lack an answer boundary. Only its unassigned prefix waits for the owning Step.
+  const deferPrefix = process !== undefined && !process.turnStarted && !process.hasInterleavedInput && !open
+    && (process.turnClosed ? !turnProcessLockedOpen(ownerNode) && !(latest && turnProcessAlwaysOpen(ownerNode)) : midTurn)
+  const start = deferPrefix && prefix < renderBounds.end ? Math.max(renderBounds.start, prefix) : renderBounds.start
+  const renderOrder = useMemo(
+    () => start === 0 && renderBounds.end === order.length
+      ? order
+      : order.slice(start, renderBounds.end),
+    [order, renderBounds.end, start],
+  )
+  const visibleNodeKeys = useMemo(() => new Set(renderOrder), [renderOrder])
+
   const renderControlState = useRef({
     order, renderBounds, renderOrder, groupedView, sessionId, turnNavigationItems, railItems, historyWindow, activeRenderWindow,
   })
@@ -468,7 +494,7 @@ export function ChatView({
     setRenderWindow(anchor)
     return true
   }, [])
-  const hasMoreForUi = hasMore || historyWindow?.pending === true || renderBounds.start > 0
+  const hasMoreForUi = hasMore || localHistory
   const lastKey = order.at(-1) ?? null
   const latestSteering = pendingInputs.findLast(item => 'source' in item)
   const steeringId = latestSteering?.source.kind === 'user' && 'rpcId' in latestSteering.source
@@ -477,7 +503,8 @@ export function ChatView({
   const scroll = useChatScroll({
     isOpen: openState === 'open' && !waitingForSavedAnchor,
     sessionId,
-    order, renderOrder, firstSeq, lastKey, running, loadingOlder, historyLoadStatus, hasMore, historyRevision,
+    renderedHead: order[renderBounds.start] ?? null,
+    order, renderOrder, firstSeq, lastKey, running, loadingOlder, historyLoadStatus, hasMore, localHistory, historyRevision,
     chatScroll: localChatScroll, loadOlder, consumeOlder, loadThrough,
     revealEarlier, revealTurn, revealThrough, beforeLoadOlder, historyPageStarted, beforeConsumeOlder,
     readerPositionChanged, deferCompletedTurns,

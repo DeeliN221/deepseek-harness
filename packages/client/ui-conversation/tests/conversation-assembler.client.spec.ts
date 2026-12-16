@@ -260,6 +260,33 @@ describe('ConversationNodeAssembler', () => {
     expect(assembler.expandOlder()).toBe(false)
   })
 
+  it('keeps remote pages on refresh when the opening page fit in the local window', () => {
+    const definition: ConversationNodeDefinition<number> = {
+      kind: 'remote-page', target: 'test',
+      match: event => event.type === 'assistant/message' ? { id: String(event.seq), role: 'start' } : null,
+      start: () => 1,
+      update: context => context.state,
+      buildViewNode: context => node(context, context.state),
+    }
+    const assembler = new ConversationNodeAssembler(
+      new TestEventDefinitions([definition]), new TestViewDefinitions([testView()]),
+    )
+    const entries = Array.from({ length: 700 }, (_, index) => input(at(
+      SessionSeq(index + 1), 'assistant/message', {
+        turn: 1, step: index + 1, message: { role: 'assistant', content: [] }, stream: [],
+      },
+    )))
+    assembler.replaceWindow(entries.slice(400), true)
+    assembler.flush()
+    assembler.prepend(entries.slice(0, 400), true)
+    assembler.flush()
+    expect(testSnapshot(assembler)?.nodes.size).toBe(700)
+    assembler.replaceWindow(entries, true)
+    assembler.flush()
+    expect(assembler.windowPending()).toBe(false)
+    expect(testSnapshot(assembler)?.nodes.size).toBe(700)
+  })
+
   it('resolves nonconsecutive Steps without searching the Turn timeline on each delta', () => {
     const index = new ConversationLocationIndex()
     const turnStart = at(SessionSeq(1), 'turn/start', { turn: 4 })

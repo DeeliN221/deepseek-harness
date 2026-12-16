@@ -26,11 +26,12 @@ function fixture(overrides: Partial<ChatNavigationInput> = {}) {
     navigation.requestHistoryCheck()
     vi.advanceTimersByTime(20)
   }
-  const ready = () => {
-    input = { ...input, historyLoadStatus: 'pendingConsumption' }
+  const update = (patch: Partial<ChatNavigationInput>) => {
+    input = { ...input, ...patch }
     navigation.setInput(input)
   }
-  return { viewport, navigation, reading, loadOlder, consumeOlder, onIntent, check, ready, prepend, locate }
+  const ready = () => update({ historyLoadStatus: 'pendingConsumption' })
+  return { viewport, navigation, reading, loadOlder, consumeOlder, onIntent, check, ready, update, prepend, locate }
 }
 
 beforeEach(() => { vi.useFakeTimers() })
@@ -47,6 +48,65 @@ describe('history loading intent', () => {
     expect(h.loadOlder).not.toHaveBeenCalled()
     expect(h.consumeOlder).not.toHaveBeenCalled()
     expect(h.onIntent).not.toHaveBeenCalledWith('manual')
+    h.navigation.dispose()
+  })
+
+  it('continues past an empty committed page only near the head with no gesture held', () => {
+    const h = fixture()
+    const near = vi.spyOn(h.viewport, 'nearHistoryStart', 'get').mockReturnValue(true)
+    const held = vi.spyOn(h.viewport, 'historyInputHeld', 'get').mockReturnValue(false)
+    h.check()
+    expect(h.loadOlder).not.toHaveBeenCalled()
+    h.navigation.loadEarlier()
+    h.check()
+    h.ready()
+    h.check()
+    h.update({ historyLoadStatus: 'idle' })
+    h.check()
+    expect(h.loadOlder).toHaveBeenCalledOnce()
+    held.mockReturnValue(true)
+    h.update({ historyPageCommitted: true })
+    h.check()
+    held.mockReturnValue(false)
+    near.mockReturnValue(false)
+    h.update({ historyPageCommitted: false })
+    h.check()
+    expect(h.loadOlder).toHaveBeenCalledOnce()
+    near.mockReturnValue(true)
+    h.check()
+    h.check()
+    expect(h.loadOlder).toHaveBeenCalledTimes(2)
+    h.ready()
+    h.check()
+    expect(h.consumeOlder).toHaveBeenCalledTimes(2)
+    h.navigation.dispose()
+  })
+
+  it.each(['error', 'close', 'reset', 'cancel'] as const)('ends continuous paging on %s', (reason) => {
+    const h = fixture({ renderedHead: 'new', localHistory: true, revealEarlier: () => true })
+    vi.spyOn(h.viewport, 'nearHistoryStart', 'get').mockReturnValue(true)
+    h.navigation.loadEarlier()
+    h.update({ hasMore: true })
+    h.check()
+    expect(h.prepend).toHaveBeenCalledOnce()
+    if (reason === 'error') h.update({ historyLoadStatus: 'error' })
+    else if (reason === 'close') h.update({ isOpen: false })
+    else h.navigation[reason]()
+    h.update({ historyLoadStatus: 'idle', isOpen: true, renderedHead: 'older' })
+    h.check()
+    expect(h.prepend).toHaveBeenCalledOnce()
+    expect(h.loadOlder).not.toHaveBeenCalled()
+    h.navigation.dispose()
+  })
+
+  it('keeps the accepted page correction when the reader scrolls before it mounts', () => {
+    const h = fixture({ localHistory: true, revealEarlier: () => true })
+    h.navigation.loadEarlier()
+    const cancel = vi.spyOn(h.viewport, 'cancelHistoryPrepend')
+    h.navigation.readerInteracted()
+    expect(cancel).not.toHaveBeenCalled()
+    h.navigation.cancel()
+    expect(cancel).toHaveBeenCalledOnce()
     h.navigation.dispose()
   })
 

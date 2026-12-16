@@ -67,6 +67,92 @@ it('uses the first paging anchor for one-shot history prepending without reading
   expect(h.column.scrollTop).toBe(120)
 })
 
+it('keeps the answer still when a page-leading context joins a folded step', () => {
+  const h = fixture()
+  const context = h.row(h.column, 'context', 0)
+  context.dataset.chatFlowKind = 'context'
+  const answer = h.row(h.column, 'answer', 80)
+  h.viewport.beginManualPaging()
+  context.hidden = true
+  h.prepend(126)
+  h.viewport.preserve()
+  expect(answer.getBoundingClientRect().top).toBe(80)
+})
+
+it.each([118, 420])('keeps the visible row when a leading group precedes an answer at %i', (top) => {
+  const h = fixture()
+  const group = h.row(h.column, 'group', 58)
+  group.dataset.chatGroupKey = 'group'
+  const answer = h.row(h.column, 'answer', top)
+  h.viewport.beginManualPaging()
+  if (top < h.column.clientHeight) group.remove()
+  else answer.remove()
+  h.prepend(134)
+  h.viewport.preserve()
+  expect(h.column.scrollTop).toBe(134)
+})
+
+it.each([80, 200])('keeps a short first page still when prepending %i pixels', (height) => {
+  const h = fixture()
+  const answer = h.row(h.column, 'answer', 60)
+  const spacer = document.createElement('div')
+  spacer.dataset.chatTurnSpacer = ''
+  h.column.append(spacer)
+  let content = 140
+  Object.defineProperty(h.column, 'scrollHeight', {
+    get: () => Math.max(300, content + (Number.parseFloat(spacer.style.height) || 0)),
+  })
+  h.viewport.attach(h.column, h.column)
+  h.viewport.beginManualPaging()
+  content += height
+  h.prepend(height)
+  h.viewport.preserve()
+  expect(answer.getBoundingClientRect().top).toBe(60)
+  expect(spacer.style.height).toBe('160px')
+  content += 180
+  h.viewport.reclaimBelow()
+  expect(Number.parseFloat(spacer.style.height) || 0).toBe(0)
+})
+
+it('keeps the visible answer still when the old page header is replaced above it', () => {
+  const h = fixture()
+  const header = h.row(h.column, 'header', 0)
+  const answer = h.row(h.column, 'answer', 180)
+  h.column.scrollTop = 219
+  expect(h.viewport.beginHistoryPrepend()).toBe(true)
+  header.remove()
+  h.prepend(800)
+  h.viewport.finishHistoryPrepend()
+  expect(answer.getBoundingClientRect().top).toBe(-39)
+})
+
+it.each(['local', 'remote'])('keeps upward scrolling before scroll delivery during a %s prepend', (source) => {
+  const h = fixture()
+  const answer = h.row(h.column, 'answer', 180)
+  h.column.scrollTop = 219
+  if (source === 'remote') h.viewport.beginManualPaging()
+  else h.viewport.beginHistoryPrepend()
+  h.column.dispatchEvent(new WheelEvent('wheel', { deltaY: -25 }))
+  h.column.scrollTop = 194
+  h.prepend(800)
+  h.viewport.finishHistoryPrepend()
+  expect(answer.getBoundingClientRect().top).toBe(-14)
+})
+
+it.each([-25, 25])('keeps the last %i pixels of an ongoing swipe before scroll delivery', (delta) => {
+  const h = fixture()
+  const answer = h.row(h.column, 'answer', 180)
+  h.column.scrollTop = 219
+  h.viewport.beginManualPaging()
+  h.column.dispatchEvent(new Event('touchstart'))
+  h.column.scrollTop -= 20
+  h.column.dispatchEvent(new Event('scroll'))
+  h.column.scrollTop += delta
+  h.prepend(800)
+  h.viewport.finishHistoryPrepend()
+  expect(answer.getBoundingClientRect().top).toBe(-19 - delta)
+})
+
 it.each(['pointerdown', 'touchstart'])('keeps the history control in place when %s precedes scroll delivery', (intent) => {
   const h = fixture()
   const button = document.createElement('button')

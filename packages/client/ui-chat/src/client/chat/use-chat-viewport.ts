@@ -68,6 +68,7 @@ interface ClosingLayout {
 
 interface PagingPosition {
   readonly row: HTMLElement
+  readonly readerIntent?: boolean
   readonly position: ChatScrollPosition
   readonly group: { readonly body: HTMLElement; readonly content: HTMLElement; readonly top: number } | null
 }
@@ -797,15 +798,12 @@ export class ChatViewport {
 
   /** Capture a manual paging anchor without consulting automatic-consumption blockers. */
   beginManualPaging(): void {
-    if (this.elements === null) return
-    if (this.elements.scroller.scrollTop <= 0.5) this.beginPaging()
-    else {
-      this.beginPreserving()
-      if (!this.preserving) this.beginPaging()
-    }
+    this.stopPreserving()
+    this.beginHistoryPrepend()
+    if (this.historyPrepend !== null) this.retainPaging(this.historyPrepend)
   }
 
-  /** Retain the first eligible transcript seat in DOM order; selection reads no geometry. */
+  /** Retain a stable transcript seat near the start of the page. */
   beginPaging(): void {
     this.stopPreserving()
     const row = this.pagingAnchor()
@@ -813,9 +811,19 @@ export class ChatViewport {
   }
 
   private pagingAnchor(): HTMLElement | null {
-    return this.elements?.list.querySelector<HTMLElement>(
-      '[data-chat-paging-anchor]:not(:empty):not([hidden]):not([hidden] *)',
-    ) ?? null
+    if (this.elements === null) return null
+    const { list, scroller } = this.elements
+    const eligible = '[data-chat-paging-anchor]:not(:empty):not([hidden]):not([hidden] *):not([data-turn-process-hidden])'
+    const first = list.querySelector<HTMLElement>(eligible)
+    // Leading context and collapsed groups can merge into a different fold when its owner arrives.
+    if (first === null || (first.dataset.chatFlowKind !== 'context' && first.dataset.chatGroupKey === undefined)) return first
+    const row = list.querySelector<HTMLElement>(`${eligible}:not([data-chat-flow-kind="context"]):not([data-chat-group-key])`)
+    if (row === null) return first
+    const bounds = row.getBoundingClientRect()
+    const viewport = scroller.getBoundingClientRect()
+    // A nested or overlapping row cannot stand in for a collapsed group's header.
+    return bounds.top < viewport.bottom && bounds.bottom > viewport.top && bounds.top >= first.getBoundingClientRect().bottom
+      ? row : first
   }
 
   /**
@@ -935,10 +943,18 @@ export class ChatViewport {
         }
       }
     }
-    const metrics = this.metrics()
-    if (metrics === null) return null
+    let metrics = scrollMetrics(elements.scroller)
     const top = row.getBoundingClientRect().top - elements.scroller.getBoundingClientRect().top
     const target = metrics.top + top - position.anchorTop
+    if (target > metrics.floor && elements.spacer !== null) {
+      // A short transcript hides the unused height in scrollHeight until the first overflow.
+      const room = this.spacerHeight() + target - metrics.floor
+      if (metrics.floor === 0) {
+        this.setSpacer(room + elements.scroller.clientHeight)
+        this.setSpacer(this.spacerHeight() + target - scrollMetrics(elements.scroller).floor)
+      } else this.setSpacer(room)
+      metrics = scrollMetrics(elements.scroller)
+    }
     return this.write(target, metrics, null, { key: position.anchorKey, top, windowAnchorKey: position.windowAnchorKey })
   }
 
@@ -992,6 +1008,15 @@ export class ChatViewport {
     return landing
   }
 
+  /** The reader has at most one viewport of earlier rows left. */
+  get nearHistoryStart(): boolean {
+    const scroller = this.elements?.scroller
+    return scroller !== undefined && scroller.clientHeight > 0 && scroller.scrollTop <= scroller.clientHeight
+  }
+
+  /** A short transcript can be at both ends at once. */
+  get canScrollUp(): boolean { return (this.elements?.scroller.scrollTop ?? 0) > 0.5 }
+
   /**
    * Expose held input to history status copy.
    * @returns whether a touch or pointer remains down.
@@ -1003,8 +1028,14 @@ export class ChatViewport {
    * @returns whether an old paging row was captured.
    */
   beginHistoryPrepend(): boolean {
-    const row = this.pagingAnchor()
-    this.historyPrepend = row === null ? null : this.measurePaging(row)
+    const position = this.canScrollUp ? this.capturePosition() : null
+    const visible = position === null ? null : this.anchor(position.anchorKey)
+    if (visible !== null && visible.dataset.chatFlowKind !== 'context') {
+      this.historyPrepend = this.measurePaging(visible, position ?? undefined)
+    } else {
+      const row = this.pagingAnchor()
+      this.historyPrepend = row === null ? null : this.measurePaging(row)
+    }
     return this.historyPrepend !== null
   }
 
@@ -1018,8 +1049,18 @@ export class ChatViewport {
   finishHistoryPrepend(): ViewportLanding | null {
     const pending = this.historyPrepend
     this.historyPrepend = null
+    // A retained anchor is already corrected by navigation on this layout commit.
+    if (pending === null || this.paging !== null) return null
     const paging = this.resolvePaging(pending)
-    return paging === null ? null : this.applyPaging(paging)
+    if (paging === null) return null
+    // A gesture can move the scrollport before the browser delivers its scroll event.
+    const { position } = paging
+    const scrollTop = this.elements?.scroller.scrollTop
+    if (pending.readerIntent && scrollTop !== undefined && scrollTop !== position.scrollTop) {
+      const anchorTop = position.anchorTop + position.scrollTop - scrollTop
+      return this.applyPaging({ ...paging, position: { ...position, anchorTop } })
+    }
+    return this.applyPaging(paging)
   }
 
   private readonly onHistoryPointerDown = (): void => {
@@ -1084,7 +1125,7 @@ export class ChatViewport {
     const top = paging.row.getBoundingClientRect().top
     const group = paging.group
     return {
-      row: paging.row,
+      ...paging,
       group: group === null ? null : { ...group, top: top - group.body.getBoundingClientRect().top },
       position: {
         ...paging.position,
@@ -1107,6 +1148,7 @@ export class ChatViewport {
       if ((event.target as Partial<Element>).closest?.('[data-composer-seat]') != null) return
       if (event.type === 'keydown' && !SCROLL_KEYS.has((event as KeyboardEvent).key)) return
     }
+    if (this.historyPrepend !== null) this.historyPrepend = { ...this.historyPrepend, readerIntent: true }
     this.events?.intent?.()
     if (this.paging !== null) {
       this.stopPreserving()

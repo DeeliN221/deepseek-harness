@@ -15,7 +15,6 @@ export interface ChatScrollInput extends ChatNavigationInput {
   readonly chatScroll: ChatViewSlotProps['chatScroll']
   readonly historyPagePending?: boolean
   readonly historyPagePosition?: ChatScrollPosition | null
-  readonly historyPageCommitted?: boolean
   readonly historyPageInvalidated?: boolean
   readonly historyPageReplacedInvalidated?: boolean
   readonly order: readonly string[]
@@ -70,7 +69,10 @@ export function useChatScroll(input: ChatScrollInput): ChatScrollState {
   const { reading, state } = useChatReading(
     viewport, chatScroll, loadedTurns.at(-1)?.turn ?? null, renderedGlobalTail, advanceRenderWindow,
   )
+  const renderedHead = input.renderedHead ?? renderOrder[0] ?? null
+  const localHistory = input.localHistory === true
   const navigationInput = useMemo(() => ({
+    renderedHead, localHistory, historyPageCommitted: historyPageCommitted === true,
     firstSeq, loadingOlder, hasMore, historyLoadStatus, isOpen, loadOlder, consumeOlder, loadThrough,
     ...(historyRevision === undefined ? {} : { historyRevision }),
     ...(beforeLoadOlder === undefined ? {} : { beforeLoadOlder }),
@@ -82,8 +84,8 @@ export function useChatScroll(input: ChatScrollInput): ChatScrollState {
     ...(input.readerPositionChanged === undefined ? {} : { readerPositionChanged: input.readerPositionChanged }),
   }), [
     firstSeq, loadingOlder, hasMore, historyLoadStatus, isOpen, loadOlder, consumeOlder, loadThrough,
-    historyRevision, beforeLoadOlder, historyPageStarted, beforeConsumeOlder, revealEarlier, revealTurn, revealThrough,
-    input.readerPositionChanged,
+    renderedHead, localHistory, historyPageCommitted, historyRevision, beforeLoadOlder, historyPageStarted,
+    beforeConsumeOlder, revealEarlier, revealTurn, revealThrough, input.readerPositionChanged,
   ])
   const { navigation, busyTurn, historyPending, historyProcessing } = useChatNavigation(viewport, reading, navigationInput)
   const navigationSession = useRef(sessionId)
@@ -119,7 +121,7 @@ export function useChatScroll(input: ChatScrollInput): ChatScrollState {
       return
     }
     if (ownInput) {
-      navigation.cancel()
+      navigation.releasePosition()
       if (current.deferCompletedTurns && reading.followInputFold(true)) return
       // Steering lands at once: the running Turn keeps streaming above its echo, and that growth would push
       // the echo down under a native animation.
@@ -137,7 +139,7 @@ export function useChatScroll(input: ChatScrollInput): ChatScrollState {
       || current.running !== previous.running
       || current.steeringId !== previous.steeringId || current.submissionId !== previous.submissionId
     if (tipChanged && reading.followingTail) {
-      navigation.cancel()
+      navigation.releasePosition()
       if (current.deferCompletedTurns && reading.followInputFold(false)) return
       reading.followTail()
     } else navigation.reconcile()
@@ -150,6 +152,7 @@ export function useChatScroll(input: ChatScrollInput): ChatScrollState {
         if (!event.movedByReader && viewport.motion.foldActive()) return
         navigation.readerMoved(event.movedByReader)
         reading.onScroll(event)
+        if (event.movedByReader) navigation.requestHistoryCheck()
       },
       scrollEnd: (outer) => {
         reading.onScrollEnd(outer)

@@ -1834,7 +1834,7 @@ describe('ChatView', () => {
     expect(h.consumeOlder).toHaveBeenCalledTimes(1)
   })
 
-  it('reaches the first mixed node after multiple remote pages and repeated local earlier loads', async () => {
+  it('reaches the first mixed node across local and remote pages with one click and upward scrolling', async () => {
     const RailObserver = ResizeObserver
     const observers = new Map<Element, { observer: ResizeObserver; callback: ResizeObserverCallback }>()
     class ResizeObserverStub extends RailObserver {
@@ -1898,14 +1898,20 @@ describe('ChatView', () => {
     }
     readerScroll(scroller, 400)
     record()
-    for (const [page, [start, end]] of [[801, 1000], [601, 800], [1, 600]].entries()) {
-      // Reach the currently loaded head before requesting the next Host page.
-      for (let clicks = 0; record()[0] !== key(nodes[0]!) && clicks < 10; clicks++) {
-        fireEvent.click(view.getByText('加载更早'))
-        record()
+    readerScroll(scroller, 0)
+    await historyFrame()
+    expect(h.loadOlder).not.toHaveBeenCalled()
+    fireEvent.click(view.getByText('加载更早'))
+    const scrollToLoadedHead = async () => {
+      for (let pages = 0; record()[0] !== key(nodes[0]!) && pages < 10; pages++) {
+        readerScroll(scroller, 0)
+        await historyFrame()
       }
       expect(record()[0]).toBe(key(nodes[0]!))
-      fireEvent.click(view.getByText('加载更早'))
+    }
+    for (const [page, [start, end]] of [[801, 1000], [601, 800], [1, 600]].entries()) {
+      await scrollToLoadedHead()
+      readerScroll(scroller, 0)
       await historyFrame()
       expect(h.loadOlder).toHaveBeenCalledTimes(page + 1)
       const appended = mixed(1121 + page * 3, 1123 + page * 3)
@@ -1921,13 +1927,7 @@ describe('ChatView', () => {
         h.setChat({ nodes })
         if (page === 2) h.setSession({ hasMore: false })
       }) })
-      // A live user append can move the local slice; reveal it before consuming the ready page.
-      for (let clicks = 0; record()[0] !== key(nodes[0]!) && clicks < 10; clicks++) {
-        fireEvent.click(view.getByText('加载更早'))
-        record()
-      }
-      expect(record()[0]).toBe(key(nodes[0]!))
-      fireEvent.click(view.getByText('加载更早'))
+      readerScroll(scroller, 0)
       await historyFrame()
       expect(h.consumeOlder).toHaveBeenCalledTimes(page + 1)
       record()
@@ -1937,7 +1937,7 @@ describe('ChatView', () => {
     expect(nodes.some(node => node.kind === 'assistant')).toBe(true)
     expect(nodes.some(node => node.kind === 'tool-result')).toBe(true)
 
-    // Exercise the top gate before continuing with explicit manual requests.
+    // The last Host page still has multiple local windows to reveal.
     expect(scroller.scrollHeight - scroller.clientHeight).toBeGreaterThan(400)
     readerScroll(scroller, 400)
     expect(scroller.scrollTop).toBe(400)
@@ -1952,16 +1952,10 @@ describe('ChatView', () => {
     readerScroll(scroller, 0)
     expect(scroller.scrollTop).toBe(0)
     await historyFrame()
-    // Reaching the top is not a request: only the history control loads or reveals rows.
-    expect(record()[0]).toBe(beforeTop)
+    expect(record()[0]).not.toBe(beforeTop)
+    expect(record()[0]).not.toBe(key(nodes[0]!))
+    await scrollToLoadedHead()
     expect(h.loadOlder).toHaveBeenCalledTimes(3)
-    let manualClicks = 0
-    while (record()[0] !== key(nodes[0]!) && manualClicks < 10) {
-      fireEvent.click(view.getByText('加载更早'))
-      manualClicks++
-      record()
-    }
-    expect(manualClicks).toBeGreaterThanOrEqual(2)
     expect(record()[0]).toBe('fixture:user:1')
     readerScroll(scroller, 760)
     readerScroll(scroller, 0)
@@ -4777,6 +4771,53 @@ describe('ChatView', () => {
     expect(processToggle.getAttribute('aria-expanded')).toBe('false')
     expect(processRow.getAttribute('hidden')).toBe('until-found')
   }))
+
+  it.each([[1, false], [53, false], [1, true], [43, true]] as const)(
+    'defers only mid-Turn context at Step %i with missing answer boundary %s', (number, unbounded) => {
+      const source = chatSnapshotFixture({
+        nodes: [context(1, 'unassigned'), reasoningAssistant(2, 'working', 1, number), toolResult(3, 'partial'),
+          assistant(4, 'reply', 1, number + 1)],
+      })
+      const owner = source.timeline.turns.get(1)!
+      if (unbounded) {
+        const data = owner.data as typeof owner.data & { set(key: 'turn-process', value: TurnProcessSpec): void }
+        data.set('turn-process', { ...data.get('turn-process')!, openaiFormat: true, answerAnchorSeq: null, answerStep: null })
+      }
+      const step: TurnLocation['steps'][number] = {
+        turn: 1, step: number, start: undefined, end: undefined, status: 'unknown',
+        data: { get: () => undefined, source: () => ({ getSnapshot: () => undefined, subscribe: () => () => {} }) },
+      }
+      const turn: TurnLocation = { ...owner, status: 'unknown', steps: [step] }
+      const chat = new ChatSnapshotBuilder().replace({
+        nodes: source.nodes.values().map(node => node.location.kind === 'turn'
+          ? { ...node, location: { kind: 'step' as const, turn, step } } : node),
+        timeline: { turnOrder: [1], turns: new Map([[1, turn]]) },
+      })
+      const h = makeHarness({ chat, hasMore: true, running: true })
+      const view = render(<h.ChatView {...h.props} />)
+      expect(view.container.querySelector('[data-chat-node-key="fixture:context:1"]') !== null).toBe(number === 1)
+      expect(view.getByText('reply')).toBeTruthy()
+      act(() => { h.set({ hasMore: false }) })
+      expect(view.container.querySelector('[data-chat-node-key="fixture:context:1"]')).toBeTruthy()
+    },
+  )
+
+  it('keeps unassigned page-leading context inside a partial fold until expanded or resolved', () => {
+    const h = makeHarness({
+      nodes: [context(1, 'unassigned'), reasoningAssistant(2, 'working'), toolResult(3, 'partial'), assistant(4, 'answer', 1, 2)],
+      turnEnds: new Map([[1, 5]]), hasMore: true,
+    })
+    const view = render(<h.ChatView {...h.props} />)
+    const toggle = turnProcessControl(view.container)!
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(view.container.querySelector('[data-chat-node-key="fixture:context:1"]')).toBeNull()
+    fireEvent.click(toggle)
+    expect(view.container.querySelector('[data-chat-node-key="fixture:context:1"]')).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(view.container.querySelector('[data-chat-node-key="fixture:context:1"]')).toBeNull()
+    act(() => { h.set({ hasMore: false }) })
+    expect(view.container.querySelector('[data-chat-node-key="fixture:context:1"]')).toBeTruthy()
+  })
 
   it('folds a recorded Turn end independently of remaining history or a loaded start', () => {
     const h = makeHarness({
