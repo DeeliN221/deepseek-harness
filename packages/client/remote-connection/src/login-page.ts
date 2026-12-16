@@ -100,7 +100,7 @@ export function enterAuthenticationPage(
       event.preventDefault()
       if (pending !== undefined) return
       let token = input.value.trim()
-      if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+      if (!/^[\x21-\x7E]{1,256}$/.test(token)) {
         try {
           const values = new URL(token).searchParams.getAll('token')
           token = values.length === 1 ? values.join('') : ''
@@ -109,7 +109,7 @@ export function enterAuthenticationPage(
           token = ''
         }
       }
-      if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+      if (!/^[\x21-\x7E]{1,256}$/.test(token)) {
         error.textContent = t.tokenInvalid
         input.setAttribute('aria-invalid', 'true')
         return
