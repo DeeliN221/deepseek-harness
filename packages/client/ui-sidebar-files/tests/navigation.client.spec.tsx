@@ -63,7 +63,7 @@ function harness() {
   const list = vi.fn<ListWorkspaceDirectory>(() => { throw new Error('Navigation must not list directories') })
   const watch = vi.fn<WatchWorkspaceDirectory>(() => { throw new Error('Navigation must not open directory watches') })
   const canOpen = createSnapshotStore((_address: string) => true)
-  const face = filesFace(list, watch, canOpen, (sessionId, tabId) => {
+  const face = filesFace(list, watch, canOpen, createSnapshotStore<string | undefined>(undefined), (sessionId, tabId) => {
     expect(sessionId).toBe(SESSION)
     const tab = tabs.get(tabId)
     if (tab === undefined) throw new Error(`Unknown test tab: ${tabId}`)

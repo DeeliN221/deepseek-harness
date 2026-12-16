@@ -285,6 +285,8 @@ export interface FilesInjected {
    */
   readonly toggleDrawn: (paneId: PaneId, toggle: HTMLElement | null) => void
   readonly hooks: {
+    /** Home of the connected Host account. */
+    readonly home: HostObservable<string | undefined>
     /** Whether some registered tab type can open an address; a new predicate whenever the tab types change. */
     readonly canOpen: HostObservable<(address: string) => boolean>
   }
@@ -414,6 +416,7 @@ export type PlaceFace = (tabId: TabId, face: FilesInjected) => () => void
  * @param list - the bound `workspaceFiles.list` call.
  * @param watch - target-scoped directory observation.
  * @param canOpen - whether some tab type can open an address.
+ * @param home - connected Host account home.
  * @param navigationOf - the attached tab's navigation; subscriptions end with this plugin or their disposer.
  * @param search - the workspace search.
  * @param preferences - every workspace's search preferences, shared by every Session.
@@ -423,6 +426,7 @@ export function filesFace(
   list: ListWorkspaceDirectory,
   watch: WatchWorkspaceDirectory,
   canOpen: HostObservable<(address: string) => boolean>,
+  home: HostObservable<string | undefined>,
   navigationOf: (sessionId: SessionId, tabId: TabId) => HostObservable<SidebarRightTabNavigation>,
   search: SearchWorkspace,
   preferences: WorkspaceSearchPreferenceBook,
@@ -1123,7 +1127,7 @@ export function filesFace(
         if (pane !== undefined) pane.toggle = undefined
         drop(paneId)
       },
-      hooks: { canOpen },
+      hooks: { canOpen, home },
       keyedHooks: { rowWidth: paneId => record(paneId as PaneId).width, searchPreferences: cwd => preferences.source(cwd) },
     }
     return face

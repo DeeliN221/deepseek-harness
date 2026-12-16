@@ -23,7 +23,8 @@ function session(id: string, book: WorkspaceSearchPreferenceBook) {
   const instance = createFilesStore().create()
   const script = scriptedList()
   const searches = scriptedSearch(['src/a.ts'])
-  const face = filesFace(script.list, script.watch, CAN_OPEN, NO_NAVIGATION, searches.search, book)(
+  const home = { getSnapshot: () => undefined, subscribe: () => () => {} }
+  const face = filesFace(script.list, script.watch, CAN_OPEN, home, NO_NAVIGATION, searches.search, book)(
     id as SessionId, instance, () => () => {},
   )
   const tab = new AbortController()

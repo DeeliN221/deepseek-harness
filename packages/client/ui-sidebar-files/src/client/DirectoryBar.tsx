@@ -8,8 +8,7 @@ import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots/c
 import { isAbsoluteWorkspacePath, pathPartsOf, resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import type { NavigatorToggleInput } from './NavigatorToggle.tsx'
 import type { FilesInjected } from './face.ts'
-import { childPath, type createFilesStore } from './store.ts'
-import { isHiddenEntry } from './search-rules.ts'
+import type { createFilesStore } from './store.ts'
 import css from './FilesBody.module.css'
 
 /** The preview address and its file context menu. */
@@ -26,7 +25,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       props: DirectoryBarInput
       store: ReturnType<typeof createFilesStore>
       locale: 'sidebarFiles'
-      inject: Pick<FilesInjected, 'navigate'>
+      inject: Pick<FilesInjected, 'navigate'> & { hooks: Pick<FilesInjected['hooks'], 'home'> }
     }
   }
 }
@@ -44,7 +43,7 @@ export function containingDirectory(path: string): string | undefined {
 }
 
 type BarProps = Pick<FactoryComponentPropsOf<'sidebar.files.address'>,
-  'useTabInfo' | 'sessionId' | 'useSessions' | 'useStore' | 'navigate' | 't' | 'useContextMenu'>
+  'useTabInfo' | 'sessionId' | 'useSessions' | 'useHome' | 'useStore' | 'navigate' | 't' | 'useContextMenu'>
   & Partial<Pick<FactoryComponentPropsOf<'sidebar.files.address'>, 'file' | 'pathTrigger'>>
 
 /**
@@ -53,9 +52,10 @@ type BarProps = Pick<FactoryComponentPropsOf<'sidebar.files.address'>,
  * @returns the header address and available directory choices.
  */
 export function DirectoryBar(props: BarProps): ReactNode {
-  const { useTabInfo, sessionId, useSessions, useStore, navigate, t, useContextMenu, file, pathTrigger } = props
+  const { useTabInfo, sessionId, useSessions, useHome, useStore, navigate, t, useContextMenu, file, pathTrigger } = props
   const { panel } = useTabInfo()
   const { getTriggerProps } = useContextMenu()
+  const home = useHome(value => value)
   const cwd = useSessions(sessions => selectSessionDirectory(sessions, sessionId))
   const state = useStore(store => store.byPane[panel.id])
   const open = file === undefined || state?.open === true
@@ -104,13 +104,19 @@ export function DirectoryBar(props: BarProps): ReactNode {
   const level = state?.tree?.root === directory ? state.tree.levels[directory] : undefined
   const choices: string[] = []
   let parent = level?.kind === 'ready' ? level.level.parentPath : containingDirectory(directory)
-  while (parent && parent !== directory) {
-    choices.push(parent)
-    parent = containingDirectory(parent)
+  const atHome = (path: string): boolean => {
+    if (!home) return false
+    if (/^(?:[A-Za-z]:|[\\/]{2})/.test(home)) {
+      const key = (value: string) => value.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()
+      return key(path) === key(home)
+    }
+    return path.replace(/\/+$/, '') === home.replace(/\/+$/, '')
   }
-  if (level?.kind === 'ready') {
-    for (const entry of level.level.entries) {
-      if (entry.type === 'directory' && !isHiddenEntry(entry)) choices.push(childPath(directory, entry.name))
+  if (!atHome(directory)) {
+    while (parent && parent !== directory) {
+      choices.push(parent)
+      if (atHome(parent)) break
+      parent = containingDirectory(parent)
     }
   }
   return <>

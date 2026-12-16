@@ -59,6 +59,7 @@ interface MockedTabActions {
 
 /** What the tab and its pane look like to the components; a spec may change it and rerender. */
 export interface Placement {
+  readonly home?: string
   contentId: string
   isFloating?: boolean
   /** The tab drawing; a spec changes it, with `signal`, to replace the tab in the same pane. */
@@ -130,7 +131,8 @@ function harness(placement: Placement, controller: AbortController, book: Worksp
   // The owner's count of drawings that placed the face beside each tab.
   const placed = new Map<TabId, number>()
   const navigation = createSnapshotStore({ address: placement.contentId, params: placement.params, revision: 0 })
-  const face = filesFace(script.list, script.watch, canOpen, () => navigation, search, book)(SESSION, instance, (tabId) => {
+  const home = createSnapshotStore(placement.home)
+  const face = filesFace(script.list, script.watch, canOpen, home, () => navigation, search, book)(SESSION, instance, (tabId) => {
     placed.set(tabId, (placed.get(tabId) ?? 0) + 1)
     return () => { placed.set(tabId, placed.get(tabId)! - 1) }
   })
@@ -182,6 +184,7 @@ function harness(placement: Placement, controller: AbortController, book: Worksp
       const source = keyedHooks.rowWidth(paneId)
       return useSyncExternalStore(listener => source.subscribe(listener), () => source.getSnapshot())
     },
+    useHome: <S,>(sel: (home: string | undefined) => S) => sel(hooks.home.getSnapshot()),
     useCanOpen: <S,>(sel: (check: (address: string) => boolean) => S) =>
       sel(useSyncExternalStore(listener => hooks.canOpen.subscribe(listener), () => hooks.canOpen.getSnapshot())),
     useSearchPreferences: (cwd: string) => {

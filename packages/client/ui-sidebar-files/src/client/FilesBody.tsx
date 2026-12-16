@@ -42,7 +42,7 @@ export type FilesBodyProps =
  */
 export function FilesBody(props: FilesBodyProps): ReactNode {
   const {
-    useTabInfo, sessionId, useSessions, useStore, actions, refresh, focus, placeBeside, reveal,
+    useTabInfo, sessionId, useSessions, useHome, useStore, actions, refresh, focus, placeBeside, reveal,
     navigate, setAutoRefresh, renderSlot, renderFactorySlot, t, useContextMenu,
   } = props
   const { tab, panel } = useTabInfo()
@@ -87,7 +87,7 @@ export function FilesBody(props: FilesBodyProps): ReactNode {
   return (
     <div className={css.page} data-files-page>
       <div className={css.header}>
-        <DirectoryBar useTabInfo={useTabInfo} sessionId={sessionId} useSessions={useSessions} useStore={useStore}
+        <DirectoryBar useTabInfo={useTabInfo} sessionId={sessionId} useSessions={useSessions} useHome={useHome} useStore={useStore}
           navigate={navigate} t={t} useContextMenu={useContextMenu} />
         {parentDirectory !== undefined && parentDirectory !== directory && <Tooltip label={t('path.parent')} side="bottom" portal>
           <button type="button" className={css.tool} aria-label={t('path.parent')} data-files-parent

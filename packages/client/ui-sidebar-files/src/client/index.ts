@@ -90,7 +90,12 @@ export function apply(ctx: ClientContext): void {
   const handle = createFilesStore()
   // One book for the plugin, not per Session: Sessions rooted at the same workspace share its preferences.
   const preferences = createSearchPreferenceBook(createSnapshotStore<unknown>({}, { persist: { name: SEARCH_PREFERENCES_KEY } }))
-  const face = filesFace(createList(ctx.remote), createWatch(ctx.remote), canOpenOf(ctx.sidebarRightTabs), (sessionId, tabId) => {
+  const remote = ctx.remote
+  const home = {
+    getSnapshot: () => remote.$host.home,
+    subscribe: (listener: () => void) => ctx.on('connection/reset', listener),
+  }
+  const face = filesFace(createList(remote), createWatch(remote), canOpenOf(ctx.sidebarRightTabs), home, (sessionId, tabId) => {
     const source = ctx.sidebarRight.tabDomain.occurrence(sessionId, { id: tabId }).navigation
     return {
       getSnapshot: () => source.getSnapshot(),
