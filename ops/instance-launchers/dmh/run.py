@@ -33,6 +33,21 @@ def ready():
             and BOOTSTRAP.exists() and workspace_ready.is_set())
 
 
+def extra_trusted_hosts(value=None):
+    """Return the additional browser authorities allowed by the deployment."""
+    text = os.environ.get('DSH_EXTRA_TRUSTED_HOSTS', '') if value is None else value
+    return [item.strip() for item in text.split(',') if item.strip()]
+
+
+def build_web_command(cli, bind, port, public_url, extra_hosts=()):
+    """Keep the public authority and explicitly configured private aliases trusted."""
+    command = ['node', cli, 'web', '--no-open', '--host', bind, '--port', str(port),
+               '--public-url', public_url, '--trusted-host', urllib.parse.urlsplit(public_url).netloc]
+    for host in extra_hosts:
+        command += ['--trusted-host', host]
+    return command
+
+
 def initialize_workspace():
     attempts = 0
     while not stopping.is_set():
@@ -253,10 +268,8 @@ def main():
     if not key:
         raise SystemExit('Magpie credential is empty')
     env['MAGPIE_LINE_00000001_API_KEY'] = key
-    host = urllib.parse.urlsplit(PUBLIC_URL).netloc
-    command = ['node', selected_cli,
-               'web', '--no-open', '--host', BIND, '--port', str(WEB_PORT),
-               '--public-url', PUBLIC_URL, '--trusted-host', host]
+    command = build_web_command(selected_cli, BIND, WEB_PORT, PUBLIC_URL,
+                                extra_hosts=extra_trusted_hosts())
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGINT, shutdown)
     process = subprocess.Popen(command, env=env, cwd='/home/xbugs/dsh/users/dmh/workspace',
