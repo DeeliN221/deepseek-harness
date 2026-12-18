@@ -7,14 +7,15 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
+import { isSearchOnlyCommand } from './execution-policy.ts'
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
     /**
-     * Required identity linking a Bash job to its execution-timeout recovery budget.
-     * @param data - registered job and command/directory/environment fingerprint.
+     * Required identity linking a Bash job to recovery admission.
+     * @param data - job identity, command/directory/environment fingerprint, and search classification when recorded.
      */
-    'bash/execution-registered': { readonly jobId: JobId; readonly fingerprint: string }
+    'bash/execution-registered': { readonly jobId: JobId; readonly fingerprint: string; readonly searchOnly?: boolean }
     /**
      * Required timeout recovery consumption for a foreground command without a job.
      * @param data - command/directory/environment fingerprint that exhausted its foreground deadline.
@@ -24,7 +25,9 @@ declare module '@deepseek-ai/dsh-session/types' {
 }
 
 const stateSchema = z.object({
-  jobs: z.record(z.string(), z.object({ fingerprint: z.string(), timedOut: z.boolean(), unconfirmed: z.boolean() })),
+  jobs: z.record(z.string(), z.object({
+    fingerprint: z.string(), timedOut: z.boolean(), unconfirmed: z.boolean(), searchOnly: z.boolean().optional(),
+  })),
   timeouts: z.record(z.string(), z.number().int().nonnegative()),
   total: z.number().int().nonnegative(),
 })
@@ -38,7 +41,7 @@ function consumeTimeout(state: AttemptState, fingerprint: string): AttemptState 
 
 /** Fold only live jobs and timeout counts since the last admitted user input. */
 export const executionAttemptsDefinition = {
-  key: 'bashExecutionAttempts', stateVersion: 1, stateSchema,
+  key: 'bashExecutionAttempts', stateVersion: 2, stateSchema,
   init: (): AttemptState => ({ jobs: {}, timeouts: {}, total: 0 }),
   apply: (state, event) => {
     switch (event.type) {
@@ -47,7 +50,10 @@ export const executionAttemptsDefinition = {
           ? { ...state, timeouts: {}, total: 0 } : state
       case 'bash/execution-registered':
         return { ...state, jobs: {
-          ...state.jobs, [event.data.jobId]: { fingerprint: event.data.fingerprint, timedOut: false, unconfirmed: false },
+          ...state.jobs, [event.data.jobId]: {
+            fingerprint: event.data.fingerprint, timedOut: false, unconfirmed: false,
+            ...event.data.searchOnly === undefined ? {} : { searchOnly: event.data.searchOnly },
+          },
         } }
       case 'bash/execution-timeout':
         return consumeTimeout(state, event.data.fingerprint)
@@ -58,15 +64,19 @@ export const executionAttemptsDefinition = {
       case 'job/execution-timeout': {
         const job = state.jobs[event.data.jobId]
         if (job === undefined || job.timedOut) return state
+        const countTimeout = job.searchOnly ?? isSearchOnlyCommand(event.data.label)
+        const next = countTimeout ? consumeTimeout(state, job.fingerprint) : state
         return {
-          ...consumeTimeout(state, job.fingerprint),
+          ...next,
           jobs: { ...state.jobs, [event.data.jobId]: { ...job, timedOut: true } },
         }
       }
       case 'job/settled': {
         const job = state.jobs[event.data.jobId]
         if (job === undefined) return state
-        const next = !job.timedOut && event.data.executionTimeout !== undefined ? consumeTimeout(state, job.fingerprint) : state
+        const countTimeout = !job.timedOut && event.data.executionTimeout !== undefined
+          && (job.searchOnly ?? isSearchOnlyCommand(event.data.label))
+        const next = countTimeout ? consumeTimeout(state, job.fingerprint) : state
         if (event.data.executionTimeout?.stopConfirmed === false || (job.unconfirmed && !event.data.producerReported)) {
           return { ...next, jobs: {
             ...state.jobs, [event.data.jobId]: { ...job, timedOut: job.timedOut || event.data.executionTimeout !== undefined },
@@ -80,7 +90,7 @@ export const executionAttemptsDefinition = {
   },
 } satisfies ProjectionDefinition<'bashExecutionAttempts', AttemptState>
 
-/** Configured timeout recovery limits; only admitted user input resets their counts. */
+/** Configured search timeout recovery limits; only admitted user input resets their counts. */
 export interface ExecutionAttemptPolicy {
   readonly maxTimeoutsPerCommand: number
   readonly maxTimeoutsPerRequest: number
@@ -89,9 +99,9 @@ export interface ExecutionAttemptPolicy {
 /** Package-private admission methods backed by the registered Session projection. */
 export interface ExecutionAttempts {
   /** Reject exhausted recovery or an execution whose stop remains unconfirmed. */
-  check(agent: Agent | undefined, fingerprint: string): void
+  check(agent: Agent | undefined, fingerprint: string, search: boolean): void
   /** Persist the admitted job identity before its asynchronous preparation completes. */
-  record(session: Session | undefined, jobId: JobId, fingerprint: string): void
+  record(session: Session | undefined, jobId: JobId, fingerprint: string, searchOnly: boolean): void
   /** Consume recovery for a foreground-only deadline with no registered job. */
   recordTimeout(session: Session | undefined, fingerprint: string): void
 }
@@ -116,21 +126,22 @@ export function executionFingerprint(command: string, cwd: string, environment =
 export async function executionAttempts(ctx: Context, policy: ExecutionAttemptPolicy): Promise<ExecutionAttempts> {
   const projection = await ctx.sessionProjections.register(executionAttemptsDefinition)
   return {
-    check(agent, fingerprint) {
+    check(agent, fingerprint, search) {
       if (agent === undefined) return
       const state = projection.stateOf(agent.session)
       if (Object.values(state.jobs).some(job => job.timedOut || job.unconfirmed)) {
         throw new HarnessError('A previous Bash execution has unconfirmed resource release. Inspect its job before starting more commands.', 'BASH_STOP_UNCONFIRMED')
       }
+      if (!search) return
       if ((state.timeouts[fingerprint] ?? 0) >= policy.maxTimeoutsPerCommand) {
         throw new HarnessError('This command and directory already exhausted the execution time limit. Narrow the scope, split the work, or use a different method; do not repeat the same command.', 'BASH_TIMEOUT_RETRY_LIMIT')
       }
       if (state.total >= policy.maxTimeoutsPerRequest) {
-        throw new HarnessError('Bash timeout recovery attempts are exhausted for this user request. Preserve partial results and report the remaining scope; new user input is required for more commands.', 'BASH_TIMEOUT_RECOVERY_LIMIT')
+        throw new HarnessError('Search timeout recovery attempts are exhausted for this user request. Preserve partial results and report the remaining scope; new user input is required for more searches. Other commands may continue.', 'BASH_TIMEOUT_RECOVERY_LIMIT')
       }
     },
-    record(session, jobId, fingerprint) {
-      session?.append('bash/execution-registered', { jobId, fingerprint })
+    record(session, jobId, fingerprint, searchOnly) {
+      session?.append('bash/execution-registered', { jobId, fingerprint, searchOnly })
     },
     recordTimeout(session, fingerprint) {
       session?.append('bash/execution-timeout', { fingerprint })

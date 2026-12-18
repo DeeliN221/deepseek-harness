@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.3.0-rc.2/bash-search-deadline/guide.md
+/:
+  en: f9d6b2621121db41
+  zh: 7337259ef9ad4cd2
+/bash-search-execution-deadline:
+  en: ea6f1bdac054f503
+  zh: fcbeee89298dba5b
+/bash-search-execution-deadline/change:
+  en: a163bb04a113b92d
+  zh: 78d998b42eed4ef7
+/bash-search-execution-deadline/migration:
+  en: 807d37f4546f2ed0
+  zh: 6594d07a3f5fd77b

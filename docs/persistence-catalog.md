@@ -30,7 +30,7 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:approval/policy` | event | `26718e15e7e395bce9642dba5bbe09b3b1a4ce2213d20d566cd9207d7fc5fb78` | [`{ type: "approval/policy" }`](#persistence-type-sha256-26718e15e7e395bce9642dba5bbe09b3b1a4ce2213d20d566cd9207d7fc5fb78) |
 | `event:assistant/attempt` | event | `15d5dfdd822aa35e115afd74a8982825a493880457774e6850bc1520b50875e4` | [`{ type: "assistant/attempt" }`](#persistence-type-sha256-15d5dfdd822aa35e115afd74a8982825a493880457774e6850bc1520b50875e4) |
 | `event:assistant/message` | event | `1033093edd0db80ff410e00830b523405e00bb0c7684948e531ff65095799625` | [`{ type: "assistant/message" }`](#persistence-type-sha256-1033093edd0db80ff410e00830b523405e00bb0c7684948e531ff65095799625) |
-| `event:bash/execution-registered` | event | `80f06aedf175b383b02072459413973910ac17de3e8b013690dbde25922e8b58` | [`{ type: "bash/execution-registered" }`](#persistence-type-sha256-80f06aedf175b383b02072459413973910ac17de3e8b013690dbde25922e8b58) |
+| `event:bash/execution-registered` | event | `9e8ea6aaa820ada4f0bbf1f177828ef6306b93e772e5dc774c97e3812a7b5e10` | [`{ type: "bash/execution-registered" }`](#persistence-type-sha256-9e8ea6aaa820ada4f0bbf1f177828ef6306b93e772e5dc774c97e3812a7b5e10) |
 | `event:bash/execution-timeout` | event | `a7022706eb27f48141fe006645295f6e7d7d140a8a2f0d9e246940e453a2597e` | [`{ type: "bash/execution-timeout" }`](#persistence-type-sha256-a7022706eb27f48141fe006645295f6e7d7d140a8a2f0d9e246940e453a2597e) |
 | `event:command/done` | event | `15196447222782e773eb943c92b18316ce96b9af0f0cfddb6e57ba8274ecc5ff` | [`{ type: "command/done" }`](#persistence-type-sha256-15196447222782e773eb943c92b18316ce96b9af0f0cfddb6e57ba8274ecc5ff) |
 | `event:command/run` | event | `37184378c6439257d105c4e2022d80fc9c3a3f7c7f6ac661b00bc9f18d871006` | [`{ type: "command/run" }`](#persistence-type-sha256-37184378c6439257d105c4e2022d80fc9c3a3f7c7f6ac661b00bc9f18d871006) |
@@ -361,10 +361,10 @@ Source: [`packages/core/session/src/types.ts`](../packages/core/session/src/type
 
 ```ts persistence-catalog
 /**
- * Required identity linking a Bash job to its execution-timeout recovery budget.
- * @param data - registered job and command/directory/environment fingerprint.
+ * Required identity linking a Bash job to recovery admission.
+ * @param data - job identity, command/directory/environment fingerprint, and search classification when recorded.
  */
-'bash/execution-registered': { readonly jobId: JobId; readonly fingerprint: string }
+'bash/execution-registered': { readonly jobId: JobId; readonly fingerprint: string; readonly searchOnly?: boolean }
 ```
 
 Source: [`packages/shell/tool-bash/src/execution-attempts.ts`](../packages/shell/tool-bash/src/execution-attempts.ts)
@@ -7668,11 +7668,11 @@ Sources: [`packages/shell/tool-bash/src/execution-attempts.ts`](../packages/shel
 |---|---|---|
 | `fingerprint` | required | `string` |
 
-<a id="persistence-type-sha256-fed925409977d1442cc1ef125052f2a1951c4b1358b8652498fb2b22f5574b79"></a>
+<a id="persistence-type-sha256-7706e20c5e771076f49bf9cdae4599088d94ff7d07f95ae26cb5438086e3652e"></a>
 
-### `{ fingerprint, jobId }`
+### `{ fingerprint, jobId, searchOnly? }`
 
-SHA-256: `fed925409977d1442cc1ef125052f2a1951c4b1358b8652498fb2b22f5574b79`
+SHA-256: `7706e20c5e771076f49bf9cdae4599088d94ff7d07f95ae26cb5438086e3652e`
 
 Sources: [`packages/shell/tool-bash/src/execution-attempts.ts`](../packages/shell/tool-bash/src/execution-attempts.ts)
 
@@ -7680,6 +7680,7 @@ Sources: [`packages/shell/tool-bash/src/execution-attempts.ts`](../packages/shel
 |---|---|---|
 | `fingerprint` | required | `string` |
 | `jobId` | required | `string` |
+| `searchOnly` | optional | `boolean` |
 
 <a id="persistence-type-sha256-45a44f1a4ffb6c409b21cf798520a17c5e91fc7fee07a6333d1e76b5256ca214"></a>
 
@@ -9976,17 +9977,17 @@ SHA-256: `1033093edd0db80ff410e00830b523405e00bb0c7684948e531ff65095799625`
 | `time` | required | `number` |
 | `type` | required | `"assistant/message"` |
 
-<a id="persistence-type-sha256-80f06aedf175b383b02072459413973910ac17de3e8b013690dbde25922e8b58"></a>
+<a id="persistence-type-sha256-9e8ea6aaa820ada4f0bbf1f177828ef6306b93e772e5dc774c97e3812a7b5e10"></a>
 
 <a id="persistence-type-eventbashexecution-registered"></a>
 
 ### `{ type: "bash/execution-registered" }`
 
-SHA-256: `80f06aedf175b383b02072459413973910ac17de3e8b013690dbde25922e8b58`
+SHA-256: `9e8ea6aaa820ada4f0bbf1f177828ef6306b93e772e5dc774c97e3812a7b5e10`
 
 | Property | Presence | Type |
 |---|---|---|
-| `data` | required | [`{ fingerprint, jobId }`](#persistence-type-sha256-fed925409977d1442cc1ef125052f2a1951c4b1358b8652498fb2b22f5574b79) |
+| `data` | required | [`{ fingerprint, jobId, searchOnly? }`](#persistence-type-sha256-7706e20c5e771076f49bf9cdae4599088d94ff7d07f95ae26cb5438086e3652e) |
 | `ignorable` | optional | `true` |
 | `seq` | required | `number` |
 | `time` | required | `number` |

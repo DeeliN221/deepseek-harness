@@ -5706,11 +5706,13 @@ export interface Config {
    * controller) also runs under the deadline kill.
    */
   promoteOnTimeout?: boolean
-  /** Total execution time including preparation and foreground waiting (default 600000 ms); promotion does not reset it. */
+  /** Optional deployment-wide total execution limit including preparation and foreground waiting; promotion does not reset it. */
   executionTimeoutMs?: number
-  /** Same command/directory timeouts allowed per admitted user request before repeat admission is refused (default 1). */
+  /** Total execution limit for search-only commands (default 600000 ms), capped by executionTimeoutMs when set. */
+  scanExecutionTimeoutMs?: number
+  /** Same search command/directory timeouts allowed per admitted user request before repeat admission is refused (default 1). */
   maxTimeoutsPerCommand?: number
-  /** Total Bash execution timeouts allowed per admitted user request before recovery requires user input (default 3). */
+  /** Search execution timeouts allowed per admitted user request before further searches require user input (default 3). */
   maxTimeoutsPerRequest?: number
 }
 ```

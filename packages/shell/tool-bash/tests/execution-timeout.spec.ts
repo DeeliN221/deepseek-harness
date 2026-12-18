@@ -63,7 +63,7 @@ class ControlledShell extends ShellExecutor {
 }
 
 let ordinal = 0
-async function setup(config: ToolBash.Config = {}) {
+async function setup(config?: ToolBash.Config) {
   const ctx = new Context()
   provideWorkingDirectoryFixture(ctx)
   await ctx.plugin(SessionStore)
@@ -77,7 +77,7 @@ async function setup(config: ToolBash.Config = {}) {
   await ctx.plugin(ToolJobs, { autoDelivery: false })
   await ctx.plugin(ShellEnv)
   await ctx.plugin(ControlledShell)
-  await ctx.plugin(ToolBash, Object.assign({ executionTimeoutMs: 1000 }, config))
+  await ctx.plugin(ToolBash, config ?? { scanExecutionTimeoutMs: 1000 })
   const shell = ctx.shell as ControlledShell
   onTestFinished(async () => {
     for (const release of shell.releases) release()
@@ -262,9 +262,189 @@ describe('independent Bash execution deadlines', () => {
     const events = agent.session.snapshotEvents()
     const full = events.reduce(executionAttemptsDefinition.apply, executionAttemptsDefinition.init())
     expect(events.slice(prefix.length).reduce(executionAttemptsDefinition.apply, structuredClone(checkpoint))).toEqual(full)
+    expect(executionAttemptsDefinition.stateVersion).toBe(2)
     expect(full.total).toBe(1)
     expect(full.jobs).toEqual({})
     expect(executionFingerprint('grep needle .', '/a')).not.toBe(executionFingerprint('grep needle .', '/b'))
     expect(executionFingerprint('grep needle .', '/a')).not.toBe(executionFingerprint('grep needle .', '/a', 'remote'))
+  })
+
+  it('leaves ordinary background work without a deadline by default', async () => {
+    const { ctx, call } = await setup({})
+    const result = await call('sleep 30', { run_in_background: true })
+    expect(result.isError).toBe(false)
+    const id = ctx.jobs.list()[0]!.id
+    await vi.advanceTimersByTimeAsync(600_001)
+    expect(ctx.jobs.get(id)).toMatchObject({ status: 'running' })
+    expect(ctx.jobs.get(id).executionTimeout).toBeUndefined()
+    ctx.jobs.kill(id)
+    await vi.advanceTimersByTimeAsync(0)
+  })
+
+  it('leaves the general deadline unset when the plugin config schema applies defaults', async () => {
+    const config = ToolBash.Config({})
+    expect(config.executionTimeoutMs).toBeUndefined()
+    expect(config.scanExecutionTimeoutMs).toBe(600_000)
+    const { ctx, call } = await setup(config)
+    const result = await call('sleep 30', { run_in_background: true })
+    expect(result.isError).toBe(false)
+    const id = ctx.jobs.list()[0]!.id
+    await vi.advanceTimersByTimeAsync(600_001)
+    expect(ctx.jobs.get(id)).toMatchObject({ status: 'running' })
+    expect(ctx.jobs.get(id).executionTimeout).toBeUndefined()
+    ctx.jobs.kill(id)
+    await vi.advanceTimersByTimeAsync(0)
+  })
+
+  it('stops a search background command at the default ten-minute scan deadline', async () => {
+    const { ctx, call } = await setup({})
+    const result = await call('grep needle .', { run_in_background: true })
+    expect(result.isError).toBe(false)
+    const id = ctx.jobs.list()[0]!.id
+    await vi.advanceTimersByTimeAsync(599_999)
+    expect(ctx.jobs.get(id).status).toBe('running')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(ctx.jobs.get(id)).toMatchObject({ status: 'killed', executionTimeout: { timeoutMs: 600_000, stopConfirmed: true } })
+  })
+
+  it('does not classify an ordinary command by its search-like arguments', async () => {
+    const { ctx, call } = await setup({})
+    const result = await call('echo grep needle', { run_in_background: true })
+    expect(result.isError).toBe(false)
+    const id = ctx.jobs.list()[0]!.id
+    await vi.advanceTimersByTimeAsync(600_001)
+    expect(ctx.jobs.get(id)).toMatchObject({ status: 'running' })
+    ctx.jobs.kill(id)
+    await vi.advanceTimersByTimeAsync(0)
+  })
+
+  it('retains an explicit general deadline for ordinary work after promotion', async () => {
+    const { ctx, shell, call } = await setup({ executionTimeoutMs: 500 })
+    const pending = call('sleep 30', { timeoutMs: 100 })
+    await shell.started.promise
+    const id = ctx.jobs.list()[0]!.id
+    await vi.advanceTimersByTimeAsync(100)
+    expect(body(await pending)).toContain(`moved to background job ${id}`)
+    await vi.advanceTimersByTimeAsync(399)
+    expect(ctx.jobs.get(id).status).toBe('running')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(ctx.jobs.get(id)).toMatchObject({ status: 'killed', executionTimeout: { timeoutMs: 500, stopConfirmed: true } })
+  })
+
+  it('does not charge an ordinary foreground timeout to the search budget', async () => {
+    const { shell, call, owner } = await setup({ promoteOnTimeout: false })
+    const agent = await owner()
+    const execute = shell.execute.bind(shell)
+    vi.spyOn(shell, 'execute').mockImplementation(async (spec) => {
+      const proc = await execute(spec)
+      return { ...proc, result: async () => {
+        proc.kill()
+        return { ...(await proc.result()), timedOut: true, aborted: false }
+      } }
+    })
+    expect((await call('sleep 30', {}, agent)).isError).toBe(false)
+    expect((await call('sleep 30', {}, agent)).isError).toBe(false)
+    const events = agent.session.snapshotEvents()
+    expect(events.filter(event => event.type === 'bash/execution-timeout')).toHaveLength(0)
+    const state = events.reduce(executionAttemptsDefinition.apply, executionAttemptsDefinition.init())
+    expect(state.total).toBe(0)
+    expect(state.timeouts).toEqual({})
+  })
+
+  it('keeps an unlabeled foreground search marker blocking only later searches', async () => {
+    const { shell, call, owner } = await setup({ promoteOnTimeout: false })
+    const agent = await owner()
+    const execute = shell.execute.bind(shell)
+    vi.spyOn(shell, 'execute').mockImplementation(async (spec) => {
+      const proc = await execute(spec)
+      return { ...proc, result: async () => {
+        proc.kill()
+        return { ...(await proc.result()), timedOut: true, aborted: false }
+      } }
+    })
+    expect((await call('grep needle .', {}, agent)).isError).toBe(false)
+    expect(await call('grep needle .', {}, agent)).toMatchObject({ isError: true, error: { info: { code: 'BASH_TIMEOUT_RETRY_LIMIT' } } })
+    expect((await call('sleep 30', {}, agent)).isError).toBe(false)
+    const state = agent.session.snapshotEvents().reduce(executionAttemptsDefinition.apply, executionAttemptsDefinition.init())
+    expect(state.total).toBe(1)
+    expect(state.jobs).toEqual({})
+  })
+
+  it('keeps ordinary work allowed after search timeouts exhaust the request recovery limit', async () => {
+    const { call, owner } = await setup({ executionTimeoutMs: 100 })
+    const agent = await owner()
+    for (const command of ['grep first .', 'grep second ./src', 'grep third ./lib']) {
+      expect((await call(command, { run_in_background: true }, agent)).isError).toBe(false)
+      await vi.advanceTimersByTimeAsync(100)
+    }
+    expect(await call('grep fourth ./test', { run_in_background: true }, agent)).toMatchObject({ isError: true, error: { info: { code: 'BASH_TIMEOUT_RECOVERY_LIMIT' } } })
+    expect((await call('sleep 30', { run_in_background: true }, agent)).isError).toBe(false)
+    await vi.advanceTimersByTimeAsync(100)
+    const state = agent.session.snapshotEvents().reduce(executionAttemptsDefinition.apply, executionAttemptsDefinition.init())
+    expect(state.total).toBe(3)
+    expect(state.jobs).toEqual({})
+    expect((await call('sleep 30', { run_in_background: true }, agent)).isError).toBe(false)
+    expect(agent.session.snapshotEvents().reduce(executionAttemptsDefinition.apply, executionAttemptsDefinition.init()).total).toBe(3)
+  })
+
+  it('blocks ordinary commands when a search timeout has an unconfirmed stop', async () => {
+    const { shell, call, owner } = await setup({ executionTimeoutMs: 100 })
+    shell.holdResources = true
+    const agent = await owner()
+    await call('grep needle .', { run_in_background: true }, agent)
+    await vi.advanceTimersByTimeAsync(120)
+    expect(await call('grep alternate ./src', { run_in_background: true }, agent)).toMatchObject({ isError: true, error: { info: { code: 'BASH_STOP_UNCONFIRMED' } } })
+    expect(await call('sleep 30', { run_in_background: true }, agent)).toMatchObject({ isError: true, error: { info: { code: 'BASH_STOP_UNCONFIRMED' } } })
+  })
+
+  it('does not charge an ordinary job whose truncated label starts like a search', async () => {
+    const { call, owner } = await setup({ executionTimeoutMs: 100 })
+    const agent = await owner()
+    const command = `grep needle . # ${'x'.repeat(400)}\nsleep 30`
+    expect((await call(command, { run_in_background: true }, agent)).isError).toBe(false)
+    const registered = agent.session.snapshotEvents().find(event => event.type === 'bash/execution-registered')!
+    expect(registered.data.searchOnly).toBe(false)
+    await vi.advanceTimersByTimeAsync(100)
+    const timeout = agent.session.snapshotEvents().find(event => event.type === 'job/execution-timeout')!
+    expect(timeout.data.label).toMatch(/^grep needle \./)
+    expect(timeout.data.label).not.toBe(command)
+    const state = agent.session.snapshotEvents().reduce(executionAttemptsDefinition.apply, executionAttemptsDefinition.init())
+    expect(state.total).toBe(0)
+    expect(state.timeouts).toEqual({})
+    expect(state.jobs).toEqual({})
+  })
+
+  it('charges a search job with a truncated label from its explicit search flag', async () => {
+    const { call, owner } = await setup({ executionTimeoutMs: 100 })
+    const agent = await owner()
+    const command = `grep needle . # ${'x'.repeat(400)}`
+    expect((await call(command, { run_in_background: true }, agent)).isError).toBe(false)
+    const registered = agent.session.snapshotEvents().find(event => event.type === 'bash/execution-registered')!
+    expect(registered.data.searchOnly).toBe(true)
+    await vi.advanceTimersByTimeAsync(100)
+    const timeout = agent.session.snapshotEvents().find(event => event.type === 'job/execution-timeout')!
+    expect(timeout.data.label).toMatch(/^grep needle \./)
+    expect(timeout.data.label).not.toBe(command)
+    const state = agent.session.snapshotEvents().reduce(executionAttemptsDefinition.apply, executionAttemptsDefinition.init())
+    expect(state.total).toBe(1)
+    expect(state.jobs).toEqual({})
+  })
+
+  it('infers search timeouts from the label for legacy registration events without a flag', async () => {
+    const { ctx, call, owner } = await setup({ executionTimeoutMs: 100 })
+    const agent = await owner()
+    const command = `grep needle . # ${'x'.repeat(400)}\nsleep 30`
+    expect((await call(command, { run_in_background: true }, agent)).isError).toBe(false)
+    const job = ctx.jobs.list(agent.id)[0]!
+    const registered = agent.session.snapshotEvents().find(event => event.type === 'bash/execution-registered')!
+    agent.session.append('bash/execution-registered', { jobId: job.id, fingerprint: registered.data.fingerprint })
+    const before = agent.session.snapshotEvents().reduce(executionAttemptsDefinition.apply, executionAttemptsDefinition.init())
+    expect(before.jobs[job.id]!.searchOnly).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(100)
+    const timeout = agent.session.snapshotEvents().find(event => event.type === 'job/execution-timeout')!
+    expect(timeout.data.label).toMatch(/^grep needle \./)
+    const state = agent.session.snapshotEvents().reduce(executionAttemptsDefinition.apply, executionAttemptsDefinition.init())
+    expect(state.total).toBe(1)
+    expect(state.jobs).toEqual({})
   })
 })

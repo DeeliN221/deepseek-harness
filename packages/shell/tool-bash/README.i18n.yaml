@@ -9,8 +9,8 @@
   en: 76af715ac8c82942
   zh: d24ef2eef9e8f386
 /deepseek-ai-dsh-tool-bash/summary:
-  en: 4ab3c833bb9d1941
-  zh: 21230e214fbc9e3f
+  en: e4e1dd0b1e3116a1
+  zh: d69598ff083cbfa8
 /deepseek-ai-dsh-tool-bash/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -18,17 +18,17 @@
   en: ce38a6b62cd55a76
   zh: de63446836897f06
 /deepseek-ai-dsh-tool-bash/use-this-package/minimal-configuration:
-  en: 51faa9f26307d39f
-  zh: 7fc5fbfa8ce6888b
+  en: d3faec6396d3f410
+  zh: e44826a0d3db3216
 /deepseek-ai-dsh-tool-bash/use-this-package/running-a-command:
-  en: b44b80c18e4cd6fe
-  zh: 527e224b1d8e06cf
+  en: 019854c8e06f99b7
+  zh: f06f020e7cd6ab78
 /deepseek-ai-dsh-tool-bash/use-this-package/running-long-commands-in-the-background:
-  en: a5323bf099fd8f52
-  zh: f23b71dafbdbcfe4
+  en: 7c8e1bada3db6ad5
+  zh: 44ddc845dba6211c
 /deepseek-ai-dsh-tool-bash/use-this-package/foreground-commands-as-jobs:
-  en: e47c348db0bf6825
-  zh: 5d1715820ad8982c
+  en: c21ecb6f3b6bb037
+  zh: c9476ed09918bc56
 /deepseek-ai-dsh-tool-bash/use-this-package/sandboxed-execution-and-escalation:
   en: 1019dcc6e496440d
   zh: 58072e570275c842
@@ -36,8 +36,8 @@
   en: ef9171462a2d9744
   zh: 57251ec7d23d90c2
 /deepseek-ai-dsh-tool-bash/use-this-package/remote-background-commands:
-  en: 7dba3c9814b9a964
-  zh: 8dd4d0f2d3235348
+  en: f1615312f055a331
+  zh: 6e91c67ebbfb0d39
 /deepseek-ai-dsh-tool-bash/use-this-package/remote-confinement:
   en: 3c3c9890955eb0e9
   zh: 11052d17bd74494b
@@ -129,8 +129,8 @@
   en: f5d5f97a153f7c70
   zh: 31911b4f3506d6c8
 /deepseek-ai-dsh-tool-bash/known-limitations-and-deferred-work:
-  en: 361e77e98d262982
-  zh: a7bc2f23b105ab62
+  en: b4be9ae21749a920
+  zh: 1608e8aba8a30d30
 /deepseek-ai-dsh-tool-bash/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

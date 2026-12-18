@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-18-bash-search-classification.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-18-bash-search-classification.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-18-bash-search-classification:
+  en: c949e49917764aa8
+  zh: 713d1075f60fa699
+/2026-12-18-bash-search-classification/summary:
+  en: aaddb4847460f369
+  zh: 0b1e98c95aa6fe9e
+/2026-12-18-bash-search-classification/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-18-bash-search-classification/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-18-bash-search-classification/compatibility:
+  en: 01f2931526a1a036
+  zh: 1a87d7321c7710de
+/2026-12-18-bash-search-classification/verification:
+  en: 3de54b04f4140bfe
+  zh: 09544c946846cade
+/2026-12-18-bash-search-classification/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

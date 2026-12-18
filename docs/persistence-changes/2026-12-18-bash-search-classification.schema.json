@@ -1,0 +1,16 @@
+{
+  "formatVersion": 2,
+  "roots": [
+    {"key":"event:bash/execution-registered","kind":"event","event":"bash/execution-registered","surface":false,"digest":"9e8ea6aaa820ada4f0bbf1f177828ef6306b93e772e5dc774c97e3812a7b5e10"}
+  ],
+  "types": [],
+  "nodes": {
+    "0657d3ca5ac4e7bf": {"kind":"primitive","type":"number"},
+    "4cd48f3e5108bd6e": {"kind":"primitive","type":"string"},
+    "5a0dbc9201539d27": {"kind":"literal","value":"bash/execution-registered"},
+    "7706e20c5e771076": {"kind":"object","properties":[{"name":"fingerprint","type":"4cd48f3e5108bd6e","optional":false},{"name":"jobId","type":"4cd48f3e5108bd6e","optional":false},{"name":"searchOnly","type":"aa93010d0e521ad7","optional":true}],"indices":[]},
+    "9e8ea6aaa820ada4": {"kind":"object","properties":[{"name":"data","type":"7706e20c5e771076","optional":false},{"name":"ignorable","type":"dacf3d5f3e4ff619","optional":true},{"name":"seq","type":"0657d3ca5ac4e7bf","optional":false},{"name":"time","type":"0657d3ca5ac4e7bf","optional":false},{"name":"type","type":"5a0dbc9201539d27","optional":false}],"indices":[]},
+    "aa93010d0e521ad7": {"kind":"primitive","type":"boolean"},
+    "dacf3d5f3e4ff619": {"kind":"literal","value":true}
+  }
+}

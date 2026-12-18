@@ -157,7 +157,12 @@ function registerDaemon(ctx: Context, id: ToolHostId = buildHost, displayName = 
 
 type Registry = 'in process' | 'through a daemon' | 'none'
 
-async function setup(registry: Registry, options: { maxOutputBytes?: number; sandbox?: boolean; jobs?: boolean } = {}): Promise<Context> {
+async function setup(registry: Registry, options: {
+  maxOutputBytes?: number
+  sandbox?: boolean
+  jobs?: boolean
+  bash?: ToolBash.Config
+} = {}): Promise<Context> {
   const ctx = new Context()
   provideWorkingDirectoryFixture(ctx)
   await ctx.plugin(PersistedSessionDataService)
@@ -185,7 +190,7 @@ async function setup(registry: Registry, options: { maxOutputBytes?: number; san
     await ctx.plugin(ExecHostRegistry, registryConfig)
     registerDaemon(ctx)
   }
-  await ctx.plugin(ToolBash)
+  await ctx.plugin(ToolBash, options.bash ?? {})
   return ctx
 }
 
@@ -442,6 +447,22 @@ describe('exec-host bash', () => {
 })
 
 describe('exec-host background bash', () => {
+  it('stops searches at their deadline while regular remote work continues', async () => {
+    ctx = await setup('through a daemon', { jobs: true, bash: { scanExecutionTimeoutMs: 1500 } })
+    const regular = await startOnExecHost(ctx, 'echo $$ > normal-pid; until [ -e go ]; do sleep 0.02; done; echo regular-finished')
+    await processIds(path.join(dir, 'normal-pid'))
+    await writeFile(path.join(dir, 'grep'), '#!/usr/bin/env bash\nexec sleep 30\n', { mode: 0o755 })
+    const search = await startOnExecHost(ctx, './grep needle .')
+    await settledOutput(ctx, search)
+    expect(ctx.jobs.get(search)).toMatchObject({
+      status: 'killed', executionTimeout: { timeoutMs: 1500, stopConfirmed: true },
+    })
+    expect(ctx.jobs.get(regular).status).toBe('running')
+    await writeFile(path.join(dir, 'go'), '')
+    expect(await settledOutput(ctx, regular)).toContain('regular-finished\n[status: completed, exit code: 0]')
+    expect(ctx.jobs.get(regular).executionTimeout).toBeUndefined()
+  })
+
   it('stops at the target execution deadline without receiving a host cancellation', async () => {
     ctx = await setup('through a daemon')
     const append = vi.fn()

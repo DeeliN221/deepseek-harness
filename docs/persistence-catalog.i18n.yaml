@@ -9,8 +9,8 @@
   en: 1387c4505dde2faf
   zh: 48570fa1c13d6910
 /session-persistence-event-catalog/persistence-type-fingerprints:
-  en: 547370cb5727c442
-  zh: e0008ec260d65214
+  en: 55be605a9ee068c9
+  zh: 33c4411e413ecf47
 /session-persistence-event-catalog/event-envelope:
   en: dca22aee6198fb9f
   zh: af68e3e4c44ee5c7
@@ -1842,11 +1842,11 @@
   en: c2d5417ed2a50610
   zh: ad53128497f6cd41
 /session-persistence-event-catalog/resolved-persistence-types/fingerprint:
-  en: f7900caa7ea56f97
-  zh: b77811446dc9b47a
-/session-persistence-event-catalog/resolved-persistence-types/fingerprint-jobid:
-  en: 0d318a6b57f85add
-  zh: 78407c84b09f42e0
+  en: 114c64998829329f
+  zh: a4d93325f019e093
+/session-persistence-event-catalog/resolved-persistence-types/fingerprint-jobid-searchonly:
+  en: 3b724572b2d871d8
+  zh: 042d7b41be557151
 /session-persistence-event-catalog/resolved-persistence-types/header-reason-startsseries:
   en: 05a4a46a79f42036
   zh: dfea1ba47fcd60cd
@@ -2415,11 +2415,11 @@
   en: ef1ac690c3017dd1
   zh: b0286eb153ca853c
 /session-persistence-event-catalog/resolved-persistence-types/type-assistant-message:
-  en: 23da31bcd8df8ec8
-  zh: 74443ada2f464626
+  en: 8becedfa9f578c34
+  zh: 1162c4f0f31c5383
 /session-persistence-event-catalog/resolved-persistence-types/type-bash-execution-registered:
-  en: fd4b452592fafbee
-  zh: d67e58e6f7b74538
+  en: e1cdc06b20b13bad
+  zh: 1b7bfe6f7bf4efe7
 /session-persistence-event-catalog/resolved-persistence-types/type-bash-execution-timeout:
   en: f4cf9dc71919f1f7
   zh: 38c9fbef4ea8eb9d

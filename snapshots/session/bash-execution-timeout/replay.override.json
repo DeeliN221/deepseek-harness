@@ -12,7 +12,7 @@
         "index": 0,
         "id": "expiry-start",
         "name": "bash",
-        "argumentsDelta": "{\"command\": \"printf 'PARTIAL\\\\n'; sleep 30\", \"description\": \"Start a finite background command\", \"run_in_background\": true}"
+        "argumentsDelta": "{\"command\": \"./grep needle .\", \"description\": \"Start a slow search\", \"run_in_background\": true}"
       },
       {
         "type": "block-end",
@@ -21,7 +21,7 @@
           "type": "tool-call",
           "id": "expiry-start",
           "name": "bash",
-          "arguments": "{\"command\": \"printf 'PARTIAL\\\\n'; sleep 30\", \"description\": \"Start a finite background command\", \"run_in_background\": true}"
+          "arguments": "{\"command\": \"./grep needle .\", \"description\": \"Start a slow search\", \"run_in_background\": true}"
         }
       },
       {
@@ -78,7 +78,7 @@
         "index": 0,
         "id": "expiry-repeat",
         "name": "bash",
-        "argumentsDelta": "{\"command\": \"printf 'PARTIAL\\\\n'; sleep 30\", \"description\": \"Try the unchanged scope again\", \"run_in_background\": true}"
+        "argumentsDelta": "{\"command\": \"./grep needle .\", \"description\": \"Try the unchanged search again\", \"run_in_background\": true}"
       },
       {
         "type": "block-end",
@@ -87,7 +87,7 @@
           "type": "tool-call",
           "id": "expiry-repeat",
           "name": "bash",
-          "arguments": "{\"command\": \"printf 'PARTIAL\\\\n'; sleep 30\", \"description\": \"Try the unchanged scope again\", \"run_in_background\": true}"
+          "arguments": "{\"command\": \"./grep needle .\", \"description\": \"Try the unchanged search again\", \"run_in_background\": true}"
         }
       },
       {
@@ -111,7 +111,7 @@
         "index": 0,
         "id": "expiry-recover",
         "name": "bash",
-        "argumentsDelta": "{\"command\": \"printf 'RECOVERED\\\\n'\", \"description\": \"Use a smaller bounded operation\"}"
+        "argumentsDelta": "{\"command\": \"sleep 4; printf 'RECOVERED\\\\n'\", \"description\": \"Finish regular work beyond the search deadline\", \"timeoutMs\": 10000}"
       },
       {
         "type": "block-end",
@@ -120,7 +120,7 @@
           "type": "tool-call",
           "id": "expiry-recover",
           "name": "bash",
-          "arguments": "{\"command\": \"printf 'RECOVERED\\\\n'\", \"description\": \"Use a smaller bounded operation\"}"
+          "arguments": "{\"command\": \"sleep 4; printf 'RECOVERED\\\\n'\", \"description\": \"Finish regular work beyond the search deadline\", \"timeoutMs\": 10000}"
         }
       },
       {

@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-tool-bash` 在全新 Bash shell 中运行命令并返回有界输出。组合了任务运行时时，前台等待可晋升为后台任务而不重启执行；显式后台调用立即返回 id。可配置的总执行期限覆盖准备与运行，默认为 600 秒。到期请求停止并报告部分结果；未确认的资源释放保持可见。持久化恢复上限阻止重复执行已超时命令。命令获得受管 `DSH_*` 变量，沙箱升权需要批准。请挂载执行器、`dsh-shell-env` 与 Session 投影。
+`dsh-tool-bash` 在全新 Bash shell 中运行命令并返回有界输出。组合了任务运行时时，前台等待可晋升为后台任务而不重启执行；显式后台调用立即返回 id。搜索命令默认适用 600 秒的可配置总期限。构建、测试及委派开发任务可以持续运行。到期请求停止并报告部分结果。持久化搜索恢复上限防止反复超时的扫描，未确认的资源释放仍可见。命令获得受管 `DSH_*` 变量，沙箱升权需要批准。请挂载执行器、`dsh-shell-env` 与 Session 投影。
 
 ## 目录
 
@@ -49,28 +49,29 @@ kind: "package-reference"
 |---|---|---|
 | `enableRunInBackground` | `true` | 组合中有 job 注册表时暴露 `run_in_background`；为 `false` 时拒绝强制后台调用 |
 | `promoteOnTimeout` | `true` | 本地前台等待到期后继续作为后台任务运行，仍受总执行预算约束 |
-| `executionTimeoutMs` | `600,000` | 包含准备与前台等待的总执行墙钟预算；不超过 2147483647 毫秒的正整数 |
-| `maxTimeoutsPerCommand` | `1` | 每次已接纳用户请求中，同一命令、目录与环境允许的超时次数 |
-| `maxTimeoutsPerRequest` | `3` | 每次已接纳用户请求中，Bash 任务执行期限到期与前台超时结果允许的累计次数 |
+| `executionTimeoutMs` | 未设置 | 所有命令可选的总期限，包含准备与前台等待，最多 2147483647 毫秒 |
+| `scanExecutionTimeoutMs` | `600,000` | 可识别的搜索命令总期限，配置 `executionTimeoutMs` 时同时受其约束 |
+| `maxTimeoutsPerCommand` | `1` | 每次已接纳用户请求中，同一搜索命令、目录与环境允许的超时次数 |
+| `maxTimeoutsPerRequest` | `3` | 每次已接纳用户请求中，搜索任务总期限到期与前台搜索超时允许的累计次数 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-bash)是每个受支持字段及其 JSDoc 的穷尽式真源；生成的[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-bash)携带完整参数 schema。
 
 ### 运行命令
 
-工具执行 `bash -c <command>` 并返回合并后的输出。命令每次调用都运行在全新 shell 中，因此状态从不保留——请传 `workdir` 而不是 `cd`。非零退出以 `[exit code: N]` 报告给 agent 解读，而不是作为工具错误抛出。主动语态的 `description`（5–10 个词）在 UI 中标注该调用；schema 将它列在 `command` 前并要求模型先输出它，但不强制 JSON 成员顺序。`timeoutMs` 在执行器上限内覆盖前台等待默认值，不能延长部署的 `executionTimeoutMs`。超出执行器流上限的输出会被截断为尾部，完整输出保存到 spill 文件并报告其路径。工具描述要求 agent 在任何删除或移动前校验解析后的绝对目标路径，并用 `${VAR:?}` 保护此类路径中的变量。
+工具执行 `bash -c <command>` 并返回合并后的输出。命令每次调用都运行在全新 shell 中，因此状态从不保留——请传 `workdir` 而不是 `cd`。非零退出以 `[exit code: N]` 报告给 agent 解读，而不是作为工具错误抛出。主动语态的 `description`（5–10 个词）在 UI 中标注该调用；schema 将它列在 `command` 前并要求模型先输出它，但不强制 JSON 成员顺序。`timeoutMs` 在执行器上限内覆盖前台等待默认值，不能延长适用的总执行期限。超出执行器流上限的输出会被截断为尾部，完整输出保存到 spill 文件并报告其路径。工具描述要求 agent 在任何删除或移动前校验解析后的绝对目标路径，并用 `${VAR:?}` 保护此类路径中的变量。
 
 <a id="running-long-commands-in-the-background"></a>
 ### 后台运行长时间命令
 
-传入 `run_in_background: true` 会准入任务并立即返回 job id；约束准备可能仍在进行，总 `executionTimeoutMs` 预算此时已开始计时。进程可用前输出为空。任务取消会中止准备并停止随后返回的进程；启动失败使已准入任务以失败状态结算。agent 用 `job_output` 读取输出（除非 `wait: true`，否则非阻塞）、用 `job_list` 列出任务、用 `job_kill` 停止任务；完成的任务会在会话内通知拥有它的 agent。后台支持需要挂载通用任务运行时（`dsh-jobs-local`）及其控制工具（`dsh-tool-jobs`）。后台 job 把运行的非消费 `observed` 读取器交给 job 注册表作为拉式源；注册表按自己的节奏（`dsh-jobs-local` 的 `pumpPollMs`）把它们泵入 job 的输出环，Web 客户端由此流式看到实时输出，模型的 `job_output` 读取则经另一个游标消费同一份字节。读取器抛错只记录一次，该流就此停止，job 继续跑到自己的结算。输出环是尽力而为的实时预览：stdout 与 stderr 按轮询轮次复制，同一个轮询窗口内两条流的写入会先 stdout 后 stderr 出现，而不是按写入顺序。
+传入 `run_in_background: true` 会准入任务并立即返回 job id；约束准备可能仍在进行，适用的总执行预算此时已开始计时。进程可用前输出为空。任务取消会中止准备并停止随后返回的进程；启动失败使已准入任务以失败状态结算。agent 用 `job_output` 读取输出（除非 `wait: true`，否则非阻塞）、用 `job_list` 列出任务、用 `job_kill` 停止任务；完成的任务会在会话内通知拥有它的 agent。后台支持需要挂载通用任务运行时（`dsh-jobs-local`）及其控制工具（`dsh-tool-jobs`）。后台 job 把运行的非消费 `observed` 读取器交给 job 注册表作为拉式源；注册表按自己的节奏（`dsh-jobs-local` 的 `pumpPollMs`）把它们泵入 job 的输出环，Web 客户端由此流式看到实时输出，模型的 `job_output` 读取则经另一个游标消费同一份字节。读取器抛错只记录一次，该流就此停止，job 继续跑到自己的结算。输出环是尽力而为的实时预览：stdout 与 stderr 按轮询轮次复制，同一个轮询窗口内两条流的写入会先 stdout 后 stderr 出现，而不是按写入顺序。
 
 ### 前台命令即任务
 
 组合中有 job 注册表时，前台命令一启动就登记到 `ctx.jobs`，调用等待该任务：命令在运行期间始终被列出、经 `job.list` 与 `job.follow` 流式观看，并可从 Web 任务列表停止。在超时内完成的命令返回普通前台结果，其任务记录随结果一起离开注册表，模型从不看到 id。超过超时仍在运行的命令继续作为它本来就是的那个任务运行，调用返回 `[still running after <timeoutMs>ms; moved to background job <id>]`，并以一次消费式读取带上目前为止的输出——`job_output` 恰好从此处接续。来自调用之外的杀停（人在界面上停止任务）会让前台结果在信号标记之前带上 `[stopped: <reason>]`，模型读到的是原因而不是命令失败；取消调用本身则杀掉任务。登记是尽力而为的：`promoteOnTimeout: false`、缺少 job 注册表，或注册表在启动时拒绝该任务（持有者的任务上限、没有控制器）都会改为在执行器的 deadline 杀下运行命令，`timeoutMs` 参数描述也只在交接语义成立时才宣传它。
 
-总执行期限只在任务准备前开始一次，晋升不会重置。到期请求取消，并锁存独立于退出码的 `executionTimeout: { timeoutMs, stopConfirmed }`。生产方等待直接命令完成及 `waitForExit()` 对提供方受管进程范围的确认后，才释放任务。未确认释放时，任务保持 `stopping` 并占用容量；任务控制器在确认期限之后发送一次持久化诊断。用 `job_output` 读取部分输出与最新状态；诊断原操作，不叠加启动同操作副本，再缩小范围、拆批或换方法。不通过任务晋升的前台执行，取已解析等待预算与总执行预算中的较小值。
+适用的总执行期限只在任务准备前开始一次，晋升不会重置。到期请求取消，并锁存独立于退出码的 `executionTimeout: { timeoutMs, stopConfirmed }`。生产方等待直接命令完成及 `waitForExit()` 对提供方受管进程范围的确认后，才释放任务。未确认释放时，任务保持 `stopping` 并占用容量；任务控制器在确认期限之后发送一次持久化诊断。用 `job_output` 读取部分输出与最新状态；诊断原操作，不叠加启动同操作副本，再缩小范围、拆批或换方法。不通过任务晋升的前台执行采用已解析的等待预算，同时受适用总执行期限的约束。
 
-已注册任务的执行期限到期与普通前台超时结果都会计数，计数可跨重载与 Session 恢复保留。同一命令、启动目录与环境在达到 `maxTimeoutsPerCommand` 后被拒绝；只改描述、等待时长或后台模式不会产生新身份。累计达到 `maxTimeoutsPerRequest` 次后，后续 Bash 恢复即使命令不同也被拒绝；独立的非 Bash 工作仍可继续。已接纳且 `source.kind: user` 的 `user/message` 会重置计数，但不会解除仍存活且未确认停止的任务阻塞。此来源标记不能独立证明真人来源。
+`find`、`grep`、`rg`、`fd` 等可识别的纯搜索命令适用 `scanExecutionTimeoutMs`。仅由搜索与普通输出过滤构成的管道和命令列表也适用该限制。调用其他程序（包括 CLI 智能体）的命令及无法可靠判断的 shell 语法采用普通任务策略。搜索超时计数跨重载与 Session 恢复保留。达到 `maxTimeoutsPerCommand` 次后，拒绝相同搜索、启动目录与环境。只改描述、等待时长或后台模式不改变命令身份。达到 `maxTimeoutsPerRequest` 次后，继续搜索需要新用户输入。其他命令可以继续，仍受未确认资源释放的保护。已接纳且 `source.kind: user` 的 `user/message` 会重置搜索计数。此来源标记本身不能证明真人来源。没有命令标签的历史前台超时记录计入搜索恢复次数。
 
 ### 沙箱执行与升权
 
@@ -88,7 +89,7 @@ kind: "package-reference"
 <a id="remote-background-commands"></a>
 ### 远程后台命令
 
-组合了任务注册表时，远程调用传入 `run_in_background: true` 会注册一个任务并立即返回 `started background job <jobId>`；结果值的 `cwd` 是拼接到目标目录上的 `workdir`。没有注册表时，调用与本地调用一样以 `background jobs unavailable: load @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs` 失败。任务在发起调用所指向的执行主机与目录中运行，因此之后切换主机（例如用 `change_host`）不会移动它。它与本地后台任务一样受到总 `executionTimeoutMs` 预算约束，包含准备耗时。
+组合了任务注册表时，远程调用传入 `run_in_background: true` 会注册一个任务并立即返回 `started background job <jobId>`；结果值的 `cwd` 是拼接到目标目录上的 `workdir`。没有注册表时，调用与本地调用一样以 `background jobs unavailable: load @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs` 失败。任务在发起调用所指向的执行主机与目录中运行，因此之后切换主机（例如用 `change_host`）不会移动它。适用的总执行期限与本地后台任务相同，包含准备耗时。
 
 命令退出前任务没有输出：在此之前 `job_output` 报告 `[status: running]`，之后报告 stdout 与 stderr 的尾部以及 `exit code: <N>`；某条流超过 `maxOutputBytes` 或执行主机保留的尾部时还带有输出被丢弃的通知。命令在那边被信号结束时，任务以 `killed` 结束，详情为 `signal: <signal>`。前台调用会作为错误报告的失败——`workdir` 不存在、Windows 执行主机、执行主机不可达、目标无法约束该命令——会让任务以 `failed` 结束，消息相同。
 
@@ -255,7 +256,7 @@ renderer 输出依数据而定的 stdout 尾部，再输出可选的 `[stderr]` 
 - **未确认的资源释放阻塞更多 Bash 工作**——存活的已超时任务保留容量与恢复租约。新用户输入重置计数，不证明释放。范围观察失败或远程断线可能让租约在服务生命周期内一直保留；独立的非 Bash 工作可以继续。
 - **回放的退出 pill 从结果文本解析**——输出最后一行恰好是 `[exit code: N]` / `[killed by signal: …]` 时，会话回放会显示错误的 pill 并从卡片正文丢失该行，因为解析把它当作要消费的标记；这是仅影响显示的已知残留。
 - **`bash` 工具不参与 `timeout-policy` 预算**——它保留执行器自有的 `BASH_TIMEOUT` 路径；参见 [`dsh-tool-call-timeout-policy`](../../guard/timeout-policy/README.zh.md)。
-- **长时间命令需要部署预算**——构建、安装、迁移、下载及 watcher/server 进程可能超过默认 600 秒总期限。请有意配置 `executionTimeoutMs` 或拆分有限工作；模型提高 `timeoutMs` 无法绕过。终止与释放确认可能晚于期限完成。
+- **搜索识别有范围限制**——直接搜索程序及简单的搜索与过滤命令列表适用搜索期限。任意脚本、命令替换以及对其他程序的调用无法仅凭 shell 文本可靠识别。搜索应限定范围，耗时工作采用后台任务。仅前台执行仍使用已解析的超时。
 - **远程约束由目标机器负责**——本工具只发送策略并报告目标机器观察到的事实；在那台机器上施加约束的机制属于环境 daemon（本版本在 Linux 上是 bubblewrap）。无法施加受限模式的目标机器以 `SANDBOX_UNAVAILABLE` 使调用失败，因此任何模式都不会以更弱的形态被执行。
 - **远程约束只授予远程工作区**——远程调用不会携带显式的 `additionalWritableRoots`：它们是本机授予的目录，施加策略的那台机器没有对应目录。远程 `workspace-write` 调用只能写目标目录与目标机器自己的临时区域。
 - **超时的远程调用不报告拒绝**——目标机器只在命令退出后返回输出，因此被杀掉的调用报告它发送的模式与 `denied: false`，而不报告命令可能尝试过的文件效果。

@@ -39,6 +39,7 @@ import type { ProcessJobHooks } from './background.ts'
 import { parseExitStatus, renderJobRead, renderPromoted, renderResult } from './render.ts'
 import { execHostBashRunners, requestedDirectory, withEscalationHint } from './exec-host.ts'
 import { executionAttempts, executionFingerprint } from './execution-attempts.ts'
+import { executionDeadline, isSearchOnlyCommand } from './execution-policy.ts'
 
 export const name = 'tool-bash'
 export const inject = ['tools', 'shell', 'systemPrompt', 'shellEnv', 'workingDirectory', 'sessionProjections']
@@ -60,11 +61,13 @@ export interface Config {
    * controller) also runs under the deadline kill.
    */
   promoteOnTimeout?: boolean
-  /** Total execution time including preparation and foreground waiting (default 600000 ms); promotion does not reset it. */
+  /** Optional deployment-wide total execution limit including preparation and foreground waiting; promotion does not reset it. */
   executionTimeoutMs?: number
-  /** Same command/directory timeouts allowed per admitted user request before repeat admission is refused (default 1). */
+  /** Total execution limit for search-only commands (default 600000 ms), capped by executionTimeoutMs when set. */
+  scanExecutionTimeoutMs?: number
+  /** Same search command/directory timeouts allowed per admitted user request before repeat admission is refused (default 1). */
   maxTimeoutsPerCommand?: number
-  /** Total Bash execution timeouts allowed per admitted user request before recovery requires user input (default 3). */
+  /** Search execution timeouts allowed per admitted user request before further searches require user input (default 3). */
   maxTimeoutsPerRequest?: number
 }
 
@@ -72,7 +75,8 @@ export interface Config {
 export const Config: z<Config> = z.object({
   enableRunInBackground: z.boolean().default(true),
   promoteOnTimeout: z.boolean().default(true),
-  executionTimeoutMs: z.number().step(1).min(1).max(2 ** 31 - 1).default(600_000),
+  executionTimeoutMs: z.number().step(1).min(1).max(2 ** 31 - 1),
+  scanExecutionTimeoutMs: z.number().step(1).min(1).max(2 ** 31 - 1).default(600_000),
   maxTimeoutsPerCommand: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(1),
   maxTimeoutsPerRequest: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(3),
 })
@@ -283,7 +287,8 @@ const BACKGROUND_OUTPUT_PROPERTIES = {
 } as const
 
 export async function apply(ctx: Context, config: Config = {}): Promise<void> {
-  const executionTimeoutMs = config.executionTimeoutMs ?? 600_000
+  const scanExecutionTimeoutMs = config.scanExecutionTimeoutMs ?? 600_000
+  const generalTimeoutMs = config.executionTimeoutMs
   const attempts = await executionAttempts(ctx, {
     maxTimeoutsPerCommand: config.maxTimeoutsPerCommand ?? 1,
     maxTimeoutsPerRequest: config.maxTimeoutsPerRequest ?? 3,
@@ -353,6 +358,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const execHostBash = execHostBashRunners(ctx, escalationModes)
   const executeOnExecHost = async (
     args: BashToolArgs, exec: ToolExecution, target: ToolHostTarget, jobs: JobRegistry | undefined,
+    search: boolean, executionTimeoutMs: number | undefined,
   ) => {
     const standingPolicy = resolveSandboxPolicy(exec)
     validateBashArgs(args, standingPolicy?.mode, { escalation: escalationModes.length > 0, background: backgroundEnabled })
@@ -366,18 +372,21 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       ? standingPolicy
       : { ...(standingPolicy as SandboxExecutionPolicy), mode: approvedMode }
     const fingerprint = executionFingerprint(args.command, posix.normalize(requestedDirectory(target, args.workdir)), target.id)
-    attempts.check(exec.agent, fingerprint)
+    attempts.check(exec.agent, fingerprint, search)
     if (args.run_in_background === true) {
       if (jobs === undefined) throw new ToolContextUnavailableError(BACKGROUND_UNAVAILABLE)
       // The caller owns cancellation until ctx.jobs commits detached ownership.
       if (exec.signal.aborted) throw toolAborted()
       const { stdoutMaxBytes } = ctx.shell.resolve({ command: args.command, onExpiry: 'none' })
       const job = execHostBash.start(target, {
-        command: args.command, workdir: args.workdir, maxBytes: stdoutMaxBytes, sandboxPolicy: resolved, executionTimeoutMs,
+        command: args.command, workdir: args.workdir, maxBytes: stdoutMaxBytes, sandboxPolicy: resolved,
+        ...executionTimeoutMs === undefined ? {} : { executionTimeoutMs },
       })
-      const jobId = jobs.start({ ...jobIdentity(args, exec), executionTimeoutMs, run: job.run })
+      const jobId = jobs.start({
+        ...jobIdentity(args, exec), ...executionTimeoutMs === undefined ? {} : { executionTimeoutMs }, run: job.run,
+      })
       try {
-        attempts.record(exec.agent?.session, jobId, fingerprint)
+        attempts.record(exec.agent?.session, jobId, fingerprint, search)
       } catch (error) {
         jobs.kill(jobId, exec.agent?.id, 'execution identity could not be recorded')
         throw new HarnessError('The command was canceled because its execution identity could not be recorded.', 'BASH_EXECUTION_TRACKING_FAILED', { cause: error })
@@ -385,14 +394,14 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       return { kind: 'background' as const, jobId, cwd: job.cwd }
     }
     const resolvedSpec = ctx.shell.resolve({ command: args.command, ...args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {} })
-    const spec = { ...resolvedSpec, timeoutMs: Math.min(resolvedSpec.timeoutMs, executionTimeoutMs) }
+    const spec = { ...resolvedSpec, timeoutMs: Math.min(resolvedSpec.timeoutMs, executionTimeoutMs ?? resolvedSpec.timeoutMs) }
     try {
       const request = {
         command: args.command, workdir: args.workdir, timeoutMs: spec.timeoutMs, maxBytes: spec.stdoutMaxBytes,
         sandboxPolicy: resolved,
       }
       const result = await execHostBash.run(target, exec.signal, request)
-      if (result.timedOut) attempts.recordTimeout(exec.agent?.session, fingerprint)
+      if (search && result.timedOut) attempts.recordTimeout(exec.agent?.session, fingerprint)
       return result
     } catch (error) {
       if (exec.signal.aborted) throw toolAborted()
@@ -410,16 +419,19 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     const background = jobs !== undefined
     const promote = background && promoteOnTimeout
     /** Register the command as a job; the process spawns inside the starter, after admission. */
-    const startJob = (registry: JobRegistry, args: BashToolArgs, exec: ToolExecution, spec: ShellExecSpec): StartedJob => {
+    const startJob = (
+      registry: JobRegistry, args: BashToolArgs, exec: ToolExecution, spec: ShellExecSpec,
+      search: boolean, executionTimeoutMs: number | undefined,
+    ): StartedJob => {
       const sessionCwd = exec.agent?.session.header.cwd
       const fingerprint = executionFingerprint(args.command, sessionCwd === undefined ? spec.workdir : relative(sessionCwd, spec.workdir))
-      attempts.check(exec.agent, fingerprint)
+      attempts.check(exec.agent, fingerprint, search)
       let proc: ShellExecution | undefined
       let stopped: string | undefined
       let hooks: ProcessJobHooks | undefined
       const id = registry.start({
         ...jobIdentity(args, exec),
-        executionTimeoutMs,
+        ...executionTimeoutMs === undefined ? {} : { executionTimeoutMs },
         output: processSources(() => proc),
         run: () => {
           const job = processJob(
@@ -442,7 +454,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         },
       })
       try {
-        attempts.record(exec.agent?.session, id, fingerprint)
+        attempts.record(exec.agent?.session, id, fingerprint, search)
       } catch (error) {
         registry.kill(id, exec.agent?.id, 'execution identity could not be recorded')
         throw new HarnessError('The command was canceled because its execution identity could not be recorded.', 'BASH_EXECUTION_TRACKING_FAILED', { cause: error })
@@ -566,12 +578,20 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         timeoutMs: {
           type: 'number',
           description: promote
-            ? 'Foreground wait in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed. The same job retains its original total execution limit.'
+            ? 'Foreground wait in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed. The same job retains any original total execution limit.'
             : 'Timeout in milliseconds. The executor applies its configured default and cap, and kills the command on expiry.',
         },
         workdir: { type: 'string', description: 'Working directory for this command. Defaults to the session workspace; a relative path is resolved against it.' },
         ...background ? {
-          run_in_background: { type: 'boolean' as const, description: `Run in the background and return a job id immediately (collect with job_output, stop with job_kill). Total execution, including preparation and any foreground wait, is limited to ${executionTimeoutMs}ms; promotion does not reset it.` },
+          run_in_background: {
+            type: 'boolean' as const,
+            description: 'Run in the background and return a job id immediately (collect with job_output, stop with job_kill). '
+              + `Search-only commands (such as find, grep, and rg) have a ${executionDeadline(true, scanExecutionTimeoutMs, generalTimeoutMs)}ms total limit. `
+              + (generalTimeoutMs === undefined
+                ? 'Other commands, including builds, tests and delegated CLI tasks, may run longer without a total deadline.'
+                : `Other commands have a ${generalTimeoutMs}ms total limit.`)
+              + ' Foreground waiting counts toward any total limit; promotion does not reset it.',
+          },
         } : {},
         ...escalationModes.length > 0 ? {
           sandbox_permissions: {
@@ -666,7 +686,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       },
       host: 'bound',
       async execute(args: BashToolArgs, exec) {
-        if (exec.host !== undefined) return executeOnExecHost(args, exec, exec.host, jobs)
+        const search = isSearchOnlyCommand(args.command)
+        const executionTimeoutMs = executionDeadline(search, scanExecutionTimeoutMs, generalTimeoutMs)
+        if (exec.host !== undefined) return executeOnExecHost(args, exec, exec.host, jobs, search, executionTimeoutMs)
         // Description is display metadata; workdir defaults to the caller's session.
         const standingPolicy = resolveSandboxPolicy(exec)
         validateBashArgs(args, standingPolicy?.mode, { escalation: escalationModes.length > 0, background: backgroundEnabled })
@@ -691,7 +713,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           // The caller owns cancellation until ctx.jobs commits detached ownership.
           if (exec.signal.aborted) throw toolAborted()
           const spec = ctx.shell.resolve({ ...request, onExpiry: 'none' })
-          return { kind: 'background' as const, jobId: startJob(jobs, args, exec, spec).id, cwd: spec.workdir }
+          return { kind: 'background' as const, jobId: startJob(jobs, args, exec, spec, search, executionTimeoutMs).id, cwd: spec.workdir }
         }
         // A foreground call is a job the tool waits on, so the command is
         // visible and killable from the moment it starts and outlives the wait
@@ -702,7 +724,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           const spec = ctx.shell.resolve({ ...request, onExpiry: 'none' })
           let attached: StartedJob | undefined
           try {
-            attached = startJob(jobs, args, exec, spec)
+            attached = startJob(jobs, args, exec, spec, search, executionTimeoutMs)
           } catch (error) {
             if (error instanceof HarnessError && error.code.startsWith('BASH_')) throw error
             ctx.logger.warn(`bash: job registration refused, running in the foreground with the timeout kill instead: ${String(error)}`)
@@ -710,10 +732,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           if (attached !== undefined) return waitOnJob(jobs, attached, exec, spec)
         }
         const resolved = ctx.shell.resolve({ ...request, signal: exec.signal })
-        const spec = { ...resolved, timeoutMs: Math.min(resolved.timeoutMs, executionTimeoutMs) }
+        const spec = { ...resolved, timeoutMs: Math.min(resolved.timeoutMs, executionTimeoutMs ?? resolved.timeoutMs) }
         const sessionCwd = exec.agent?.session.header.cwd
         const fingerprint = executionFingerprint(args.command, sessionCwd === undefined ? spec.workdir : relative(sessionCwd, spec.workdir))
-        attempts.check(exec.agent, fingerprint)
+        attempts.check(exec.agent, fingerprint, search)
         let result: ShellRunResult
         try {
           result = await (await ctx.shell.execute(spec)).result()
@@ -721,7 +743,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           throw launchFailure(error, exec.signal)
         }
         if (result.aborted) throw toolAborted()
-        if (result.timedOut) attempts.recordTimeout(exec.agent?.session, fingerprint)
+        if (search && result.timedOut) attempts.recordTimeout(exec.agent?.session, fingerprint)
         return { kind: 'foreground' as const, ...canonicalBashResult(result, spec.workdir) }
       },
       presentCall: presentBashCall,
