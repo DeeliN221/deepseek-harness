@@ -91,6 +91,6 @@ pnpm dsh web
 
 ## 许可证
 
-[MIT](LICENSE)
+上游 DeepSeek Harness 沿用 [MIT 许可证](LICENSE)。本分支中，仅 DeeliN221 持有版权的原创改动采用 [MITNC-1.0](LICENSE-MITNC)。
 
 第三方依赖及其许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
