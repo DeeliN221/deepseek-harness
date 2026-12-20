@@ -54,6 +54,7 @@ export function SidebarRoot({
   useRemoteAccess,
   usePanels,
   useSettingsSeats,
+  useTeamSeats,
   useShortcuts,
   usePanelInfo,
   t,
@@ -272,12 +273,14 @@ export function SidebarRoot({
   // be. The choice drives both the main view and the region below, and it
   // survives a reload through localStorage.
   const VIEW_KEY = 'dsh-sidebar-view'
-  const [sidebarView, setSidebarView] = useState<'workspace' | 'team'>(() => {
+  const hasTeamSeat = useTeamSeats(occupied => occupied)
+  const [preferredView, setSidebarView] = useState<'workspace' | 'team'>(() => {
     try { return window.localStorage.getItem(VIEW_KEY) === 'team' ? 'team' : 'workspace' } catch { return 'workspace' }
   })
+  const sidebarView = hasTeamSeat ? preferredView : 'workspace'
   useEffect(() => {
-    try { window.localStorage.setItem(VIEW_KEY, sidebarView) } catch { /* private mode: keep the session state */ }
-  }, [sidebarView])
+    try { window.localStorage.setItem(VIEW_KEY, preferredView) } catch { /* private mode: keep the session state */ }
+  }, [preferredView])
   // 智能体团队是侧栏自己的区域视图（`sidebar.teams`），不再把 bot-team 面板
   // 塞进主区域：切过去时主区域保持当前会话；切回工作区才退回会话视图。
   const chooseView = (next: 'workspace' | 'team'): void => {
@@ -415,7 +418,7 @@ export function SidebarRoot({
       </div>
 
       {/* Second row: 工作区 / Bot Team only. */}
-      {viewSwitch}
+      {hasTeamSeat && viewSwitch}
 
       {/* The label fades before the hover/focus shortcut, including on translucent backgrounds. */}
 

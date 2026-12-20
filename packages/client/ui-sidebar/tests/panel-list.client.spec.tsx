@@ -99,6 +99,33 @@ async function bench(collapsed = false, track?: TrackProductEvent) {
   return { runtime, locale, layout, sidebar, view }
 }
 
+describe('optional team sidebar', () => {
+  it('shows workspace without a team occupant and follows registration and disposal', async () => {
+    localStorage.setItem('dsh-sidebar-view', 'team')
+    const { runtime, view } = await bench()
+    let disposeWorkspace: () => void = () => {}
+    act(() => { disposeWorkspace = runtime.slots.register({ name: 'sidebar.workspaces' }, () => <p>Workspace content</p>) })
+    await waitFor(() => { expect(view.getByText('Workspace content')).toBeTruthy() })
+    expect(view.queryByRole('tablist', { name: 'Navigation views' })).toBeNull()
+    expect(localStorage.getItem('dsh-sidebar-view')).toBe('team')
+
+    let disposeTeam: () => void = () => {}
+    act(() => { disposeTeam = runtime.slots.register({ name: 'sidebar.teams' }, () => <p>Team content</p>) })
+    await waitFor(() => { expect(view.getByText('Team content')).toBeTruthy() })
+    expect(view.getByRole('tab', { name: 'Agents' }).getAttribute('aria-selected')).toBe('true')
+    act(() => { disposeTeam() })
+    await waitFor(() => { expect(view.getByText('Workspace content')).toBeTruthy() })
+    expect(view.queryByRole('tablist', { name: 'Navigation views' })).toBeNull()
+    act(() => { disposeTeam = runtime.slots.register({ name: 'sidebar.teams' }, () => <p>Team content</p>) })
+    await waitFor(() => { expect(view.getByText('Team content')).toBeTruthy() })
+    fireEvent.click(view.getByRole('tab', { name: 'Workspace' }))
+    expect(view.getByText('Workspace content')).toBeTruthy()
+    fireEvent.click(view.getByRole('tab', { name: 'Agents' }))
+    await waitFor(() => { expect(view.getByText('Team content')).toBeTruthy() })
+    act(() => { disposeTeam(); disposeWorkspace() })
+  })
+})
+
 interface TestPanel {
   id: MainPanelId
   heading: string
@@ -443,6 +470,15 @@ describe('sidebar logo row layout', () => {
   })
 })
 
+async function mountTeam(runtime: SlotTestRuntime) {
+  return runtime.mount({
+    inject: ['slots'],
+    apply(ctx: Context) {
+      ctx.slots.inject('sidebar.teams', () => ctx.slots.register({ name: 'sidebar.teams' }, () => null))
+    },
+  })
+}
+
 describe('sidebar view tabs', () => {
   const BOT_TEAM = 'bot-team' as MainPanelId
 
@@ -451,6 +487,8 @@ describe('sidebar view tabs', () => {
     await mountStrip(runtime, locale)
     await mountPanel(runtime, { id: CONTEXT, heading: 'Context content', label: 'Context', order: 30 })
     await mountPanel(runtime, { id: BOT_TEAM, heading: 'Bot Team content', label: 'Bot Team', order: 40 })
+    await mountTeam(runtime)
+    await view.findByRole('tab', { name: 'Agents' })
 
     // The resident context entry sits in the lead group; the strip keeps the
     // two tool panels, and the Bot Team panel is never a tool row.
@@ -484,6 +522,8 @@ describe('sidebar view tabs', () => {
   it('clears a selected panel on the way back to the workspace view only', async () => {
     const { runtime, locale, layout, view } = await bench()
     await mountStrip(runtime, locale)
+    await mountTeam(runtime)
+    await view.findByRole('tab', { name: 'Agents' })
     // No panel selected yet: switching views is a region switch only.
     fireEvent.click(view.getByRole('tab', { name: 'Agents' }))
     fireEvent.click(view.getByRole('tab', { name: 'Workspace' }))
@@ -499,6 +539,8 @@ describe('sidebar view tabs', () => {
   it('keeps the strip in the logo row when the column is the 56px rail', async () => {
     const { runtime, locale, view } = await bench(true)
     await mountStrip(runtime, locale)
+    await mountTeam(runtime)
+    await view.findByRole('tab', { name: 'Agents' })
     const nav = strip(view)
     // The stable wrapper stays in the logo row so the settings seat remains mounted.
     expect(nav.closest('[data-window-drag]')).not.toBeNull()

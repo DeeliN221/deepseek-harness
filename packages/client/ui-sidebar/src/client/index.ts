@@ -76,12 +76,13 @@ export function apply(ctx: ClientContext): void {
   // 常驻工具行的设置/成就入口只在对应槽真有注册者时出现：快照直接由槽的
   // subscribe 驱动（注册/注销即时生效），不新增轮询。
   const seatOccupancy = (
-    name: 'sidebar.settings' | 'sidebar.footer.action' | 'sidebar.workspaces',
+    name: 'sidebar.settings' | 'sidebar.footer.action' | 'sidebar.workspaces' | 'sidebar.teams',
   ): ObservableSnapshot<boolean> => ({
     getSnapshot: () => ctx.slots.entriesOfSlot(name).length > 0,
     subscribe: (listener: () => void) => ctx.slots.subscribe(name, listener),
   })
   const settingsSeats = seatOccupancy('sidebar.settings')
+  const teamSeats = seatOccupancy('sidebar.teams')
   const entryActions = {
     getSnapshot: () => ctx.slots.entriesOfSlot('sidebar.panellist.actions').length > 0,
     subscribe: (listener: () => void) => ctx.slots.subscribe('sidebar.panellist.actions', listener),
@@ -101,6 +102,7 @@ export function apply(ctx: ClientContext): void {
       entryPins: panelPins.unpinned,
       entryActions,
       settingsSeats,
+      teamSeats,
     },
   })
   ctx.slots.inject('sidebar', function* () {

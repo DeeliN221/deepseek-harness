@@ -280,6 +280,8 @@ export type SidebarRootInjected = {
     entryActions: ObservableSnapshot<boolean>
     /** Whether `sidebar.settings` has an occupant (the logo row's settings gear). */
     settingsSeats: ObservableSnapshot<boolean>
+    /** Whether `sidebar.teams` has an occupant. */
+    teamSeats: ObservableSnapshot<boolean>
   }
 }
 

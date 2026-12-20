@@ -50,6 +50,7 @@ async function bench(options: { locale?: 'en' } = {}) {
   runtime.slots.installLocale(locale)
   await runtime.declare({ 'sidebar': { kind: 'single', scope: 'root' } })
   await runtime.mount({ inject: [...inject], apply })
+  runtime.slots.register({ name: 'sidebar.teams' }, () => null)
   return { runtime, locale }
 }
 
