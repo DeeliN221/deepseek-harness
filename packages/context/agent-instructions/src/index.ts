@@ -26,8 +26,8 @@ import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
 import type { ToolHostTarget, ToolExecution, ToolExecutionResult, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-tool-exec-host'
 import { Config, resolveConfig, workspaceBaselineIdentity, type ResolvedConfig } from './config.ts'
-import { executionHostHomeFiles, loadBaselineInstructionSet, type ExecutionHostFiles } from './files.ts'
-import { trimmedInstructionDigest } from './digest.ts'
+import { ancestorChain, executionHostHomeFiles, loadBaselineInstructionSet, relativeDisplay, type ExecutionHostFiles, type LoadedInstructionFile } from './files.ts'
+import { instructionContentSha1, trimmedInstructionDigest } from './digest.ts'
 import {
   applyInstructionVersionUpdates,
   baselineInstructionState,
@@ -43,6 +43,7 @@ import {
   decodeScopeKey,
   displayPathFunctions,
   instructionCandidateGroup,
+  containsInstructionSection,
   instructionScopeKey,
   inUserGlobalChain,
   isUserGlobalDirectory,
@@ -97,6 +98,7 @@ interface BaselinePreparation {
   /** Handle of the execution host whose checkout the load read; undefined for this machine's. */
   readonly host: string | undefined
   readonly excludedScopes: ReadonlySet<string>
+  readonly projectDirectories: ReadonlySet<string>
 }
 
 function expectedRelativeRoot(
@@ -116,12 +118,12 @@ function buildSnapshotRequest(
   resolved: ResolvedConfig,
   cwd: string,
   authorityMessages: readonly UserMessage[],
+  effective: ReadonlyMap<string, AgentInstructionChange>,
   pending: readonly UserMessage[],
   touchedPaths: readonly string[],
   prepared: BaselinePreparation | undefined,
   versions: ReadonlyMap<string, InstructionVersionState> | undefined,
 ): ProjectSnapshotRequest {
-  const effective = visibleInstructionChanges(agent, authorityMessages)
   const extraDirectories = new Set<string>()
   const addScopeDir = (scope: string): void => {
     const { directory } = decodeScopeKey(scope)
@@ -133,8 +135,9 @@ function buildSnapshotRequest(
     if (message.source.kind !== 'agent-instructions') continue
     for (const change of message.source.changes) addScopeDir(change.scope)
   }
+  const identity = visibleBaselineSource(agent, authorityMessages)?.baselineIdentity
   const relativeRoot = expectedRelativeRoot(
-    visibleBaselineSource(agent, authorityMessages)?.baselineIdentity,
+    identity,
     prepared?.identity,
     resolved,
   )
@@ -146,6 +149,9 @@ function buildSnapshotRequest(
     for (const [scope, cached] of versions) {
       const { directory, candidateName } = decodeScopeKey(scope)
       if (isUserGlobalDirectory(directory)) continue
+      // A missing baseline needs the full chain for budgeting, including any surviving updates.
+      if (identity === undefined && pending.length === 0
+        && (inUserGlobalChain(directory) || prepared?.projectDirectories.has(directory))) continue
       const previous = reusable.get(scope)
       if (previous === undefined || previous.action === 'remove' || previous.digest !== cached.digest) continue
       // A project candidate is keyed by its project-relative path, an execution-host home file by its absolute path.
@@ -257,11 +263,13 @@ export function apply(ctx: Context, config: Config): void {
     }
     const touchedPaths = touches.filter(touch => inCheckout(touch, host)).map(touch => touch.path)
     const cwd = host === undefined ? await ctx.workingDirectory.ensure(agent, signal) : host.cwd
+    const effective = visibleInstructionChanges(agent, authorityMessages)
     const request = buildSnapshotRequest(
       agent,
       resolved,
       cwd,
       authorityMessages,
+      effective,
       pending,
       touchedPaths,
       prepared,
@@ -305,6 +313,16 @@ export function apply(ctx: Context, config: Config): void {
     let nextPreparation: BaselinePreparation | undefined
     if (!baselinePresent || !keepVisibleBaseline || excludedBaselineScopes === undefined) {
       const replacePreviousBaseline = baselinePresent && !keepVisibleBaseline
+      const retained = new Set<string>()
+      const visible = (file: LoadedInstructionFile): boolean => {
+        const scope = instructionScopeKey(file.displayPath)
+        const previous = effective.get(scope)
+        if (previous === undefined || previous.action === 'remove' || previous.path !== file.displayPath
+          || previous.digest !== instructionContentSha1(file.content)
+          || !previous.content.some(block => block.type === 'text' && containsInstructionSection(file, previous, block.text, hosts))) return false
+        retained.add(scope)
+        return true
+      }
       const instructions = await loadBaselineInstructionSet({
         cwd,
         dshHome: resolved.dshHome,
@@ -318,6 +336,7 @@ export function apply(ctx: Context, config: Config): void {
         replacePreviousBaseline,
         hosts,
         executionHost,
+        visible: baselinePresent ? undefined : visible,
         signal,
       }, userGlobalFileSystem, projectFileSystem)
       const baseline = baselineInstructionState(instructions?.included ?? [])
@@ -340,7 +359,8 @@ export function apply(ctx: Context, config: Config): void {
         }
       }
       excludedBaselineScopes = excludedScopes
-      nextPreparation = { identity, host: host?.id, excludedScopes }
+      const projectDirectories = new Set(ancestorChain(projectRoot, cwd).map(dir => relativeDisplay(projectRoot, dir) || '.'))
+      nextPreparation = { identity, host: host?.id, excludedScopes, projectDirectories }
       let versionStates = instructionVersions.get(agent.session)
       if (versionStates === undefined && baseline.versions.size > 0) {
         versionStates = new Map()
@@ -358,7 +378,7 @@ export function apply(ctx: Context, config: Config): void {
               : [{ action: 'remove' as const, scope: change.scope, path: change.path }]
           ))
           : []
-        const baselineChanges = [...replacementRemovals, ...baseline.changes.values()]
+        const baselineChanges = [...replacementRemovals, ...[...baseline.changes.values()].filter(change => !retained.has(change.scope))]
         changes.push(...baselineChanges)
         authorityMessages.push(createUserMessage({
           content: baselineContent,
@@ -373,6 +393,8 @@ export function apply(ctx: Context, config: Config): void {
         desiredBaseline = true
       }
     }
+    // A change may survive even when its baseline is gone. Reconcile deletions on this same request.
+    const includeBaselineScopes = keepVisibleBaseline || effective.size > 0
     const update = await reconcileInstructionContext(
       agent,
       resolved,
@@ -383,8 +405,8 @@ export function apply(ctx: Context, config: Config): void {
         projectFileSystem,
         authorityMessages,
         scopeMessages: pending,
-        includeBaselineScopes: keepVisibleBaseline,
-        ...keepVisibleBaseline ? { excludedBaselineScopes } : {},
+        includeBaselineScopes,
+        ...includeBaselineScopes ? { excludedBaselineScopes } : {},
         touchedPaths,
         projectRoot,
         hosts,

@@ -155,7 +155,7 @@ Instructions from: AGENTS.md
 
 #### Token effect
 
-The rendered baseline is appended once and remains in derived history until compaction. `maxBytes` bounds the user-global chain and the project chain separately, so a baseline that holds both is at most twice `maxBytes`; an execution host's home files count toward the user-global chain. Within each chain, broader files are omitted before the most-specific file is truncated, and an empty chain contributes zero tokens.
+The rendered baseline is appended once and remains in derived history until compaction. When compaction removes the baseline but a later single-file `set` or `replace` stays visible, the restored baseline leaves out files whose visible path and content digest still match the file and renders only the missing ones; omission and truncation notices still apply, and a file whose visible text differs from disk is restored. `maxBytes` bounds the user-global chain and the project chain separately, so a baseline that holds both is at most twice `maxBytes`; an execution host's home files count toward the user-global chain. Within each chain, broader files are omitted before the most-specific file is truncated, and an empty chain contributes zero tokens.
 
 #### KV Cache effect
 

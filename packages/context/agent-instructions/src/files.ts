@@ -542,7 +542,12 @@ export async function loadBaselineInstructions(
  * @returns rendered context and retained files, an explicit empty replacement set, or undefined when empty or disabled.
  */
 export async function loadBaselineInstructionSet(
-  options: LoadOptions & { hosts?: InstructionHosts | undefined; executionHost?: ExecutionHostFiles | undefined },
+  options: LoadOptions & {
+    hosts?: InstructionHosts | undefined
+    executionHost?: ExecutionHostFiles | undefined
+    /** Files whose current content is already visible; their sections are left out of the rendered text. */
+    visible?: ((file: LoadedInstructionFile) => boolean) | undefined
+  },
   fileSystem?: InstructionFileSystem,
   projectFileSystem = fileSystem,
 ): Promise<RenderedInstructionSet | undefined> {
@@ -584,6 +589,7 @@ export async function loadBaselineInstructionSet(
       ? {}
       : { replacePreviousBaseline: options.replacePreviousBaseline },
     hosts: options.hosts,
+    visible: options.visible,
   })
   return {
     rendered,

@@ -3304,6 +3304,152 @@ describe('workspace context request injection', () => {
     }
   })
 
+  it('restores only missing instructions when a later change to another file survives baseline compaction', async () => {
+    const root = await tempRepo()
+    const home = await tempRepo()
+    try {
+      await mkdir(join(root, '.git'), { recursive: true })
+      await mkdir(join(root, 'sub'), { recursive: true })
+      await write(join(root, 'AGENTS.md'), 'root rule')
+      await write(join(root, 'sub', 'AGENTS.md'), 'sub rule v1')
+      await write(join(root, 'sub', 'file.txt'), 'hello')
+      const ctx = new Context()
+      provideWorkingDirectoryFixture(ctx)
+      pinHarnessHome(home)
+      await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
+      const agent = await stubAgent(join(root, 'sub'))
+      await composeBaselinePrefix(ctx, agent)
+      const baseline = baselineEvents(agent)[0]!
+
+      await write(join(root, 'sub', 'AGENTS.md'), 'sub rule v2')
+      await executeToolFixture(ctx, {
+        signal: testToolSignal,
+        callId: brandString<ToolCallId>('read-sub-change'),
+        name: 'read',
+        arguments: { file_path: 'file.txt' },
+        agent,
+      })
+      const survivor = await appendAdditionalContexts(ctx, agent)
+      expect(survivor).toBeDefined()
+
+      agent.session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: 'compacted summary' }],
+        source: checkpointSource('instruction-partial-1'),
+      }), {
+        surfaceOp: { op: 'replace', startSeq: baseline.seq, endSeq: baseline.seq },
+        sourceEventSeqs: [baseline.seq],
+      })
+
+      await composeBaselinePrefix(ctx, agent)
+      const partial = baselineEvents(agent).at(-1)!
+      expect(partial.seq).not.toBe(baseline.seq)
+      const partialText = blocksText(partial.type === 'user/message' ? partial.data.content : [])
+      expect(partialText).toContain('root rule')
+      expect(partialText).not.toContain('sub rule')
+      if (partial.type !== 'user/message' || partial.data.source.kind !== 'agent-instructions') throw new Error('unexpected baseline')
+      expect(partial.data.source.changes.map(change => change.scope)).toEqual([sk('.', 'AGENTS.md')])
+      expect(derivedText(agent)).not.toBe('')
+
+      // The surviving replacement is compacted away under the partial baseline: its file is restored from disk.
+      agent.session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: 'compacted summary 2' }],
+        source: checkpointSource('instruction-partial-2'),
+      }), {
+        surfaceOp: { op: 'replace', startSeq: survivor!, endSeq: survivor! },
+        sourceEventSeqs: [survivor!],
+      })
+      await syncAgentInstructions(ctx, agent)
+      const restored = await agentInstructionsOf(agent)
+      expect(restored.source).toMatchObject({
+        changes: [{ action: 'set', scope: sk('sub', 'AGENTS.md'), path: 'sub/AGENTS.md' }],
+      })
+      expect(blocksText(restored.content)).toContain('sub rule v2')
+      expect(blocksText(restored.content)).not.toContain('root rule')
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(root, { recursive: true, force: true })
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it.each(['changed', 'deleted', 'all visible', 'truncated', 'identity change'])('restores a compacted baseline with a surviving update (%s)', async (scenario) => {
+    const root = await tempRepo()
+    const home = await tempRepo()
+    try {
+      await mkdir(join(root, '.git'), { recursive: true })
+      await mkdir(join(root, 'sub'), { recursive: true })
+      if (scenario !== 'all visible') await write(join(root, 'AGENTS.md'), 'root rule')
+      await write(join(root, 'sub', 'AGENTS.md'), 'sub rule v1')
+      await write(join(root, 'sub', 'file.txt'), 'hello')
+      const ctx = new Context()
+      provideWorkingDirectoryFixture(ctx)
+      pinHarnessHome(home)
+      await mountFileToolsAndAgentInstructions(ctx, { maxBytes: scenario === 'truncated' ? 1024 : 65536 })
+      const agent = await stubAgent(join(root, 'sub'))
+      await composeBaselinePrefix(ctx, agent)
+      const baseline = baselineEvents(agent)[0]!
+
+      const latest = scenario === 'truncated' ? 'sub rule v2' + 'a'.repeat(4000) : 'sub rule v2'
+      await write(join(root, 'sub', 'AGENTS.md'), latest)
+      await executeToolFixture(ctx, {
+        signal: testToolSignal,
+        callId: brandString<ToolCallId>('read-sub-change-2'),
+        name: 'read',
+        arguments: { file_path: 'file.txt' },
+        agent,
+      })
+      await appendAdditionalContexts(ctx, agent)
+      agent.session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: 'compacted summary' }],
+        source: checkpointSource('instruction-partial-3'),
+      }), {
+        surfaceOp: { op: 'replace', startSeq: baseline.seq, endSeq: baseline.seq },
+        sourceEventSeqs: [baseline.seq],
+      })
+
+      if (scenario === 'changed') await write(join(root, 'sub', 'AGENTS.md'), 'sub rule v3')
+      if (scenario === 'deleted') await rm(join(root, 'sub', 'AGENTS.md'))
+      await composeBaselinePrefix(ctx, agent)
+      if (scenario === 'all visible') {
+        expect(baselineEvents(agent)).toHaveLength(1)
+        await composeBaselinePrefix(ctx, agent)
+        expect(agent.session.deriveMessages().map(message => blocksText(message.content)).join('\n').match(/sub rule v2/g)).toHaveLength(1)
+        return
+      }
+      const restored = baselineEvents(agent).at(-1)!
+      if (restored.type !== 'user/message' || restored.data.source.kind !== 'agent-instructions') throw new Error('unexpected baseline')
+      const text = blocksText(restored.data.content)
+      if (scenario === 'truncated') {
+        expect(text).toContain('sub rule v2')
+        expect(text).not.toContain(latest)
+        expect(Buffer.byteLength(text)).toBeLessThanOrEqual(1024)
+        expect(restored.data.source.changes).toMatchObject([{ action: 'set', path: 'sub/AGENTS.md' }])
+        return
+      }
+      expect(text).toContain('root rule')
+      if (scenario === 'changed') expect(text).toContain('sub rule v3')
+      if (scenario === 'deleted') {
+        expect(text).toContain('Instructions removed: sub/AGENTS.md')
+        expect(restored.data.source.changes).toContainEqual({ action: 'remove', scope: sk('sub', 'AGENTS.md'), path: 'sub/AGENTS.md' })
+      }
+      if (scenario === 'identity change') {
+        expect(text).not.toContain('sub rule v2')
+        await rm(join(root, 'sub', 'AGENTS.md'))
+        const resumed = new Context()
+        provideWorkingDirectoryFixture(resumed)
+        await mountFileToolsAndAgentInstructions(resumed, { maxBytes: 16384 })
+        await composeBaselinePrefix(resumed, agent)
+        const replacement = baselineEvents(agent).at(-1)!
+        if (replacement.type !== 'user/message' || replacement.data.source.kind !== 'agent-instructions') throw new Error('unexpected replacement')
+        expect(replacement.data.source.changes).toContainEqual({ action: 'remove', scope: sk('sub', 'AGENTS.md'), path: 'sub/AGENTS.md' })
+      }
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(root, { recursive: true, force: true })
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it('folds a compacted baseline into the next entering pre-step before another filesystem touch', async () => {
     const root = await tempRepo()
     const home = await tempRepo()

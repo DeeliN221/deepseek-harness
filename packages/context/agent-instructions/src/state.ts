@@ -47,7 +47,7 @@ export interface AgentInstructionSource {
   kind: 'agent-instructions'
   /** Every workspace context carries instructions read out of a file (the `instructions` context form). */
   form: 'instructions'
-  /** Marks the complete startup/resume baseline rather than a later delta. */
+  /** Marks baseline discovery. Only sections in this message contribute changes. */
   baseline?: true
   /** Discovery, precedence, and budget identity used to validate a resumed baseline. */
   baselineIdentity?: string
@@ -152,23 +152,20 @@ function sameInstructionChange(a: AgentInstructionChange, b: AgentInstructionCha
 export function visibleInstructionChanges(
   agent: Agent,
   authorityMessages: readonly UserMessage[],
-): Map<string, AgentInstructionChange> {
-  const visible = new Map<string, AgentInstructionChange>()
+): Map<string, AgentInstructionChange & { content: UserMessage['content'] }> {
+  const visible = new Map<string, AgentInstructionChange & { content: UserMessage['content'] }>()
+  const collect = (message: UserMessage): void => {
+    if (!isAgentInstructionsSource(message.source)) return
+    for (const change of workspaceInstructionChanges(message.source)) {
+      visible.set(change.scope, { ...change, content: message.content })
+    }
+  }
   for (const seq of agent.session.surface.nodes) {
     // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
     const event = agent.session.eventAt(seq)
-    if (event?.type !== 'user/message' || !isAgentInstructionsSource(event.data.source)) continue
-    const changes = workspaceInstructionChanges(event.data.source)
-    for (const change of changes) {
-      visible.set(change.scope, change)
-    }
+    if (event?.type === 'user/message') collect(event.data)
   }
-  for (const message of authorityMessages) {
-    if (!isAgentInstructionsSource(message.source)) continue
-    for (const change of workspaceInstructionChanges(message.source)) {
-      visible.set(change.scope, change)
-    }
-  }
+  for (const message of authorityMessages) collect(message)
   return visible
 }
 

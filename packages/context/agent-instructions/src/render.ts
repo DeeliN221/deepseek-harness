@@ -336,6 +336,22 @@ function changedSectionText(item: ChangeRenderItem, path: string): string {
 }
 
 /**
+ * Match a complete, host-qualified section. A truncated update still records the digest of the entire file.
+ * @param file - current file before applying the baseline budget.
+ * @param change - latest change in this scope.
+ * @param text - visible text block carrying the change.
+ * @param hosts - names used in current instruction headings.
+ * @returns whether the whole current section remains visible.
+ */
+export function containsInstructionSection(
+  file: LoadedInstructionFile, change: AgentInstructionChange, text: string, hosts?: InstructionHosts,
+): boolean {
+  const path = headingPath(file.displayPath, hosts)
+  const section = changedSectionText({ file, change }, path)
+  return text.includes(escapeInstructionFrameBody(section))
+}
+
+/**
  * Render one reconciliation batch and retain only transitions that fit.
  * User-global and project transitions are budgeted as separate chains, so a
  * batch holding both can exceed `maxBytes` and is at most twice that size.
@@ -566,17 +582,37 @@ function renderInstructionChains(
 /**
  * Render a baseline together with the exact source files semantically represented in it.
  * @param files - loaded files ordered from broadest to most specific.
- * @param options - per-chain rendering byte budget, whether this baseline supersedes a visible predecessor, and the
- *   host names that instruction headings give.
+ * @param options - per-chain rendering byte budget, whether this baseline supersedes a visible predecessor, the
+ *   host names that instruction headings give, and `visible`, which names files whose current content is already
+ *   in model context. Budgeting, omission, and truncation are decided over all files; visible sections are then left
+ *   out of the text, which is empty when nothing else remains to restore.
  * @returns bounded public rendering plus files with surviving content, including genuinely empty files.
  * @internal
  */
 export function renderAgentInstructionSet(
   files: LoadedInstructionFile[],
-  options: { maxBytes: number; replacePreviousBaseline?: boolean; hosts?: InstructionHosts | undefined },
+  options: {
+    maxBytes: number
+    replacePreviousBaseline?: boolean
+    hosts?: InstructionHosts | undefined
+    visible?: ((file: LoadedInstructionFile) => boolean) | undefined
+  },
 ): { rendered: RenderedAgentInstructions; included: LoadedInstructionFile[] } {
   const style = baselineRenderStyle(files, options.replacePreviousBaseline, options.hosts)
-  const { text, omitted, truncated, represented } = renderInstructionChains(files, options.maxBytes, style)
+  const whole = renderInstructionChains(files, options.maxBytes, style)
+  const { omitted, represented } = whole
+  let { text, truncated } = whole
+  const { visible } = options
+  const retained = visible === undefined ? [] : represented.filter(visible)
+  if (retained.length > 0) {
+    const paths = new Set(retained.map(file => file.displayPath))
+    const sections = whole.sections.filter(file => !paths.has(file.displayPath))
+    truncated = truncated.filter(item => !paths.has(item.displayPath))
+    const hasNotice = omitted.length > 0 || truncated.length > 0
+    text = sections.length === 0 && !hasNotice
+      ? ''
+      : buildInstructionText(sections, options.maxBytes, omitted, truncated, { ...style, intro: whole.intro ?? '' })
+  }
   return { rendered: { text, omitted, truncated }, included: represented }
 }
 
