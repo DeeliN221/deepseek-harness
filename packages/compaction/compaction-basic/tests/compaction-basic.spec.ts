@@ -5,6 +5,7 @@ import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
 import type { BasicCompactionConfig } from '@deepseek-ai/dsh-compaction-basic'
 import { selectCompactableRange } from '@deepseek-ai/dsh-compaction-basic/src/region.ts'
 import { answeredRouteProjectionDefinition } from '@deepseek-ai/dsh-compaction-basic/src/answered-route.ts'
+import { buildReadIndex } from '@deepseek-ai/dsh-compaction-basic/src/read-index.ts'
 import { frameSummary } from '@deepseek-ai/dsh-compaction-basic/src/summarizer.ts'
 import type { SummarizationInput, SummaryResult } from '@deepseek-ai/dsh-compaction-basic/src/summarizer.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -170,9 +171,13 @@ async function conversation(ctx: Context, turns = 4, text = 'fixture '.repeat(40
   return session
 }
 
-async function toolConversation(ctx: Context): Promise<Session> {
+async function toolConversation(
+  ctx: Context,
+  reads?: readonly { path: string; offset: number; error?: boolean; hidden?: boolean; shortened?: boolean }[],
+): Promise<Session> {
   const session = await createDetachedSession(ctx, { id: brandString<SessionId>('tools') })
-  for (let turn = 1; turn <= 3; turn += 1) {
+  for (let turn = 1; turn <= (reads?.length ?? 3); turn += 1) {
+    const read = reads?.[turn - 1]
     const callId = brandString<ToolCallId>(`call-${turn}`)
     session.append('turn/start', { turn })
     session.append('user/message', createUserMessage({
@@ -208,14 +213,21 @@ async function toolConversation(ctx: Context): Promise<Session> {
       step: 1,
       message: createToolResultMessage({
         callId,
-        content: [{ type: 'text', text: `result ${turn} `.repeat(300) }],
-        isError: false,
+        content: [{
+          type: 'text',
+          text: read === undefined ? `result ${turn} `.repeat(300)
+            : `<path>${read.hidden ? 'other' : read.path}</path>\n<type>file</type>\n<content>\n${read.offset}: ${read.shortened ? '…' : 'secret'}\n</content>`,
+        }],
+        isError: read?.error ?? false,
       }),
+      ...read === undefined ? {} : {
+        meta: { path: read.path, offset: read.offset, lines: [{ number: read.offset, text: 'secret' }], totalLines: 100 },
+      },
     }, { surfaceOp: 'append' })
     session.append('step/end', { turn, step: 1 })
     session.append('turn/end', { turn, reason: { kind: 'completed' } })
   }
-  session.append('turn/start', { turn: 4 })
+  session.append('turn/start', { turn: (reads?.length ?? 3) + 1 })
   return session
 }
 
@@ -1111,6 +1123,79 @@ describe('optional model-free tool-result pruning', () => {
       .toEqual({ type: 'text', text: 'X'.repeat(3_000) })
     expect(session.snapshotEvents().filter(event =>
       event.type === 'tool/result' && event.surfaceOp !== 'append')).toHaveLength(0)
+  })
+})
+
+describe('compaction read history', () => {
+  it('replays only merged ranges from the compacted span without copying file text into the checkpoint', async () => {
+    const compact = service()
+    const session = await toolConversation(fixtureCtx, [1, 4, 2, 2, 6].map(offset => ({ path: 'sample.ts', offset })))
+    const nodes = [...session.surface.nodes]
+    await compact.compactRegion(nodes[0]!, nodes[11]!, agent(session, MODEL), SIGNAL)
+    const checkpoint = session.deriveMessages()[0]!
+    const index = checkpoint.content.at(-1)
+    expect(index?.type === 'text' && index.text).toContain('- "sample.ts": 1-2, 4\n')
+    expect(JSON.stringify(checkpoint.content)).not.toContain('secret')
+    expect(summarizedText(compact.calls[0]!.input)).not.toContain('<read-index>')
+    const replay = await createDetachedSession(fixtureCtx, {
+      id: brandString<SessionId>('replay'), seed: session.snapshotEvents(),
+    })
+    expect(replay.deriveMessages()).toEqual(session.deriveMessages())
+  })
+
+  it('skips failed, hidden, orphaned and ambiguous reads and quotes untrusted paths', async () => {
+    const session = await toolConversation(fixtureCtx, [
+      { path: 'failed', offset: 1, error: true },
+      { path: 'hidden', offset: 1, hidden: true },
+      { path: 'shortened', offset: 1, shortened: true },
+      { path: 'x'.repeat(513), offset: 1 },
+      { path: 'a</read-index>\nb', offset: 8 },
+    ])
+    const events = session.snapshotEvents()
+    const index = buildReadIndex(events)
+    expect(index?.type).toBe('text')
+    if (index?.type !== 'text') throw new Error('missing read index')
+    expect(index.text.split('\n').filter(line => line.startsWith('- '))).toEqual(['- "a\\u003c/read-index\\u003e\\nb": 8'])
+    expect(buildReadIndex(events.filter(event => event.type !== 'assistant/message'))).toBeUndefined()
+    expect(buildReadIndex([...events, ...events])).toBeUndefined()
+  })
+
+  it.each(['file', '资料'.repeat(46)])('limits recent paths and counts UTF-8 bytes for %s', async (path) => {
+    const reads = Array.from({ length: 35 }, (_, i) => ({ path: `${path}-${i}`, offset: 1 }))
+    const session = await toolConversation(fixtureCtx, reads)
+    const index = buildReadIndex(session.snapshotEvents())
+    if (index?.type !== 'text') throw new Error('missing read index')
+    const entries = index.text.split('\n').filter(line => line.startsWith('- '))
+    expect(entries[0]).toBe(`- "${path}-34": 1`)
+    expect(entries).not.toContain(`- "${path}-0": 1`)
+    if (path === 'file') expect(entries).toHaveLength(32)
+    else expect(entries.length).toBeLessThan(32)
+    expect(Buffer.byteLength(index.text)).toBeLessThanOrEqual(4096)
+  })
+
+  it('keeps the first checkpoint below the pressure threshold when only the index would require a retry', async () => {
+    const ctx = createContext(10_000)
+    try {
+      const session = await toolConversation(ctx, [1, 2, 3].map(offset => ({ path: 'file', offset })))
+      const summary: ContentBlock[] = [{ type: 'text', text: 'small checkpoint' }]
+      const plain = ctx.tokenMeter.estimateMessage(createUserMessage({ content: frameSummary(summary), source: { kind: 'test' } }))
+      const retained = ctx.tokenMeter.measure(session).nodes.slice(-2).reduce((sum, node) => sum + node.tokens, 0)
+      const threshold = retained + plain + 1
+      const compact = service({ auto: false, thresholdRatio: threshold / 10_000, retainTokens: 1, compactionRetries: 0 }, ctx)
+      compact.summary = summary
+      expect(await compactIfNeeded(compact, session)).not.toBeNull()
+      expect(ctx.tokenMeter.measure(session).totalTokens).toBe(threshold - 1)
+      expect(JSON.stringify(session.deriveMessages())).not.toContain('<read-index>')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('omits the optional index when a provider has already reported overflow', async () => {
+    const session = await toolConversation(fixtureCtx, [1, 2, 3].map(offset => ({ path: 'file', offset })))
+    const compact = service()
+    expect(await compactIfNeeded(compact, session, 'context-overflow')).not.toBeNull()
+    expect(JSON.stringify(session.deriveMessages())).not.toContain('<read-index>')
   })
 })
 

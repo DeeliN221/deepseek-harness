@@ -340,7 +340,8 @@ export class BasicCompactionEngine extends CompactionEngine {
         const measurement = this.ctx.tokenMeter.measure(agent.session)
         const range = selectCompactableRange(agent.session, measurement, 0)
         if (range === null) return null
-        return this.compactRegion(range.start, range.end, agent, signal)
+        // The provider has already rejected the request and its actual capacity is unknown.
+        return this.compactRegion(range.start, range.end, agent, signal, 0)
       }
       /* v8 ignore next -- closed-union exhaustiveness guard */
       default:
@@ -395,7 +396,8 @@ export class BasicCompactionEngine extends CompactionEngine {
           + `(${measurement.totalTokens} estimated tokens >= threshold ${spec.thresholdTokens})`,
         )
       }
-      result = await this.compactRegion(range.start, range.end, agent, signal)
+      const indexLimitTokens = spec.thresholdTokens - (measurement.totalTokens - range.tokens)
+      result = await this.compactRegion(range.start, range.end, agent, signal, indexLimitTokens)
       measurement = meter.measure(agent.session, header)
       if (measurement.totalTokens < spec.thresholdTokens) return result
     }
@@ -413,6 +415,7 @@ export class BasicCompactionEngine extends CompactionEngine {
    * @param end - inclusive last surface-node seq.
    * @param agent - owner of the target session, used by the summarizer.
    * @param signal - optional summarization cancellation signal.
+   * @param indexLimitTokens - exclusive threshold for an indexed checkpoint on this route.
    * @returns the successful durable compaction result.
    */
   override async compactRegion(
@@ -420,6 +423,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     end: SessionSeq,
     agent: Agent,
     signal?: AbortSignal,
+    indexLimitTokens = Infinity,
   ): Promise<CompactionResult> {
     return compactSurfaceRegion(
       this.regionDependencies(),
@@ -427,7 +431,7 @@ export class BasicCompactionEngine extends CompactionEngine {
       start,
       end,
       agent,
-      { owner: 'current-turn', stability: 'whole-surface' },
+      { owner: 'current-turn', stability: 'whole-surface', indexLimitTokens },
       signal,
     )
   }

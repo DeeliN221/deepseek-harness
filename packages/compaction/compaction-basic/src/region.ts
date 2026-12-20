@@ -18,10 +18,11 @@ import {
 import type { CompactionResult } from '@deepseek-ai/dsh-compaction'
 import type { CommandId } from '@deepseek-ai/dsh-commands/types'
 import { createUserMessage, errorChain } from '@deepseek-ai/dsh-llm'
-import type { Message, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, Message, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { TokenMeasurement, TokenMeter } from '@deepseek-ai/dsh-token-meter'
 import { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { buildReadIndex } from './read-index.ts'
 import { frameSummary } from './summarizer.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
 interface RegionDependencies {
@@ -47,6 +48,8 @@ interface PreparedCompaction extends SurfaceSelection {
   /** Route-priced total of the selected span; the shrink comparison's unit. */
   readonly shadowedRouteTokenCount: number
   readonly input: SummarizationInput
+  /** Bounded read paths and ranges collected from the same selected span. */
+  readonly readIndex: ContentBlock | undefined
 }
 
 type SummarizedCompaction = PreparedCompaction & SummaryResult & {
@@ -58,6 +61,8 @@ interface CompactionTransactionOptions {
   readonly owner: 'current-turn' | null
   /** Surface relationship that must survive asynchronous summarization. */
   readonly stability: 'whole-surface' | 'selected-span'
+  /** Exclusive checkpoint budget for including optional file ranges, priced on the target route. */
+  readonly indexLimitTokens?: number
   /** Optional durability checkpoint after a successfully closed bracket. */
   readonly flush?: () => Promise<void>
   /** Manual command that initiated this transaction, when present. */
@@ -113,13 +118,13 @@ function systemHead(session: Session, headSeq: SessionSeq): SessionEvent<'system
  * @param session - session supplying authoritative current surface positions.
  * @param measurement - unified pressure and surface measurement from the conversation meter.
  * @param retainTokens - minimum recent tail budget retained verbatim.
- * @returns the inclusive positional seq range to compact, or `null`.
+ * @returns the inclusive positional seq range and its route token count, or `null`.
  */
 export function selectCompactableRange(
   session: Session,
   measurement: TokenMeasurement,
   retainTokens: number,
-): { start: SessionSeq; end: SessionSeq } | null {
+): { start: SessionSeq; end: SessionSeq; tokens: number } | null {
   const pricedNodes = measurement.nodes
   if (pricedNodes.length === 0) return null
 
@@ -152,7 +157,8 @@ export function selectCompactableRange(
   const first = surfaceNodes[firstIdx]!
   // oxlint-disable-next-line typescript/no-non-null-assertion
   const cutoff = surfaceNodes[keepFromIdx - 1]!
-  return { start: first, end: cutoff }
+  const tokens = pricedNodes.slice(firstIdx, keepFromIdx).reduce((sum, node) => sum + node.tokens, 0)
+  return { start: first, end: cutoff, tokens }
 }
 
 /**
@@ -226,7 +232,7 @@ export async function compactSurfaceRegion(
       prepared,
       agent,
       compactionId,
-      options.sourceCommandId,
+      options,
       assertStable,
       signal,
     )
@@ -375,6 +381,7 @@ function prepareCompaction(
     || selectedNodes.some((node, index) => node.seq !== selection.shadowedSeqs[index])) {
     throw new SurfaceChangedError('compaction: selected surface changed before summarization began')
   }
+  const { input, readIndex } = buildSummarizationInput(session, selection.shadowedSeqs)
   return {
     ...selection,
     measurement,
@@ -385,7 +392,8 @@ function prepareCompaction(
     // route-priced `tokens` instead.
     shadowedTokenCount: selectedNodes.reduce((total, node) => total + node.heuristicTokens, 0),
     shadowedRouteTokenCount: selectedNodes.reduce((total, node) => total + node.tokens, 0),
-    input: buildSummarizationInput(session, selection.shadowedSeqs),
+    input,
+    readIndex,
   }
 }
 
@@ -395,7 +403,7 @@ async function summarizeCompaction(
   prepared: PreparedCompaction,
   agent: Agent,
   compactionId: CompactionResult['compactionId'],
-  sourceCommandId: CommandId | undefined,
+  options: CompactionTransactionOptions,
   assertStable: StabilityCheck,
   signal?: AbortSignal,
 ): Promise<SummarizedCompaction> {
@@ -413,14 +421,23 @@ async function summarizeCompaction(
         validateSurfaceRegion(agent.session, prepared.start, prepared.end))
     }
   }
-  const checkpointMessage = createUserMessage({
-    content: frameSummary(summaryResult.summary),
-    source: compactCheckpointSource(compactionId, sourceCommandId),
+  const source = compactCheckpointSource(compactionId, options.sourceCommandId)
+  let checkpointMessage = createUserMessage({
+    content: frameSummary(summaryResult.summary, prepared.readIndex),
+    source,
   })
   // The checkpoint is text-only, so its fixed-heuristic price IS its route
   // price; comparing it against the span's route price asks the real
   // question — does the replacement lower the next request's pressure.
-  const framedSummaryTokenCount = dependencies.meter.estimateMessage(checkpointMessage)
+  let framedSummaryTokenCount = dependencies.meter.estimateMessage(checkpointMessage)
+  const indexLimit = Math.min(options.indexLimitTokens ?? Infinity, prepared.shadowedRouteTokenCount)
+  if (framedSummaryTokenCount >= indexLimit && prepared.readIndex !== undefined) {
+    checkpointMessage = createUserMessage({
+      content: frameSummary(summaryResult.summary),
+      source,
+    })
+    framedSummaryTokenCount = dependencies.meter.estimateMessage(checkpointMessage)
+  }
   if (framedSummaryTokenCount >= prepared.shadowedRouteTokenCount) {
     throw new Error(
       `summary is not smaller than the shadowed content (${framedSummaryTokenCount} estimated framed tokens >= ${prepared.shadowedRouteTokenCount})`,
@@ -545,26 +562,31 @@ function completeCompaction(
  * message, contributes no leading system message.
  * @param session - session supplying the surface head, request header, and per-node projection.
  * @param shadowedSeqs - the surface-node seqs, in order, being compacted.
- * @returns the replayed conversation prefix to condense.
+ * @returns the replayed conversation prefix and the read index for the same span.
  */
 function buildSummarizationInput(
   session: Session,
   shadowedSeqs: readonly SessionSeq[],
-): SummarizationInput {
+): { input: SummarizationInput; readIndex: ContentBlock | undefined } {
   const header = session.requestHeader()
   // shadowedSeqs are current surface seqs, so the surface has a node 0.
   // oxlint-disable-next-line typescript/no-non-null-assertion
   const head = systemHead(session, session.surface.nodes[0]!)
   const system = head === undefined ? null : session.deriveEventMessage(head)
-  const regionMessages = shadowedSeqs
+  const events = shadowedSeqs
     // shadowedSeqs are current surface seqs, so each is a valid log index.
     // Existing Session history read; migration deferred.
     // oxlint-disable-next-line typescript/no-non-null-assertion, typescript/no-deprecated
-    .map(seq => session.deriveEventMessage(session.eventAt(seq)!))
+    .map(seq => session.eventAt(seq)!)
+  const regionMessages = events
+    .map(event => session.deriveEventMessage(event))
     .filter((message): message is Message => message !== null)
   return {
-    ...header?.tools === undefined ? {} : { tools: header.tools },
-    messages: system === null ? regionMessages : [system, ...regionMessages],
+    input: {
+      ...header?.tools === undefined ? {} : { tools: header.tools },
+      messages: system === null ? regionMessages : [system, ...regionMessages],
+    },
+    readIndex: buildReadIndex(events),
   }
 }
 

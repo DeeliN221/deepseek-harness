@@ -1,0 +1,6 @@
+Compaction evidence seed.
+The cached read index preserves path and line ranges only.
+Range evidence should survive proactive compaction.
+Secret payload lines remain out of the checkpoint.
+Only range two through four are indexed.
+Trailing line marks file end.

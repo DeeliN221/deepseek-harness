@@ -1,0 +1,13 @@
+version: 1
+scenario: compaction-read-index
+profile: headless
+composition: compaction-read-index
+recording: authored
+platform: posix
+header:
+  class: compaction-read-index
+  pin: true
+  promptChanges: 1
+  systemPromptSource: compaction-recovery
+  toolSchemasSource: compaction-recovery
+  changes: 1
