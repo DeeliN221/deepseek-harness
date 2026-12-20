@@ -467,6 +467,8 @@ export class ReactLoopAgent implements AgentDriver {
       if (context !== undefined && !contextAdmitted) {
         this.session.append('user/message', context, { surfaceOp: 'append' })
       }
+      this.dispatch.waterfall('agent/request-admitted', { turn, step }, () => undefined)
+      signal.throwIfAborted()
       firstAttempt = false
       const request = this.buildRequest(config, preparedCall, assembly.tools, { turn, step }, startsRequestSeries, signal)
       const live = new AssistantStreamAttempt(

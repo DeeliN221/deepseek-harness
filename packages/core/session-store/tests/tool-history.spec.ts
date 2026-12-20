@@ -393,7 +393,7 @@ class IncrementalProjection {
         this.available = new Set(tools.map(tool => tool.name))
       }
       this.active = tools
-    } else if (event.type === 'developer/message') {
+    } else if (event.type === 'developer/message' && event.data.message.content.length > 0) {
       const { message, headerSeq } = event.data
       const definitions = headerSeq === undefined ? [] : this.headers.get(headerSeq)
       const additions = message.content.flatMap((block) => {

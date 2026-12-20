@@ -28,6 +28,8 @@
     "step/start",
     "user/message",
     "user/message",
+    "compaction/prune",
+    "developer/message",
     "request/header",
     "request/context",
     "assistant/message",

@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-20-snapshot-prune.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-20-snapshot-prune.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-20-snapshot-prune:
+  en: eb0a6fc9f7644556
+  zh: 30ae05ea09781380
+/2026-12-20-snapshot-prune/summary:
+  en: a985f2712de6f91e
+  zh: 2344e0a96717838e
+/2026-12-20-snapshot-prune/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-20-snapshot-prune/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-20-snapshot-prune/compatibility:
+  en: e196e748dc7c0b3b
+  zh: e15b178d09581c2f
+/2026-12-20-snapshot-prune/verification:
+  en: d4e035854ae1fd17
+  zh: ff8c168f5a6dce8b
+/2026-12-20-snapshot-prune/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

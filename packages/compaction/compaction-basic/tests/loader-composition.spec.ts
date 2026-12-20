@@ -6,7 +6,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
-import LlmRuntime from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
+import { createDetachedSession } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -59,6 +63,51 @@ async function loadYaml(lines: readonly string[]): Promise<Context> {
 }
 
 describe('real Loader composition', () => {
+  it('retires older catalogs and runtime snapshots in restored history before admission', async () => {
+    const ctx = await loadYaml([
+      "- name: '@deepseek-ai/dsh-llm'",
+      "- name: '@deepseek-ai/dsh-session-store'",
+      "- name: '@deepseek-ai/dsh-session-data-persisted'",
+      "- name: '@deepseek-ai/dsh-session-projection'",
+      "- name: '@deepseek-ai/dsh-token-meter'",
+      "- name: '@deepseek-ai/dsh-compaction-basic'",
+      '  config:',
+      '    auto: false',
+    ])
+    const original = await createDetachedSession(ctx, { id: brandString<SessionId>('before') })
+    const catalog = (text: string) => createUserMessage({
+      content: [{ type: 'text', text }], source: { kind: 'skill-catalog', form: 'catalog', entries: [] },
+    })
+    const runtime = (text: string) => createUserMessage({
+      content: [{ type: 'text', text }], source: { kind: 'runtime-context', form: 'snapshot', sections: [] },
+    })
+    const user = createUserMessage({ content: [{ type: 'text', text: 'A' }], source: { kind: 'user' } })
+    const latest = [catalog('A'), runtime('now')]
+    for (const message of [catalog('A'), runtime('then'), user, catalog('B'), ...latest]) {
+      original.append('user/message', message, { surfaceOp: 'append' })
+    }
+    const session = await createDetachedSession(ctx, { id: brandString<SessionId>('restored'), seed: original.snapshotEvents() })
+    const admit = (target: Agent['session'], step: number) => {
+      const dispatch = agentEvents(ctx, { session: target, options: {} } as Agent)
+      dispatch.waterfall('agent/request-admitted', { turn: 1, step }, () => undefined)
+    }
+    admit(session, 1)
+    expect(session.deriveMessages()).toEqual([user, ...latest])
+    const saved = session.snapshotEvents()
+    expect(saved.filter(e => e.type === 'compaction/prune')).toHaveLength(3)
+    expect(saved.filter(e => e.type === 'user/message')).toHaveLength(6)
+    const price = ctx.tokenMeter.measure(session)
+    expect(price.nodes.reduce((sum, node) => sum + node.tokens, 0)).toBe(
+      [user, ...latest].reduce((sum, message) => sum + ctx.tokenMeter.estimateMessage(message), 0),
+    )
+    const replay = await createDetachedSession(ctx, { id: brandString<SessionId>('after'), seed: saved })
+    const before = replay.snapshotEvents()
+    admit(replay, 2)
+    expect(replay.snapshotEvents()).toEqual(before)
+    expect(replay.deriveMessages()).toEqual([user, ...latest])
+    expect(ctx.tokenMeter.measure(replay).surfaceTokens).toBe(price.surfaceTokens)
+  })
+
   it('loads the shipped token-meter, pruning, and compaction-basic YAML order', async () => {
     const loaded = await loadYaml([
       "- name: '@deepseek-ai/dsh-llm'",

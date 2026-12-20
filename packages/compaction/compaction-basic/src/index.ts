@@ -18,6 +18,7 @@ import type { CommandId } from '@deepseek-ai/dsh-commands/types'
 // Type-only: makes the optional sibling service available to `ctx.get()`.
 import type {} from '@deepseek-ai/dsh-compaction-tool-result-pruner'
 import { answeredRouteProjectionDefinition } from './answered-route.ts'
+import { pruneSnapshots, snapshotProjection } from './snapshots.ts'
 import type { AnsweredRoute } from './answered-route.ts'
 import {
   resolveCompactSpec,
@@ -167,9 +168,14 @@ export class BasicCompactionEngine extends CompactionEngine {
     if (this.config.auto) this._registerAutomaticCompaction()
   }
 
-  /** Fail plugin activation when the answered-route projection cannot register. */
+  /** Both projections must be ready before the engine accepts requests. */
   protected async [Service.init](): Promise<void> {
     await this.answeredRoute
+    const snapshots = await this.ctx.sessionProjections.register(snapshotProjection)
+    this.ctx.on('agent/request-admitted', ({ agent, turn, step }, next) => {
+      pruneSnapshots(agent.session, snapshots.stateOf(agent.session), turn, step)
+      next()
+    })
   }
 
   /**

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { createUserMessage, LlmAdapter, type ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, LlmAdapter, LlmError, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -14,6 +14,7 @@ import BasicCompaction from '@deepseek-ai/dsh-compaction-basic'
 import { expect, it } from 'vitest'
 
 class CompactionAdapter extends LlmAdapter {
+  failSecond = false
   readonly conversation: GenerateOptions[] = []
   readonly summaries: GenerateOptions[] = []
 
@@ -26,6 +27,9 @@ class CompactionAdapter extends LlmAdapter {
     const summarizing = last?.content.some(block => block.type === 'text' && block.text.includes('CONTEXT CHECKPOINT COMPACTION')) === true
     if (summarizing) this.summaries.push(options)
     else this.conversation.push(options)
+    if (!summarizing && this.failSecond && this.conversation.length === 2) {
+      throw LlmError.fromFailure({ code: 'temporary', message: 'retry' })
+    }
     if (!summarizing && this.conversation.length === 1) {
       yield { type: 'block-start', index: 0, blockType: 'tool-call' }
       yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: brandString<ToolCallId>('work-call'), name: 'work', arguments: '{}' } }
@@ -77,5 +81,51 @@ it('retains required cwd in the first request after proactive compaction with op
   } finally {
     await ctx.fiber.dispose()
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('keeps only the latest runtime context through A → B → retry → A and retains the original log', async () => {
+  const ctx = new Context()
+  try {
+    await mountAgentLoopTestDependencies(ctx, { systemPrompt: { includeHarnessIdentity: false } })
+    await ctx.plugin(TokenMeter)
+    const adapter = new CompactionAdapter()
+    adapter.failSecond = true
+    ctx.llm.registerAdapter(['mock'], adapter)
+    let current = 'state-A'
+    ctx.systemPrompt.context({ name: 'test-state', order: 1, text: () => current })
+    ctx.tools.register(defineContentToolFixture({
+      name: 'work', description: 'Do work.', parameters: {},
+      async execute() {
+        current = 'state-B'
+        return [{ type: 'text', text: 'work done' }]
+      },
+    }))
+    ctx.on('agent/request-error', async () => ({ kind: 'retry' as const }))
+    await ctx.plugin(BasicCompaction, { auto: false })
+    const harness = await mountAgentLoopTestHarness(ctx)
+    const agent = await harness.create(brandString<SessionId>('runtime-retry'), { provider: 'mock', model: 'mock' })
+    for (const text of ['start', 'continue']) {
+      current = 'state-A'
+      agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+    }
+    const states = adapter.conversation.map(options => options.messages
+      .filter(message => message.source?.kind === 'runtime-context')
+      .map(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')))
+    expect(states).toHaveLength(4)
+    for (const [i, text] of ['state-A', 'state-B', 'state-B', 'state-A'].entries()) {
+      expect(states[i]).toEqual([expect.stringContaining(text)])
+    }
+    const events = agent.session.snapshotEvents()
+    const originals = events.filter(e => e.type === 'user/message' && e.data.source.kind === 'runtime-context')
+    expect(originals).toHaveLength(3)
+    expect(events.filter(e => e.type === 'compaction/prune').map(e => e.data.shadowedSeqs))
+      .toEqual(originals.slice(0, 2).map(event => [event.seq]))
+    expect(agent.session.deriveMessages().filter(message => message.source.kind === 'user')).toHaveLength(2)
+    expect(ctx.tokenMeter.measure(agent.session).nodes.filter(node => originals.some(event => node.seq === event.seq)))
+      .toMatchObject([{ seq: originals[2]!.seq }])
+  } finally {
+    await ctx.fiber.dispose()
   }
 })

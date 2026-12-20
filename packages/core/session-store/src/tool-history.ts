@@ -224,6 +224,8 @@ const transitions = {
       this.active = interned.ids
     } else {
       const { message, headerSeq } = event.data
+      // Empty replacements have no model message or tool update to reconstruct.
+      if (message.content.length === 0) return
       const declaredBy = headerSeq === undefined ? undefined : headerAt(this.headers, headerSeq)
       const additions = message.content.flatMap((block) => {
         if (block.type !== 'tool-addition') return []

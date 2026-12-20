@@ -1101,6 +1101,31 @@ Types: [Scoped](scope.zh.md) · [UserMessage](session.zh.md)
 
 Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
 
+<a id="agentrequest-admitted--waterfall"></a>
+
+#### `agent/request-admitted` — waterfall
+
+Reconcile the committed Session surface before deriving each model request, including retries. Listeners must log any replacements. A failure stops the attempt before the provider receives the request.
+
+```ts cordis-catalog
+/**
+ * Reconcile the committed Session surface before deriving each model
+ * request, including retries. Listeners must log any replacements. A
+ * failure stops the attempt before the provider receives the request.
+ * @param payload.agent - the agent whose inputs were admitted.
+ * @param payload.turn - the open turn number.
+ * @param payload.step - the step making this attempt.
+ * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
+ * @param next - synchronously run the remaining listeners before request construction.
+ * @mode waterfall
+ */
+'agent/request-admitted'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number }, next: () => undefined): undefined
+```
+
+Types: [Scoped](scope.zh.md)
+
+Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
+
 <a id="agentrequest-error--waterfall"></a>
 
 #### `agent/request-error` — waterfall

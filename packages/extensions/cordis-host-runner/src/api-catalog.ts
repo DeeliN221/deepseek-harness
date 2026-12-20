@@ -6841,6 +6841,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'payload', description: '.modelSelection - captured step selection, retained across retries; omitted effort uses adapter defaults. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
   },
   {
+    name: 'agent/request-admitted',
+    mode: 'waterfall',
+    signature: '\'agent/request-admitted\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number }, next: () => undefined): undefined',
+    summary: 'Reconcile the committed Session surface before deriving each model request, including retries.',
+    description: 'Reconcile the committed Session surface before deriving each model request, including retries. Listeners must log any replacements. A failure stops the attempt before the provider receives the request.',
+    parameters: [{ name: 'payload', description: '.step - the step making this attempt. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }, { name: 'next', description: 'synchronously run the remaining listeners before request construction.' }],
+  },
+  {
     name: 'agent/request-error',
     mode: 'waterfall',
     signature: '\'agent/request-error\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; failure: LlmFailure; retryPolicy: ResolvedRetryPolicy | undefined; signal: AbortSignal }, next: () => Promise<RequestErrorAction>): Promise<RequestErrorAction>',

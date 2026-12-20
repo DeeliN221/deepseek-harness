@@ -1059,6 +1059,8 @@ describe('developer message history', () => {
     expect(session.deriveMessages()).toEqual([])
     const restored = fixtureRestored(ctx, session.id, session.snapshotEvents(), session.header, SessionLogOffset(0), 'shared-frozen')
     expect(restored.deriveMessages()).toEqual([])
+    expect(session.toolHistory().updates).toEqual([])
+    expect(restored.toolHistory().updates).toEqual([])
   })
 
   it.each(['tool-addition', 'tool-removal'] as const)('rejects %s in user messages at Session admission', async (type) => {

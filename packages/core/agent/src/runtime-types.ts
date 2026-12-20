@@ -468,6 +468,18 @@ declare module '@deepseek-ai/cordis' {
     */
     'agent/request'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal }, next: () => Promise<LlmCallConfig>): Promise<LlmCallConfig>
     /**
+     * Reconcile the committed Session surface before deriving each model
+     * request, including retries. Listeners must log any replacements. A
+     * failure stops the attempt before the provider receives the request.
+     * @param payload.agent - the agent whose inputs were admitted.
+     * @param payload.turn - the open turn number.
+     * @param payload.step - the step making this attempt.
+     * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
+     * @param next - synchronously run the remaining listeners before request construction.
+     * @mode waterfall
+     */
+    'agent/request-admitted'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number }, next: () => undefined): undefined
+    /**
      * Handle one failed model-request attempt before the loop retries or closes
      * its step. A listener returns `{ kind: 'retry' }` without calling `next()`
      * when it owns recovery, or calls `next()` to delegate. The default

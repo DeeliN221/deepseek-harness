@@ -170,7 +170,7 @@ Each retained reminder adds its wrapper, introduction, and contributions; later 
 
 #### KV Cache effect
 
-Runtime reminders, including a legacy refresh, append after existing messages and preserve that prefix. Structured contributions prevent a wording-only refresh of an unchanged snapshot; compaction itself changes the replaced prefix.
+Runtime reminders append after existing messages. Unchanged structured contributions preserve prefix reuse. On each attempt, including retries, the loop dispatches `agent/request-admitted` synchronously before deriving history. With basic compaction, removing a superseded reminder changes the prefix from its former position.
 
 ### Retained message history
 

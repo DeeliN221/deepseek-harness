@@ -116,6 +116,10 @@ The backend is built on four commitments:
 - **Summarization reuses the provider's warm prefix.** Replaying the system prompt held by the `system/message` at surface node 0, the last routed request's tools, and the shadowed-region messages byte-for-byte makes the auxiliary call a genuine prefix of the conversation, so only the trailing instruction and the summary output are uncached.
 - **`summarize()` is the sole subclass hook.** A template- or remote-summarizer subclass can override it while pressure, retention, cited source events, shrink validation, and shadowed-token accounting stay on the token meter.
 
+### Superseded session context
+
+On every admitted request, including retries and the first request after resume, the model sees only the latest retained skill catalog and runtime context. Other reminders keep their own lifetimes. Each older copy stays in the log and receives a metered, empty replacement at its original position. The new copy stays where it was published. Removing an older copy reduces the next pressure estimate and changes the reusable prefix at that position. This runs even with automatic summarization disabled and makes no model call.
+
 ### Automatic triggers and overflow recovery
 
 The model-switch check runs inside the `agent/pre-step` listener, where the step's selection is already fixed, so no `agent/request` listener is needed. It uses `compactPressure` directly on the header the step will request under because `compactIfNeeded` reads the committed header; both paths generate summaries through `summarize()`, which reads the route recorded on the latest assistant message before the committed header because a request that failed has already replaced that header. A host-only session projection, `compactionAnsweredRoute`, holds that provider/model pair, so a restored session reads it from its checkpoint; the plugin registers the projection at construction and releases it on unload.
