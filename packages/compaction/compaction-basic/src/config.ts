@@ -19,6 +19,12 @@ import type {
 /** Default request-pressure fraction for every routed model. */
 const DEFAULT_THRESHOLD_RATIO = 0.8
 
+/** The default summary cap also bounds the extra space reserved before compaction. */
+const DEFAULT_HEADROOM_CEILING = 65_536
+
+/** Leave space for tool results and instructions restored after a checkpoint. */
+const DEFAULT_HEADROOM_FLOOR = 32_768
+
 /** Default verbatim-tail fraction for every routed model. */
 const DEFAULT_RETAIN_RATIO = 0.16
 
@@ -72,7 +78,7 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
     throw new Error('BasicCompactionConfig: auto must be a boolean')
   }
 
-  const headroomTokens = config.headroomTokens ?? 65_536
+  const headroomTokens = config.headroomTokens ?? DEFAULT_HEADROOM_CEILING
   const maxTokens = config.maxTokens ?? headroomTokens
   assertPositiveInteger('BasicCompactionConfig.maxTokens (explicit or from headroomTokens)', maxTokens)
   const thresholdRatio = config.thresholdRatio ?? DEFAULT_THRESHOLD_RATIO
@@ -98,6 +104,7 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
   return deepFreeze({
     thresholdRatio,
     headroomTokens,
+    ...config.headroomTokens === undefined ? { adaptiveHeadroom: true as const } : {},
     ...retention,
     summarizationProvider: config.summarizationProvider ?? '',
     summarizationModel: config.summarizationModel ?? '',
@@ -129,6 +136,7 @@ export function resolveTargetPolicy(
     target: { provider: target.provider, model: target.model },
     thresholdRatio: override?.thresholdRatio ?? config.thresholdRatio,
     headroomTokens: override?.headroomTokens ?? config.headroomTokens,
+    ...config.adaptiveHeadroom && override?.headroomTokens === undefined ? { adaptiveHeadroom: true as const } : {},
     ...resolveRetention(override ?? {}, inheritedRetention),
     summarizationProvider: override?.summarizationProvider ?? config.summarizationProvider,
     summarizationModel: override?.summarizationModel ?? config.summarizationModel,
@@ -178,12 +186,21 @@ export function resolveCompactSpec(
       + "the adapter model's contextWindow above the effective request maxTokens",
     )
   }
-  const pressureBudgetTokens = messageBudgetTokens - policy.headroomTokens
+  // Reduce the default reserve only when the routed output and the remaining
+  // headroom together still cover the summary cap.
+  const headroomTokens = policy.adaptiveHeadroom
+    ? Math.min(policy.headroomTokens, Math.max(
+      DEFAULT_HEADROOM_FLOOR,
+      Math.ceil(messageBudgetTokens / 5),
+      policy.maxTokens - reservedCompletionTokens,
+    ))
+    : policy.headroomTokens
+  const pressureBudgetTokens = messageBudgetTokens - headroomTokens
   if (pressureBudgetTokens <= 0) {
     throw new TargetPressureConfigError(
       targetKey,
       `compaction-basic: ${targetKey} reserves ${reservedCompletionTokens} completion tokens `
-      + `and ${policy.headroomTokens} headroom tokens of its ${contextWindow}-token context `
+      + `and ${headroomTokens} headroom tokens of its ${contextWindow}-token context `
       + 'window, leaving no pressure budget; reduce the effective request maxTokens or '
       + 'compaction headroomTokens, or configure a larger adapter model contextWindow',
     )

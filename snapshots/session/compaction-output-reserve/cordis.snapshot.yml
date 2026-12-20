@@ -1,6 +1,5 @@
-# With 1,800 tokens of headroom, a 1,000-token output reservation lowers the
-# trigger from 6,980 to 5,980, between the history and its condensed replacement.
-
+# With default headroom, reserving 1,000 output tokens lowers the trigger
+# from 7,232 to 6,232, between the history and its condensed replacement.
 
 - id: agent-instructions
   disabled: true
@@ -19,7 +18,6 @@
   name: '@deepseek-ai/dsh-compaction-basic'
   config:
     thresholdRatio: 0.8
-    headroomTokens: 1800
     retainTokens: 20
     maxTokens: 32
 
@@ -32,12 +30,16 @@
             name: DeepSeek
             models:
               - id: deepseek-v4-flash
-                contextWindow: 8792
+                contextWindow: 40000
                 defaultMaxTokens: 1000
     - id: compaction-working-directory
       name: '../../../packages/test-support/session-snapshot/tests/fixtures/compaction-working-directory.ts'
 
-# Fixed-budget compaction scenario: keep the recorded tool set, whose token counts the thresholds were tuned to.
+# Keep the recorded tool set and the single scripted turn.
+- id: goal-round-driver
+  config:
+    turnGuardEnabled: false
+
 - id: tool-fs
   config:
     applyPatch: false

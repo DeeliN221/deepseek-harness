@@ -33,14 +33,18 @@
                 contextWindow: 100000
                 defaultMaxTokens: 1000
               - id: deepseek-v4-pro
-                contextWindow: 8792
+                contextWindow: 9032
                 defaultMaxTokens: 1000
     - id: compaction-working-directory
       name: '../../../packages/test-support/session-snapshot/tests/fixtures/compaction-working-directory.ts'
     - id: model-switch-compaction-driver
       name: './driver.mjs'
 
-# Fixed-budget compaction scenario: keep the recorded tool set, whose token counts the thresholds were tuned to.
+# Keep the recorded tool set and the single scripted turn.
+- id: goal-round-driver
+  config:
+    turnGuardEnabled: false
+
 - id: tool-fs
   config:
     applyPatch: false

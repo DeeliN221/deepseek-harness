@@ -28,7 +28,11 @@
               - id: deepseek-v4-flash
                 contextWindow: 128000
 
-# Fixed-budget compaction scenario: keep the recorded tool set, whose token counts the thresholds were tuned to.
+# Keep the recorded tool set and the single scripted turn.
+- id: goal-round-driver
+  config:
+    turnGuardEnabled: false
+
 - id: tool-fs
   config:
     applyPatch: false

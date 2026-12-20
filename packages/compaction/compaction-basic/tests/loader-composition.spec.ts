@@ -13,6 +13,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
 import ToolResultPruner from '@deepseek-ai/dsh-compaction-tool-result-pruner'
+import { resolveCompactSpec, resolveTargetPolicy } from '../src/config.ts'
 
 let root: string | undefined
 let context: Context | undefined
@@ -96,6 +97,29 @@ describe('real Loader composition', () => {
       retainRatio: 0.125,
       auto: false,
     })
+  })
+
+  it('distinguishes omitted headroom from a fixed per-model reserve after YAML loading', async () => {
+    const loaded = await loadYaml([
+      "- name: '@deepseek-ai/dsh-llm'",
+      "- name: '@deepseek-ai/dsh-session-store'",
+      "- name: '@deepseek-ai/dsh-session-data-persisted'",
+      "- name: '@deepseek-ai/dsh-session-projection'",
+      "- name: '@deepseek-ai/dsh-token-meter'",
+      "- name: '@deepseek-ai/dsh-compaction-basic'",
+      '  config:',
+      '    modelPolicies:',
+      '      - provider: mock',
+      '        model: fixed',
+      '        headroomTokens: 65536',
+    ])
+    const { config } = loaded.compaction as BasicCompactionEngine
+    const thresholds = ['default', 'fixed'].map(model => resolveCompactSpec(
+      resolveTargetPolicy(config, { provider: 'mock', model }), 272_000, 128_000,
+    ).thresholdTokens)
+    expect(thresholds).toEqual([111_232, 78_464])
+    const small = resolveTargetPolicy(config, { provider: 'mock', model: 'small' })
+    expect(resolveCompactSpec(small, 128_000, 8_192).thresholdTokens).toBe(62_464)
   })
 
   it('rejects stale token-meter config after Schemastery normalization', async () => {

@@ -333,6 +333,7 @@ describe('compact configuration and defaults', () => {
     expect(resolved).toEqual({
       thresholdRatio: 0.8,
       headroomTokens: 65_536,
+      adaptiveHeadroom: true,
       retainRatio: 0.16,
       summarizationProvider: '',
       summarizationModel: '',
@@ -461,6 +462,49 @@ describe('compact configuration and defaults', () => {
       thresholdTokens: threshold,
       retainTokens: retained,
     })
+  })
+
+  it.each([
+    [272_000, 128_000, 111_232, 23_040],
+    [400_001, 128_000, 217_600, 43_520],
+    [128_000, 8_192, 62_464, 19_169],
+    [128_000, 0, 62_464, 20_480],
+    [500_000, 128_000, 306_464, 59_520],
+  ])('scales default headroom in window %i with output cap %i', (window, output, threshold, retained) => {
+    const policy = resolveTargetPolicy(resolveConfig(), { provider: MODEL, model: MODEL })
+    const spec = resolveCompactSpec(policy, window, output)
+    expect(spec).toMatchObject({ thresholdTokens: threshold, retainTokens: retained, maxTokens: 65_536 })
+    expect(threshold + Math.max(output, spec.maxTokens)).toBeLessThanOrEqual(window)
+  })
+
+  it('keeps explicit headroom fixed even when it equals the default ceiling', () => {
+    const target = { provider: MODEL, model: MODEL }
+    for (const config of [
+      { headroomTokens: 65_536 },
+      { modelPolicies: [{ ...target, headroomTokens: 65_536 }] },
+    ]) {
+      const policy = resolveTargetPolicy(resolveConfig(config), target)
+      expect(resolveCompactSpec(policy, 272_000, 128_000).thresholdTokens).toBe(78_464)
+    }
+  })
+
+  it('accounts for a larger summary cap without spending the routed output reserve', () => {
+    const target = { provider: MODEL, model: MODEL }
+    const policy = resolveTargetPolicy(resolveConfig({ modelPolicies: [{ ...target, maxTokens: 96_000 }] }), target)
+    expect(resolveCompactSpec(policy, 192_000, 48_000)).toMatchObject({ thresholdTokens: 96_000, maxTokens: 96_000 })
+  })
+
+  it('keeps the full reserve when a separate summarizer requests more than the default ceiling', () => {
+    const policy = resolveTargetPolicy(resolveConfig({
+      summarizationProvider: 'other', summarizationModel: 'large', maxTokens: 100_000,
+    }), { provider: MODEL, model: MODEL })
+    expect(resolveCompactSpec(policy, 128_000, 8_192)).toMatchObject({ thresholdTokens: 54_272, maxTokens: 100_000 })
+  })
+
+  it('rejects a window that cannot fit the default summary cap', () => {
+    const policy = resolveTargetPolicy(resolveConfig(), { provider: MODEL, model: MODEL })
+    expect(() => resolveCompactSpec(policy, 65_536, 8_192))
+      .toThrow(/57344 headroom tokens.*leaving no pressure budget/)
   })
 
   it.each([500, 501])('rejects headroom %i that exhausts the remaining capacity', (headroomTokens) => {
@@ -663,6 +707,28 @@ describe('pressure measurement and retention', () => {
       reason: 'change',
     })
     await expect(compactIfNeeded(compact, session)).resolves.not.toBeNull()
+  })
+
+  it('keeps recent work through a long answer and compacts once the new budget fills', async () => {
+    const ctx = createContext(272_000)
+    const compact = new TestCompactionEngine(ctx, { auto: false })
+    const session = await conversation(ctx, 4, 'work'.repeat(12_000))
+    session.append('request/header', {
+      header: { config: { provider: MODEL, model: MODEL, maxTokens: 128_000 } },
+      reason: 'change',
+    })
+    const measured = ctx.tokenMeter.measure(session).totalTokens
+    expect(measured).toBeGreaterThan(78_464)
+    expect(measured).toBeLessThan(111_232)
+    await expect(compactIfNeeded(compact, session)).resolves.toBeNull()
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'more'.repeat(20_000) }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    await expect(compactIfNeeded(compact, session)).resolves.not.toBeNull()
+    await expect(compactIfNeeded(compact, session)).resolves.toBeNull()
+    expect(compact.calls).toHaveLength(1)
+    expect(session.requestHeader()?.config.maxTokens).toBe(128_000)
   })
 
   it('gates pressure on the reserve the routed envelope records', async () => {

@@ -16,7 +16,7 @@
           },
           "timeoutMs": {
             "type": "number",
-            "description": "Timeout in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed."
+            "description": "Foreground wait in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed. The same job retains any original total execution limit."
           },
           "workdir": {
             "type": "string",
@@ -24,7 +24,7 @@
           },
           "run_in_background": {
             "type": "boolean",
-            "description": "Run in the background and return a job id immediately (collect with job_output, stop with job_kill). No timeout applies."
+            "description": "Run in the background and return a job id immediately (collect with job_output, stop with job_kill). Search-only commands (such as find, grep, and rg) have a 600000ms total limit. Other commands, including builds, tests and delegated CLI tasks, may run longer without a total deadline. Foreground waiting counts toward any total limit; promotion does not reset it."
           },
           "sandbox_permissions": {
             "type": "string",
@@ -371,6 +371,10 @@
                     "in_progress",
                     "completed"
                   ]
+                },
+                "eta": {
+                  "type": "string",
+                  "description": "Optional estimate of the effort left, free text such as `~30m`, `20-30m`, or `1h` (at most 32 characters). Omit when unknown."
                 }
               },
               "required": [
@@ -608,7 +612,7 @@
             },
             "timeoutMs": {
               "type": "number",
-              "description": "Timeout in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed."
+              "description": "Foreground wait in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed. The same job retains any original total execution limit."
             },
             "workdir": {
               "type": "string",
@@ -616,7 +620,7 @@
             },
             "run_in_background": {
               "type": "boolean",
-              "description": "Run in the background and return a job id immediately (collect with job_output, stop with job_kill). No timeout applies."
+              "description": "Run in the background and return a job id immediately (collect with job_output, stop with job_kill). Search-only commands (such as find, grep, and rg) have a 600000ms total limit. Other commands, including builds, tests and delegated CLI tasks, may run longer without a total deadline. Foreground waiting counts toward any total limit; promotion does not reset it."
             },
             "sandbox_permissions": {
               "type": "string",
@@ -963,6 +967,10 @@
                       "in_progress",
                       "completed"
                     ]
+                  },
+                  "eta": {
+                    "type": "string",
+                    "description": "Optional estimate of the effort left, free text such as `~30m`, `20-30m`, or `1h` (at most 32 characters). Omit when unknown."
                   }
                 },
                 "required": [
