@@ -12,6 +12,22 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-workspace'
+import z from '@deepseek-ai/schemastery'
+import { registerDispatchProject } from './dispatch-project.ts'
+
+/** Independent switches for messaging an existing Session and starting a new one. */
+export interface Config {
+  /** Allow messages to existing Sessions. Defaults to true. */
+  sendMessage?: boolean
+  /** Allow a root Agent to delegate a project in a registered Workspace. Defaults to false. */
+  dispatchProject?: boolean
+}
+
+/** Configuration for the Web profile's Session control row. */
+export const Config: z<Config> = z.object({
+  sendMessage: z.boolean().default(true),
+  dispatchProject: z.boolean().default(false),
+})
 
 /** Cordis plugin name. */
 export const name = 'tool-session-control'
@@ -56,8 +72,12 @@ async function untilAborted<Value>(operation: Promise<Value>, signal: AbortSigna
 /**
  * Register Session message delivery for a Web composition.
  * @param ctx - context providing the tool registry, Session controller, and Workspace registry.
+ * @param config - Session tools to expose.
  */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config: Config = {}): void {
+  if (config.dispatchProject) registerDispatchProject(ctx)
+  if (config.sendMessage === false) return
+
   const assertUnarchived = (id: SessionId): void => {
     if (!ctx.workspaceRegistry.archivedSessionIds.includes(id)) return
     throw new SessionMessageError(

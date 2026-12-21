@@ -77,46 +77,16 @@ async function bench(maxConcurrentFileUploads: number | 'absent' = 2) {
 }
 
 describe('ConversationController', () => {
-  it('refuses an immediate send after a failed selection without affecting another session', async () => {
-    const b = await bench()
-    try {
-      const first = b.runtime.sessions.binding('s1')!.session
-      const secondPrompt = vi.fn(() => Promise.resolve({ ok: true as const, value: { accepted: true as const } }))
-      await b.runtime.sessions.add({ id: 's2', session: { prompt: secondPrompt } })
-      const reference = b.runtime.sessions.retain('s2' as SessionId)
-      await reference.ready
-      const second = b.runtime.sessions.binding('s2')!.session
-      const receipt = Promise.withResolvers<string | null>()
-      const saving = b.root.selectAsyncDispatch(first, true, () => receipt.promise)
-      const sending = b.root.sendSession(first, 'keep draft', [], 'queue')
-      const failedSend = expect(sending).rejects.toThrow('selection refused')
-      await expect(b.root.sendSession(second, 'unrelated', [], 'queue')).resolves.toEqual({ kind: 'success' })
-      expect(secondPrompt).toHaveBeenCalled()
-      expect(b.prompt).not.toHaveBeenCalled()
-      receipt.resolve('selection refused')
-      await expect(saving).resolves.toContain('selection refused')
-      await failedSend
-      expect(b.prompt).not.toHaveBeenCalled()
-      reference.release()
-    } finally { await b.runtime.dispose() }
-  })
-  it.each([true, false])('waits for an in-flight choice and freezes the confirmed %s value before its projection arrives', async (enabled) => {
+  it('omits the dispatch preference from composer and public sends even with a historical selection', async () => {
     const b = await bench()
     try {
       const session = b.runtime.sessions.binding('s1')!.session
       const projection = session.projections.faceOf('asyncDispatch')
-      vi.spyOn(projection, 'getSnapshot').mockReturnValue(!enabled)
-      const receipt = Promise.withResolvers<string | null>()
-      const saving = b.root.selectAsyncDispatch(session, enabled, () => receipt.promise)
-      const sending = b.root.sendSession(session, 'immediate send', [], 'queue')
-      expect(b.prompt).not.toHaveBeenCalled()
-      receipt.resolve(null)
-      await expect(saving).resolves.toBeNull()
-      await expect(sending).resolves.toEqual({ kind: 'success' })
-      expect(b.prompt.mock.calls[0]?.[4]).toBe(enabled)
-      // The public send path shares the same confirmed choice even before a control frame.
+      const read = vi.spyOn(projection, 'getSnapshot').mockReturnValue(true)
+      await expect(b.root.sendSession(session, 'immediate send', [], 'queue')).resolves.toEqual({ kind: 'success' })
       await b.scoped.send('public send')
-      expect(b.prompt.mock.calls[1]?.[4]).toBe(enabled)
+      expect(read).not.toHaveBeenCalled()
+      expect(b.prompt.mock.calls.map(call => call[4])).toEqual([undefined, undefined])
     } finally { await b.runtime.dispose() }
   })
 
@@ -144,7 +114,7 @@ describe('ConversationController', () => {
     await b.scoped.updateQueue('item-1' as never, { kind: 'remove' })
     await b.scoped.cancel()
     await b.scoped.loadOlder()
-    expect(b.prompt).toHaveBeenCalledWith([{ type: 'text', text: 'hello' }], 'queue', undefined, undefined, false)
+    expect(b.prompt).toHaveBeenCalledWith([{ type: 'text', text: 'hello' }], 'queue')
     expect(b.updateQueue).toHaveBeenCalledWith('item-1', { kind: 'remove' })
     expect(b.cancel).toHaveBeenCalledOnce()
     expect(b.loadOlder).toHaveBeenCalledOnce()
@@ -614,7 +584,7 @@ describe('ConversationController', () => {
     expect(b.prompt).toHaveBeenCalledWith([
       { type: 'file', receiptId: 'send-receipt' },
       { type: 'text', text: 'read' },
-    ], 'queue', undefined, expect.any(String), false)
+    ], 'queue', undefined, expect.any(String))
     expect(b.root.resolveDraftAttachments([attachment.id])).toHaveLength(1)
     expect(b.prompt.mock.calls[0]?.[3]).toBe('file-rpc-id')
     retire?.({
@@ -722,7 +692,6 @@ describe('sendSession submission echo', () => {
         'queue',
         undefined,
         'req-echo',
-        false,
       )
       // The draft stays registered until the echo's observed retirement.
       expect(b.root.resolveDraftAttachments([attachment!.id])).toHaveLength(1)
@@ -977,7 +946,7 @@ describe('sendSession submission echo', () => {
     try {
       const session = b.runtime.sessions.binding('s1')!.session
       await expect(b.root.sendSession(session, '纯文本', [], 'queue')).resolves.toEqual({ kind: 'success' })
-      expect(b.prompt).toHaveBeenCalledWith([{ type: 'text', text: '纯文本' }], 'queue', undefined, 'req-echo', false)
+      expect(b.prompt).toHaveBeenCalledWith([{ type: 'text', text: '纯文本' }], 'queue', undefined, 'req-echo')
     } finally {
       vi.unstubAllGlobals()
       b.restore()
@@ -993,7 +962,7 @@ describe('sendSession submission echo', () => {
       const sending = b.root.sendSession(session, '后台标签', [], 'queue')
       expect(b.prompt).not.toHaveBeenCalled()
       await expect(sending).resolves.toEqual({ kind: 'success' })
-      expect(b.prompt).toHaveBeenCalledWith([{ type: 'text', text: '后台标签' }], 'queue', undefined, 'req-echo', false)
+      expect(b.prompt).toHaveBeenCalledWith([{ type: 'text', text: '后台标签' }], 'queue', undefined, 'req-echo')
     } finally {
       vi.unstubAllGlobals()
       b.restore()
@@ -1018,7 +987,7 @@ describe('sendSession submission echo', () => {
     const echo = beginSubmission.mock.results[0]
     const requestId = echo?.type === 'return' ? echo.value.requestId : undefined
     expect(requestId).toEqual(expect.any(String))
-    expect(prompt).toHaveBeenCalledWith([{ type: 'text', text: '继续' }], 'queue', undefined, requestId, false)
+    expect(prompt).toHaveBeenCalledWith([{ type: 'text', text: '继续' }], 'queue', undefined, requestId)
     await b.runtime.dispose()
   })
 })

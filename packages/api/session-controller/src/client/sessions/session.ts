@@ -314,7 +314,7 @@ export class Session implements SessionFace {
    * @param mode - queue appends after the current turn; steer interrupts it.
    * @param signal - optional caller cancellation for the complete admission round-trip.
    * @param requestId - identity from {@link beginSubmission}; a failed identified prompt retires its echo.
-   * @param asyncDispatch - captured conversation orchestration preference; omitted means off.
+   * @param asyncDispatch - legacy submission metadata retained for older clients.
    * @returns the prompt result (also mirrored into promptError on failure).
    */
   async prompt(

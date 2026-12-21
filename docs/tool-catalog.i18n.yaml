@@ -6,11 +6,11 @@
   en: 0be8ffbf23193557
   zh: ce2c69aa86875171
 /tool-schema-catalog:
-  en: 066f9812e4654a0e
-  zh: 856d14e1884d4efe
+  en: 3165a0915df1ef5c
+  zh: ef3b39849dddb6ab
 /tool-schema-catalog/tool-package-map:
-  en: 9f525fcd25a766ea
-  zh: 3017dfa744b120f4
+  en: cf39dc3c949a8060
+  zh: cce5d3be440c484c
 /tool-schema-catalog/deepseek-ai-dsh-im:
   en: 707c35f0d3451baa
   zh: 707c35f0d3451baa
@@ -41,9 +41,12 @@
 /tool-schema-catalog/deepseek-ai-dsh-tool-session-control:
   en: 79ab575ea6da86e2
   zh: 79ab575ea6da86e2
+/tool-schema-catalog/deepseek-ai-dsh-tool-session-control/dispatch-project:
+  en: 47feacc4052eebc9
+  zh: 1d943f89b18155ff
 /tool-schema-catalog/deepseek-ai-dsh-tool-session-control/session-send-message:
-  en: 63bd86a58eed2cb6
-  zh: e0b6fcdcfb5487e1
+  en: 9cf40067b1b2c9ae
+  zh: 9535cb8266a464e6
 /tool-schema-catalog/deepseek-ai-dsh-plugin-manager:
   en: e0143916bb634762
   zh: e0143916bb634762

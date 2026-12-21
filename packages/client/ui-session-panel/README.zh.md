@@ -1,5 +1,5 @@
 ---
-description: "会话面板：会话标题栏开关与 Chat 视图侧边层中的悬浮面板，分栏由其他插件注册，用户可以调整顺序，并内置「环境」分栏。"
+description: "会话面板：会话标题栏开关与 Chat 视图侧边层中的悬浮面板，分栏由其他插件注册，用户可以调整顺序，并内置「环境」「产物」「任务」分栏。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-client-ui-session-panel` 在会话标题栏加一个开关，用来显示或隐藏一块汇总当前会话信息的悬浮面板。面板只出现在 Chat 视图中：它停靠在正文旁，位置是 Chat 视图的末端留白，或者正文移入起始留白后让出的位置；两者都放不下时，按需浮在对话正文上方。用户可以拖动分栏调整顺序。面板只绘制分栏标题，分栏内容交给注册分栏的插件；本包内置「环境」分栏，并提供 `sessionPanelActivities` 服务，开关显示其中进行中的工作。
+用会话标题栏的开关显示或隐藏当前会话的面板。面板在 Chat 视图中显示，空间足够时停靠在正文旁，空间不足时浮在正文上方。面板内置「环境」「产物」「任务」分栏，插件也可以添加分栏。「环境」固定在首位，其他分栏可以拖动排序。开关显示通过 `sessionPanelActivities` 上报的进行中工作。
 
 ## 目录
 
@@ -26,6 +26,8 @@ kind: "package-reference"
 ## 使用本包
 
 `@deepseek-ai/dsh-web-app` 套件默认加载本包。开关是会话标题栏的第一个工具按钮，位于共享和计划任务目录之前。它是图标按钮：无障碍名称由面板名称和[会话岛上的运行中工作](#session-island)组成，提示文字说明按下后是显示还是隐藏面板（悬停 500ms 后显示，键盘聚焦时立即显示），`aria-expanded` 表示面板当前是否显示。
+
+「任务」列出当前会话直接创建的任务会话，包括其他工作区和历史记录中的任务。没有任务时隐藏该分栏。点击任务名称即可打开对应会话。已归档的任务保留在列表中并标为「已归档」，在侧栏取消归档后即可打开。需要交互时显示「需要处理」，运行时显示「运行中」。任务停止后，有未读的执行错误时显示「失败」，其余显示「空闲」。空闲仅表示当前没有运行，无法据此判断任务是否成功。
 
 <a id="docking"></a>
 ### 停靠与浮层
@@ -118,7 +120,7 @@ kind: "package-reference"
 
 | 文件 | 作用 |
 |---|---|
-| [`src/client/index.ts`](src/client/index.ts) | 字典、`sessionPanelActivities` 服务、开关、面板、「环境」分栏与项目行 |
+| [`src/client/index.ts`](src/client/index.ts) | 字典、`sessionPanelActivities` 服务、开关、面板、内置分栏与项目行 |
 | [`src/client/slots.ts`](src/client/slots.ts) | Slot 声明与组件 props |
 | [`src/client/visibility.ts`](src/client/visibility.ts) | 呈现方式、共享可见性状态、停靠探针与每个会话的停靠空间 |
 | [`src/client/sections.ts`](src/client/sections.ts) | 统一分栏名单投影、用户保存的顺序（「环境」固定第一），以及改变它的移动操作 |

@@ -25,15 +25,17 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-在根会话的模型与推理等级菜单中选择**智能体团队协作**，进入二级设置面板后打开**开启智能体团队协作**。一级行显示已保存的开启／关闭状态，不改变选择；状态文字与其 12px 箭头使用相同的前景色。设置面板将开关放在共享任务协调、复杂任务效果与 token 开销的说明上方；说明使用普通正文，并作为开关的描述，不使用信息 tooltip。打开设置面板时聚焦可用的开关。新 Session 默认关闭。开启后，打开根会话的会话面板，即可在「子智能体」分栏查看成员，并在其下方的「共享任务」分栏查看任务。子会话保留子智能体导航，不显示 Team 开关，包括尚未发现子代理地址时。任务板读取当前 Session 的 `agentTeam` 投影，因此只在自身投影已开启的 Session 中显示。「共享任务」分栏先列进行中的任务，再列待处理的任务，各按任务原顺序；最后是已完成的任务，原顺序靠后的在前，因为任务没有完成时间。当所有活动分栏总项数超过 10 且面板选中本分栏自动折叠时，本分栏最多显示五个活跃任务并在下方显示可点击的「展开」／「收起」文字切换，该选择在 Session 内保持，隐藏后再次显示面板也不变。会话没有共享任务且没有任务记录错误时，隐藏「共享任务」分栏，与「子智能体」分栏互不影响。关闭后保留任务和子代理。开关所在整行在悬停时高亮，点击可切换状态。开关调用 `remote.agentTeams.setEnabled`，等待保存后的投影更新，失败由菜单宿主提示；锁定或保存中不能通过整行切换。
+在根会话的会话面板中打开「子智能体」查看成员。开启 [Team 模式](../../team/agent-team/README.zh.md#use-this-package)后，可在成员下方的「共享任务」中查看任务板。当前会话的 `agentTeam` 投影未启用，或既无任务也无任务记录错误时，面板隐藏「共享任务」。无论 Team 模式是否开启，都可以使用「子智能体」导航。
 
-会话记录过模型请求后，从菜单开关关闭团队需要确认；仅选择模型不会触发确认。请求历史尚未加载时，开关暂不可操作。弹窗说明工具、协作与可能的缓存影响，不会删除任务记录。取消、按 Escape 或关闭弹窗都保持团队状态不变。弹窗关闭后，焦点回到模型选择按钮。确认操作绑定到最初的会话，等待保存完成，失败时保留错误供重试，不依赖模型菜单保持打开。Team 模式没有斜杠命令；菜单切换不会生成 `command/run` 或 `command/done` 记录。
+Web 模型菜单不提供 Team 开关，系统也未注册 `/team` 命令。新根会话默认关闭 Team 模式。恢复会话时沿用已保存的选择。
 
 Chat 隐藏历史 `/team on` 和 `/team off` 记录中尚未完成或执行成功的回执。失败回执仍显示 Agents 图标、本地化的“智能体团队协作”标题，以及本地化的失败前缀和已记录原因的首个非空行，不翻译原因原文。展开回执可查看完整原始错误。参数无法识别或缺失时仍显示回执。
 
 [Web bundle](../../bundle/web-app/README.zh.md) 默认加载本包。Web Client loader 挂载 `/client` export；root Host export 不执行行为，本包也没有用户配置字段。
 
 ### 查看任务板
+
+「共享任务」先列出进行中的任务，再列出待处理的任务，两组各自保持原顺序。任务板没有记录完成时间，已完成任务按原顺序倒序显示。面板自动折叠此分栏时，最多显示五个活跃任务。点击「展开」或「收起」可切换视图。在本次会话中隐藏再打开面板，仍会保留此选择。
 
 待处理的 pending 任务（包括可开始和被依赖阻塞的）使用 `waiting`，进行中的任务使用 `running`，已完成的任务使用 `done`，投影失败使用 `attention`；由于共享任务没有状态变更时间戳，每条均设置 `time: null`，面板因此不显示耗时或相对时间。
 
@@ -47,7 +49,7 @@ Chat 隐藏历史 `/team on` 和 `/team off` 记录中尚未完成或执行成�
 <details>
 <summary>实现细节——点击展开</summary>
 
-Client export 通过 Cordis effect 注册语言字典、`sessionPanelActivities` 活动（`id: 'shared-tasks'`、`order: 250`、`showOnIsland: false`）、按键注册的 `conversation.session.panel.activity.item.content` slot，以及模型菜单 slot；它不挂载 Remote namespace。[模型菜单](../ui-model-selection/README.zh.md#use-this-package)负责面板导航和焦点返回；Team 通过 `conversation.input.model.options` 提供一级摘要，并通过 `conversation.input.model.pane` 的 `agent-team` 键提供设置内容。销毁插件 fiber 会移除这些注册。
+Client 注册语言字典和 `sessionPanelActivities` 活动（`id: 'shared-tasks'`、`order: 250`、`showOnIsland: false`）。它用 `shared-tasks` 键注册 `conversation.session.panel.activity.item.content`，用 `team` 键注册 `conversation.chat.commandview` 来显示历史回执。它不挂载 Remote 命名空间。销毁插件 fiber 时会移除这些注册。
 
 会话面板负责 `shared-tasks` 活动分栏的显示、分组、折叠、滚动和关闭。该活动从 `ctx.sessions` 读取当前 Session 的 `agentTeam` 投影，并在启用时将未删除的任务和任何投影错误投影为 `SessionPanelActivityItem` 行；`TeamTaskContent` 通过 `useProjection('agentTeam')` 读取同一投影。任务 ID、依赖、准备状态、写入范围及其提示仍保留在任务数据中，但不作为详情字段显示。
 
@@ -55,7 +57,7 @@ Client export 通过 Cordis effect 注册语言字典、`sessionPanelActivities`
 
 | 文件 | 职责 |
 |---|---|
-| [`src/client/mount.ts`](src/client/mount.ts) | 语言字典、会话面板分栏和模型菜单注册 |
+| [`src/client/mount.ts`](src/client/mount.ts) | 语言字典、共享任务和历史命令回执 |
 | [`src/client/TeamBoard.tsx`](src/client/TeamBoard.tsx) | 从投影派生的任务区 |
 | [`src/client/locales.ts`](src/client/locales.ts) | 八种语言的面板与命令文案 |
 | [`src/index.ts`](src/index.ts) | 不执行行为的 Host entry |

@@ -8,6 +8,7 @@ import { registerComposerKeymap } from '../src/client/input/editor/keymap.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CommandContribution, CommandUiContract } from '@deepseek-ai/dsh-client-ui-commands/client'
+import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { ISession, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
@@ -173,6 +174,17 @@ async function bench(renderQuote = false) {
 }
 
 describe('Conversation inject API', () => {
+  it('does not contribute a dispatch preference to the model menu', async () => {
+    const b = await bench()
+    onTestFinished(() => b.runtime.dispose())
+    b.slots.register({
+      name: 'conversation.input.model',
+      children: { 'conversation.input.model.options': { kind: 'list', scope: 'session' } },
+    }, (_props: PropsRenderSlots<'conversation.input.model.options'>) => null)
+    await b.runtime.flush()
+    expect(b.slots.entries('conversation.input.model.options').some(entry => entry.options.id === 'async-dispatch')).toBe(false)
+  })
+
   it.each(['zh', 'en'])('submits empty continuation input in the %s locale', async (locale) => {
     const b = await bench()
     onTestFinished(() => b.runtime.dispose())
@@ -554,7 +566,7 @@ describe('Conversation inject API', () => {
     expect(state.getSnapshot()).toMatchObject({ phase: 'sending', draft: 'hello' })
     await vi.waitFor(() => {
       expect(b.sessionFake.prompt).toHaveBeenCalledWith(
-        [{ type: 'text', text: 'hello' }], 'queue', expect.any(AbortSignal), expect.any(String), false,
+        [{ type: 'text', text: 'hello' }], 'queue', expect.any(AbortSignal), expect.any(String),
       )
     })
     await vi.waitFor(() => { expect(state.getSnapshot().draft).toBe('') })

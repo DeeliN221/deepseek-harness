@@ -6,12 +6,7 @@ import type { SessionPanelActivityItem } from '@deepseek-ai/dsh-client-ui-sessio
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type {} from '@deepseek-ai/dsh-api-remotes/client'
-import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { TeamDisableConfirmation, type TeamDisableConfirmationInjected, type TeamDisableRequest } from './TeamDisableConfirmation.tsx'
-import { TeamModeToggle, type TeamModeInjected } from './TeamModeToggle.tsx'
 import { teamActivities, TeamTaskContent } from './TeamBoard.tsx'
 import { TeamCommandRow } from './TeamCommandRow.tsx'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type TeamKey } from './locales.ts'
@@ -27,8 +22,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 export const inject = ['slots', 'locale']
 
 /**
- * Register the task-board dictionaries, team-mode controls, the shared-tasks
- * activity source, and its keyed expanded content slot.
+ * Register shared tasks, their expanded content, and historical Team command receipts.
  * @param ctx - Client Context carrying the injected locale and slot services.
  */
 export function registerAgentTeamUi(ctx: ClientContext): void {
@@ -37,35 +31,6 @@ export function registerAgentTeamUi(ctx: ClientContext): void {
   ctx.slots.inject('conversation.chat.commandview', () => ctx.slots.register({
     name: 'conversation.chat.commandview', key: 'team', locale: NS,
   }, TeamCommandRow))
-  ctx.inject(['remote', 'remote.agentTeams'], (scope) => {
-    scope.slots.inject('shell.overlay', function* () {
-      const disableRequest = createSnapshotStore<TeamDisableRequest | null>(null)
-      const selectTeamMode = async (sessionId: SessionId, enabled: boolean): Promise<string | null> => {
-        const response = await scope.remote.agentTeams.setEnabled(sessionId, enabled)
-        return response.ok ? null : response.error.message
-      }
-      yield () => { disableRequest.set(null) }
-      yield scope.slots.register({
-        name: 'shell.overlay', id: 'agent-team.disable', locale: NS,
-        inject: (): TeamDisableConfirmationInjected => ({
-          hooks: { disableRequest },
-          cancelDisable: (sessionId) => {
-            if (disableRequest.getSnapshot()?.sessionId === sessionId) disableRequest.set(null)
-          },
-          disableTeam: sessionId => selectTeamMode(sessionId, false),
-        }),
-      }, TeamDisableConfirmation)
-      yield scope.slots.inject('conversation.input.model.options', () => scope.slots.register({
-        name: 'conversation.input.model.options',
-        id: 'agent-team',
-        locale: NS,
-        inject: (sessionId): TeamModeInjected => ({
-          selectTeamMode: enabled => selectTeamMode(sessionId, enabled),
-          requestDisableConfirmation: () => { disableRequest.set({ sessionId }) },
-        }),
-      }, TeamModeToggle))
-    })
-  })
   ctx.inject(['sessions', 'sessionPanelActivities'], (scope) => {
     scope.effect(() => scope.sessionPanelActivities.register({
       id: 'shared-tasks',

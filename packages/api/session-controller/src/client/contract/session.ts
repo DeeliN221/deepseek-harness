@@ -93,7 +93,7 @@ export interface ISession {
    * @param mode - 'queue' appends a turn; 'steer' interrupts the running one.
    * @param signal - optional caller cancellation for the complete admission round-trip.
    * @param requestId - identity from {@link beginSubmission}; a failed identified prompt retires its echo.
-   * @param asyncDispatch - captured conversation orchestration preference; omitted means off.
+   * @param asyncDispatch - legacy submission metadata retained for older clients.
    * @returns acceptance, or the business error (also mirrored into snapshot.promptError).
    *   A receipt naming another Session means an engine handoff ran the prompt there.
    */

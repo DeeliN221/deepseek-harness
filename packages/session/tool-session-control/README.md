@@ -1,5 +1,5 @@
 ---
-description: "Enable session_send_message in a Web profile so an Agent can message another ordinary Session and receive an acceptance receipt without waiting for a reply."
+description: "Message an existing Web Session or delegate a task to a new Session in a registered Workspace."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Let an Agent in a Web profile send a message to another ordinary Session, including one in a different Workspace or directory, and continue working once the recipient accepts it. A running recipient reads the message at its next input boundary; an idle recipient starts a turn, and an inactive recipient resumes first. The recipient sees the calling Session as the sender. The tool is off by default, exists only in Web compositions, and never waits for a reply; subagent targets are unavailable to this tool.
+A Web Agent can send a message to an existing Session or start a separate project Session. Both tools return an inbox receipt so the caller can keep working. Project dispatch also queues a first-turn report for the caller. The Web bundle disables the plugin by default.
 
 ## Table of Contents
 
@@ -29,7 +29,7 @@ Enable the disabled `tool-session-control` row of the `@deepseek-ai/dsh-web-app`
 
 ### When to choose it
 
-Enable it when Agents in a Web profile must hand instructions or findings to independent Sessions. The tool applies no Workspace or directory restriction: any Agent that sees it, including a subagent, can address any ordinary Session that the Session controller resolves. Leave the row disabled when Agents must not start work in other Sessions. Members of one subagent tree message each other with `send_message` from [subagent control](../../subagent/tool-subagent-control/README.md) instead.
+Enable `sendMessage` to contact any ordinary Session across Workspaces, including from a subagent. Enable `dispatchProject` to start a titled Session for work the user explicitly delegates. Members of one subagent tree can use `send_message` from [subagent control](../../subagent/tool-subagent-control/README.md) to contact each other.
 
 ### Minimal configuration
 
@@ -38,9 +38,25 @@ Enable it when Agents in a Web profile must hand instructions or findings to ind
   disabled: false
 ```
 
-The package declares no `Config` fields. It injects `ctx.tools`, `ctx.sessionController` from [`@deepseek-ai/dsh-api-session-controller`](../../api/session-controller/README.md), and `ctx.workspaceRegistry` from [`@deepseek-ai/dsh-workspace`](../../workspace/workspace/README.md); the dsh-web-app bundle mounts both Host services, and a composition without them registers no tool.
+An enabled row defaults to `sendMessage: true` and `dispatchProject: false`. It requires `ctx.tools`, `ctx.sessionController` from [API Session Controller](../../api/session-controller/README.md) and `ctx.workspaceRegistry` from [Workspace](../../workspace/workspace/README.md). To allow only project dispatch, use this patch instead.
 
-### Delivery and failures
+```yaml
+- id: tool-session-control
+  disabled: false
+  config:
+    sendMessage: false
+    dispatchProject: true
+```
+
+### Delegate a project
+
+Call `dispatch_project({ cwd: "/project", title: "Review", prompt: "Review the change and report risks." })` with the absolute path of a registered Workspace. The runtime requires a root Session with a user message in the current turn. The model checks that the user explicitly delegated this task. A project report alone cannot authorize another dispatch.
+
+The project inherits the caller’s native model selection, Agent preset, sandbox mode and approval policy. `workspace-write` restricts dispatch to the current sandbox workspace root. Active or pending plan mode blocks dispatch. Dispatch also fails if permission presets, sandbox policy, approval or plan mode services are unavailable.
+
+The receipt contains `status: "accepted"`, `parentSessionId`, `sessionId`, `cwd`, `title` and `messageId`. Cancellation or failure can leave a created Session. On `PROJECT_DISPATCH_UNCONFIRMED`, inspect the Session identified in the error before retrying.
+
+### Message an existing Session
 
 Call `session_send_message({ session_id: "target-id", message: "Please review the result." })` to obtain `{ "message_id": "accepted-message-id" }`. The receipt confirms that the target inbox accepted the message as steering input; it does not mean that the recipient ran or replied. The tool resolves the target with `ctx.sessionController.resolveAgent()`: a live Agent is reused, concurrent callers share one cold restoration, and the Session controller keeps a restored Agent resident like a Session opened in the GUI.
 
@@ -69,7 +85,9 @@ The tool takes the sender from the runtime's calling Agent, so the model cannot 
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Plugin entry: the tool definition, failure codes, archive checks, and activation wait |
+| [`src/index.ts`](src/index.ts) | Configuration and delivery to existing Sessions |
+| [`src/dispatch-project.ts`](src/dispatch-project.ts) | Project checks, Session creation and permissions |
+| [`src/watch-project.ts`](src/watch-project.ts) | First-turn report and listener cleanup |
 
 </details>
 
@@ -92,7 +110,7 @@ The tool takes the sender from the runtime's calling Agent, so the model cannot 
 
 #### What the model sees
 
-The [tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-tool-session-control) defines the exact schema. The description instructs the model: "Use this tool only when the user explicitly asks you to send a message to another session." The schema exposes neither sender identity nor permission overrides. A successful call returns one JSON text block, `{"message_id":"..."}`, that confirms inbox insertion, not completion or a reply. Target cancellation or disposal can leave the message unprocessed. A rejected call returns `Error: <message>`; a subagent target reads `session "<id>" is not available to session_send_message`.
+The [tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-tool-session-control) lists both schemas. Neither tool accepts a sender ID or permission overrides. Both descriptions require an explicit user request. `session_send_message` returns `{"message_id":"..."}`. `dispatch_project` also identifies the project and its Session. A receipt only confirms inbox acceptance.
 
 #### Token effect
 
@@ -106,11 +124,11 @@ Enabling or disabling the row changes the tool schema list and may invalidate re
 
 #### What the model sees
 
-The recipient receives one steering user message: a text block `Session <caller session id> sent a message: ` followed by the message text unchanged.
+An existing recipient sees `Session <caller session id> sent a message: ` followed by the message text. A new project receives the task as an `agent-message` from its parent. The parent receives the first turn’s status and, when available, a text excerpt labeled as untrusted data in a later turn.
 
 #### Token effect
 
-The recipient's history gains the prefix and the message text.
+The recipient records the prefix and task text. A project report adds its status and any excerpt to the parent’s history.
 
 #### KV Cache effect
 
@@ -120,6 +138,7 @@ Append-only in the recipient; the message joins at its next input boundary witho
 
 <a id="known-limitations-and-deferred-work"></a>
 
+- **One live report** — The current Host only reports the initial dispatched turn. Archiving either Session, disposing either Agent or restarting the Host can prevent delivery. The Host does not replay missed reports. Check the project Session for its full history.
 - **Web compositions only** — only the dsh-web-app bundle declares the row; the `headless`, `sdk`, `sdk-minimal`, and `acp` profiles mount no Session controller and offer no `session_send_message`.
 - **Subagent targets are unavailable** — a subagent can send to an ordinary Session, but that Session cannot reply to it with this tool. The separate `send_message` tool can address only members of the caller's own subagent tree.
 - **Automatic reply loops** — automatic replies can repeatedly wake two Sessions and consume tokens. The explicit-user-request instruction relies on the model; the runtime applies no message-rate or hop limit.

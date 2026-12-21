@@ -21,8 +21,6 @@ export const FORK_CHROME_SHEETS: Record<string, string> = {
   'packages/client/ui-sidebar/src/client/nav-icons.module.css': 'fork sidebar icon palette and hover animations',
   'packages/client/ui-sidebar-files/src/client/FilesBody.module.css': 'fork file path bar controls',
   'packages/client/ui-sidebar-documentpreview/src/client/TextPreview.module.css': 'fork document source editor',
-  'packages/client/ui-agent-team/src/client/TeamModeToggle.module.css': 'fork agent-team toggle row ring',
-  'packages/client/ui-conversation/src/client/skeleton/AsyncDispatchControl.module.css': 'fork async-dispatch toggle ring',
   'packages/client/web/src/boot-notice.module.css': 'boot notice paints before ui-theme loads',
 }
 

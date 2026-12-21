@@ -1,5 +1,5 @@
 ---
-description: "在 Web profile 中启用 session_send_message，让 Agent 向另一个普通会话发送消息，并在不等待回复的情况下获得接收回执。"
+description: "在 Web 中向已有会话发送消息，或在登记过的工作区新建会话并委派任务。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-让 Web profile 中的 Agent 向另一个普通会话发送消息（包括位于其他 Workspace 或目录的会话），并在接收方接收后继续工作。运行中的接收方会在下一个输入边界读取消息；空闲接收方会开始一轮执行，不在线的接收方会先恢复。接收方看到的发送者是调用方会话。本工具默认关闭，只存在于 Web 组合中，且从不等待回复；subagent 目标对本工具不可用。
+Web agent（智能体）可以向已有会话发消息，也可以启动独立的项目会话。两个工具都在消息入队后返回回执，调用方可继续工作。项目派发还会将首轮结果排入调用方的后续轮次。Web 组合包默认禁用本插件。
 
 ## 目录
 
@@ -29,7 +29,7 @@ kind: "package-reference"
 
 ### 何时选择
 
-当 Web profile 中的 Agent 需要把指令或发现交给独立会话时启用本工具。本工具不施加 Workspace 或目录限制：任何能看到它的 Agent（包括 subagent）都可以向 Session 控制器能解析的任意普通会话发送消息。若 Agent 不应在其他会话中启动工作，请保持该行禁用。同一 subagent 树的成员之间改用 [subagent 控制](../../subagent/tool-subagent-control/README.zh.md)提供的 `send_message` 通信。
+启用 `sendMessage` 后，agent（包括 subagent）可跨工作区联系任何普通会话。启用 `dispatchProject` 后，根会话可为用户明确委派的工作新建带标题的会话。同一棵 subagent 树的成员可通过 [subagent 控制](../../subagent/tool-subagent-control/README.zh.md)提供的 `send_message` 互相联系。
 
 ### 最小配置
 
@@ -38,9 +38,25 @@ kind: "package-reference"
   disabled: false
 ```
 
-本包不声明 `Config` 字段。它注入 `ctx.tools`、来自 [`@deepseek-ai/dsh-api-session-controller`](../../api/session-controller/README.zh.md) 的 `ctx.sessionController`，以及来自 [`@deepseek-ai/dsh-workspace`](../../workspace/workspace/README.zh.md) 的 `ctx.workspaceRegistry`；dsh-web-app bundle 会挂载这两个 Host 服务，缺少它们的组合不会注册本工具。
+启用该行后，默认设置为 `sendMessage: true` 和 `dispatchProject: false`。插件需要 `ctx.tools`、[API Session Controller](../../api/session-controller/README.zh.md) 提供的 `ctx.sessionController` 和 [Workspace](../../workspace/workspace/README.zh.md) 提供的 `ctx.workspaceRegistry`。仅允许项目派发时，使用下面的补丁。
 
-### 投递与失败
+```yaml
+- id: tool-session-control
+  disabled: false
+  config:
+    sendMessage: false
+    dispatchProject: true
+```
+
+### 委派项目
+
+调用 `dispatch_project({ cwd: "/project", title: "Review", prompt: "Review the change and report risks." })` 时，`cwd` 必须是已登记工作区的绝对路径。工具只在根会话本轮收到用户消息时接受调用。模型负责判断用户是否明确授权了这次委派。项目回报本身无法触发再次派发。
+
+项目会话沿用调用方的原生模型选择、agent 预设、沙盒模式和审批策略。`workspace-write` 仅允许派发到当前沙盒工作区根目录。计划模式生效或等待启用时禁止派发。缺少权限预设、沙盒、审批或计划模式服务时，工具拒绝派发。
+
+成功回执含 `status: "accepted"`、`parentSessionId`、`sessionId`、`cwd`、`title` 和 `messageId`。取消或失败可能留下已创建的会话。收到 `PROJECT_DISPATCH_UNCONFIRMED` 时，先检查错误中指明的会话，避免重复派发。
+
+### 向已有会话投递消息
 
 调用 `session_send_message({ session_id: "target-id", message: "Please review the result." })` 可获得 `{ "message_id": "accepted-message-id" }`。回执确认目标收件箱已将该消息作为 steer 输入接收，不表示接收方已经运行或回复。工具通过 `ctx.sessionController.resolveAgent()` 解析目标：复用在线 Agent，并发调用方共享同一次冷恢复，Session 控制器会像对待在 GUI 中打开的会话一样让恢复出的 Agent 保持驻留。
 
@@ -69,7 +85,9 @@ kind: "package-reference"
 
 | 文件 | 职责 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | 插件入口：工具定义、失败码、归档检查与激活等待 |
+| [`src/index.ts`](src/index.ts) | 配置与已有会话的消息投递 |
+| [`src/dispatch-project.ts`](src/dispatch-project.ts) | 项目核验、会话创建和权限继承 |
+| [`src/watch-project.ts`](src/watch-project.ts) | 首轮回报与监听清理 |
 
 </details>
 
@@ -92,7 +110,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-session-control)定义确切 schema。描述向模型发出指令："Use this tool only when the user explicitly asks you to send a message to another session." Schema 既不提供发送者身份，也不提供权限覆盖参数。成功调用返回一个 JSON 文本块 `{"message_id":"..."}`，确认消息已入队，不表示执行完成或对方已回复。目标取消或释放可能使消息未被处理。被拒绝的调用返回 `Error: <message>`；subagent 目标的消息为 `session "<id>" is not available to session_send_message`。
+[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-session-control)列出了两个工具的 schema。两者都不接受发送者身份或权限覆盖参数，工具描述都要求用户明确提出请求。`session_send_message` 返回 `{"message_id":"..."}`，`dispatch_project` 还会标明项目及其会话。回执只确认消息已入队。
 
 #### Token 影响
 
@@ -106,11 +124,11 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-接收方收到一条 steer 用户消息：文本块 `Session <caller session id> sent a message: `，后接原样保留的消息正文。
+已有会话收到 `Session <caller session id> sent a message: ` 前缀和消息正文。新项目会话收到来自父会话的 `agent-message` 任务。父会话在后续轮次收到首轮状态。若有可用的回复摘录，工具会将其标注为不可信数据。
 
 #### Token 影响
 
-接收方历史增加该前缀和消息正文。
+接收方记录前缀和任务正文。项目回报会把状态和可用的回复摘录追加到父会话历史。
 
 #### KV Cache 影响
 
@@ -120,6 +138,7 @@ kind: "package-reference"
 
 <a id="known-limitations-and-deferred-work"></a>
 
+- **只回报一次** — 仅当前宿主会回报本次派发的首轮结果。任一会话归档、任一 agent 释放或宿主重启都可能导致回报未送达。宿主不会补发，完整记录可在项目会话中查看。
 - **仅限 Web 组合** — 只有 dsh-web-app bundle 声明该行；`headless`、`sdk`、`sdk-minimal` 和 `acp` profile 不挂载 Session 控制器，也不提供 `session_send_message`。
 - **subagent 目标不可用** — subagent 可以向普通 Session 发消息，但该 Session 无法通过本工具回复它。独立的 `send_message` 工具只能访问调用方自身 subagent 树内的成员。
 - **自动回复循环** — 自动回复可能反复唤醒两个 Session 并消耗 token。仅在用户明确要求时使用的指令依赖模型遵循；运行时不限制消息发送速率或转发跳数。

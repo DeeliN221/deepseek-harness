@@ -25,15 +25,17 @@ This package adds the Shared tasks section to the Session panel, between Subagen
 <a id="use-this-package"></a>
 ## Use this package
 
-In the root conversation’s model and reasoning menu, select **Agent teamwork** to open its settings pane, then turn on **Enable agent teamwork**. The root row shows the saved On/Off state without changing it; the state and its 12px chevron share the same foreground color. The settings pane shows the switch above the shared-task coordination, complex-task results, and token-cost explanation as ordinary text that describes the switch, without an information tooltip. Opening the pane focuses the enabled switch. New Sessions default to off. While enabled, open the root conversation’s Session panel to see members in the Subagents section and tasks in the Shared tasks section below it. Child conversations keep subagent navigation without a Team switch, including before their subagent address is discovered. The board reads the current Session’s `agentTeam` projection, so it appears only in a Session whose own projection is enabled. The Shared tasks section lists the tasks in progress first, then the pending ones, each in source order, then the completed ones with the latest in source order first, since a task carries no completion time. When total items across all activity sections exceed 10 and the panel selects this section to auto-collapse, it shows up to five active tasks and a clickable “Expand” / “Collapse” text toggle, retaining the choice for the Session across hide/show. The section is hidden while the Session has no shared tasks and no task-record error, independently of the Subagents section. Turning it off retains tasks and subagents. The entire switch row highlights on hover and toggles the selection when clicked. The switch calls `remote.agentTeams.setEnabled`, waits for the saved projection and reports failures through the menu host; the row cannot toggle while locked or saving.
+Open the root conversation’s Session panel to see members under **Subagents**. If [Team mode](../../team/agent-team/README.md#use-this-package) is enabled, **Shared tasks** lists the board’s tasks below the members. The section stays hidden when the current Session’s `agentTeam` projection is disabled or has neither tasks nor a task-record error. Subagent navigation works independently of Team mode.
 
-Turning off the menu switch requires confirmation after the Session records a model request; a model choice alone does not require it. The switch waits while request history is unavailable. The dialog explains the tool, coordination, and possible cache effects without deleting task records. Cancel, Escape, or closing the dialog leaves Team mode unchanged. Dismissing the dialog returns focus to the model selector. Confirmation targets the originating Session, waits for the save, and keeps failures visible for retry; it does not depend on the model menu remaining open. Team mode has no slash command; menu changes create no `command/run` or `command/done` records.
+The Web model menu has no Team switch, and `/team` is not registered. New root Sessions default to Team mode off. Resuming a Session preserves its saved mode.
 
 Chat hides historical `/team on` and `/team off` receipts with pending or successful outcomes. Failures remain visible with an Agents icon, a localized “Agent teamwork” title, and a localized failure prefix followed by the first nonempty line of the recorded reason without translation. Expanding the receipt shows the full original error. Unknown or missing arguments retain a visible receipt.
 
 The [Web bundle](../../bundle/web-app/README.md) loads this package by default. The Web Client loader mounts the `/client` export; the root Host export is inert, and the package has no user configuration fields.
 
 ### Inspect the task board
+
+In-progress tasks appear first, then pending tasks, each in source order. Completed tasks appear in reverse source order because the board stores no completion time. When the panel auto-collapses this section, it shows up to five active tasks. Use **Expand** or **Collapse** to change the view. The panel remembers the choice for this Session across hide and show.
 
 Pending tasks (both ready and blocked) use `waiting`, in-progress tasks use `running`, completed tasks use `done`, and a projection failure uses `attention`; each row sets `time: null` because shared tasks carry no state-change timestamp, so the panel shows no elapsed or relative duration.
 
@@ -47,7 +49,7 @@ The panel draws the section title and grey total count badge from this package's
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The Client export registers its locale dictionaries, its `sessionPanelActivities` activity (`id: 'shared-tasks'`, `order: 250`, `showOnIsland: false`), its keyed `conversation.session.panel.activity.item.content` slot, and its model-menu slots through Cordis effects; it mounts no Remote namespace. The [model menu](../ui-model-selection/README.md#use-this-package) owns pane navigation and focus return; Team contributes the root summary through `conversation.input.model.options` and settings through `conversation.input.model.pane` with key `agent-team`. Disposing the plugin fiber removes its registrations.
+The Client registers its locale dictionaries and a `sessionPanelActivities` activity (`id: 'shared-tasks'`, `order: 250`, `showOnIsland: false`). It registers `conversation.session.panel.activity.item.content` under `shared-tasks` and `conversation.chat.commandview` under `team` for historical receipts. It mounts no Remote namespace. Disposing the plugin fiber removes these registrations.
 
 The Session panel owns showing, grouping, folding, scrolling, and dismissing the `shared-tasks` activity section. The activity reads the current Session's `agentTeam` projection from `ctx.sessions`, projecting nondeleted tasks and any projection failure into `SessionPanelActivityItem` rows while enabled; `TeamTaskContent` reads the same projection through `useProjection('agentTeam')`. Task IDs, dependencies, readiness, write scopes, and write scope warnings remain in task data but are not displayed as detail fields.
 
@@ -55,7 +57,7 @@ The [Chat visibility policy](../ui-chat/src/client/contract/chat-visibility.ts) 
 
 | File | Role |
 |---|---|
-| [`src/client/mount.ts`](src/client/mount.ts) | Locale, Session panel section, and model-menu registrations |
+| [`src/client/mount.ts`](src/client/mount.ts) | Locale, shared tasks, and historical command receipts |
 | [`src/client/TeamBoard.tsx`](src/client/TeamBoard.tsx) | Projection-derived task section |
 | [`src/client/locales.ts`](src/client/locales.ts) | Panel and command copy in eight languages |
 | [`src/index.ts`](src/index.ts) | Inert Host entry |

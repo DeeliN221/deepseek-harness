@@ -51,7 +51,13 @@
       "path": "../ui-session"
     },
     {
+      "path": "../ui-session-status/tsconfig.client.json"
+    },
+    {
       "path": "../ui-slots"
+    },
+    {
+      "path": "../ui-workspace/tsconfig.client.json"
     },
     {
       "path": "../../core/session"

@@ -1,15 +1,15 @@
 /** Browser-safe session projection vocabulary for async dispatch. */
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionMap {
-    /** Selection captured by the next user submission; absent historical values mean off. */
+    /** Historical selection exposed to older clients. Web submissions ignore this value. */
     asyncDispatch: boolean
   }
 }
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
-    /** Choice persisted for the next submission, without changing an active turn. */
+    /** Historical selection saved for the next submission. */
     'conversation/async-dispatch-selected': { enabled: boolean }
-    /** Captured policy committed only when a human input is admitted. */
+    /** Historical preference recorded at human input admission. */
     'conversation/async-dispatch-admitted': { enabled: boolean }
   }
 }

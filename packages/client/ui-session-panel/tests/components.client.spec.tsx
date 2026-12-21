@@ -8,6 +8,8 @@ import { Tooltip, useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives/cl
 import { SlotTestRuntime, bindSnapshotSelector, contextMenuHook, makeTranslate, responsiveHooks } from '@deepseek-ai/dsh-client-test-runtime'
 import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import { apply, inject } from '../src/client/index.ts'
 import { EnvironmentSection } from '../src/client/EnvironmentSection.tsx'
 import { PanelDetails, type PanelDetailsRenderProps } from '../src/client/PanelDetails.tsx'
 import { PanelFold } from '../src/client/PanelFold.tsx'
@@ -674,6 +676,54 @@ describe('SessionPanel', () => {
     })
   })
 
+  function installPanelStyles(): void {
+    const sheet = document.createElement('style')
+    // Vitest supplies the CSS Module class names but does not install their stylesheet in jsdom.
+    sheet.textContent = readFileSync(resolve(import.meta.dirname, '../src/client/SessionPanel.module.css'), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '').replaceAll(':global(', ':is(').replace(/'[^']*'|"[^"]*"|\.([a-zA-Z][\w-]*)/g, (token, local: string | undefined) =>
+        local === undefined ? token : `.${panelStyles[local]}`)
+    document.head.append(sheet)
+    onTestFinished(() => { sheet.remove() })
+  }
+
+  it('opens the only populated Tasks section from the Session header and passes the child ID to navigation', async () => {
+    installPanelStyles()
+    const runtime = await SlotTestRuntime.create()
+    onTestFinished(() => runtime.dispose())
+    const locale = new LocaleRuntime(runtime.ctx)
+    runtime.ctx.provide('locale', locale)
+    runtime.slots.installLocale(locale)
+    locale.setLocale('zh')
+    runtime.slots.provideRoot({ props: { useContextMenu: contextMenuHook() } })
+    const openSession = vi.fn()
+    runtime.ctx.provide('uiWorkspace', { openSession } as never)
+    await runtime.declare({
+      'conversation.session.header.utilities': { kind: 'list', scope: 'session' },
+      'conversation.chat.aside': { kind: 'single', scope: 'session' },
+    })
+    await runtime.mount({ inject, apply })
+    await runtime.sessions.add({ id: SID })
+    const session = runtime.sessions.retain(SID)
+    onTestFinished(() => { cleanup(); session.release() })
+    await session.ready
+    const header = runtime.renderSlot('conversation.session.header.utilities', {}, { session })
+    runtime.renderSlot('conversation.chat.aside', {}, { session })
+    const toggle = header.view.getByRole('button', { name: '会话面板' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle.hasAttribute('aria-disabled')).toBe(false)
+    const taskId = await runtime.sessions.add({ id: 'other-project-task', summary: {
+      parentId: SID, origin: 'task', title: '检查导出', cwd: '/projects/other',
+    } })
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getAllByRole('region').map(region => region.dataset.sessionPanelSection)).toEqual(['tasks'])
+    const task = screen.getByRole('button', { name: '检查导出 空闲' })
+    expect(task.dataset.taskSessionId).toBe(taskId)
+    fireEvent.click(task)
+    expect(openSession).toHaveBeenCalledExactlyOnceWith(taskId)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  })
+
   describe('section order', () => {
     const THREE: readonly SessionPanelSection[] = [...SECTIONS, { id: 'jobs', label: '后台任务', kind: 'slot' }]
     const sectionOf = (id: string): HTMLElement => document.querySelector<HTMLElement>(`[data-session-panel-section="${id}"]`)!
@@ -759,13 +809,7 @@ describe('SessionPanel', () => {
       { rows: 'folder', movable: true, shown: ['environment', 'text', 'zero', 'element'] },
       { rows: 'text fallback', movable: false, shown: ['environment', 'text'] },
     ])('shows titles and starts drags only for populated sections (rows: $rows, reorder: $movable)', async ({ rows: content, movable, shown: ids }) => {
-      const sheet = document.createElement('style')
-      // Vitest supplies the CSS Module class names but does not install their stylesheet in jsdom.
-      sheet.textContent = readFileSync(resolve(import.meta.dirname, '../src/client/SessionPanel.module.css'), 'utf8')
-        .replace(/\/\*[\s\S]*?\*\//g, '').replaceAll(':global(', ':is(').replace(/'[^']*'|"[^"]*"|\.([a-zA-Z][\w-]*)/g, (token, local: string | undefined) =>
-          local === undefined ? token : `.${panelStyles[local]}`)
-      document.head.append(sheet)
-      onTestFinished(() => { sheet.remove() })
+      installPanelStyles()
       const runtime = await SlotTestRuntime.create()
       onTestFinished(() => runtime.dispose())
       await runtime.declare({ 'conversation.chat.aside': { kind: 'single', scope: 'session' } })

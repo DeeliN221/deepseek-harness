@@ -13,7 +13,7 @@ import CommandRuntime from '@deepseek-ai/dsh-commands'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
-import { AsyncDispatchPolicy, dispatchGuidance, dispatchProjection } from '../src/host/async-dispatch.ts'
+import { apply } from '../src/index.ts'
 
 const contexts: Context[] = []
 afterEach(async () => { for (const ctx of contexts.splice(0)) await ctx.fiber.dispose() })
@@ -42,7 +42,7 @@ async function harness() {
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(CommandRuntime)
-  const fiber = ctx.plugin(AsyncDispatchPolicy)
+  const fiber = ctx.plugin({ apply })
   await fiber
   const session = await liveSession(ctx, brandString<SessionId>('dispatch-one'))
   const agent = { id: session.id, session, ctx } as Agent
@@ -63,60 +63,28 @@ function currentContext(ctx: Context, agent: Agent) {
   return ctx.systemPrompt.assemble({ agent }).then(assembly => assembly.contexts.map(section => section.text).join('\n'))
 }
 
-describe('session async dispatch', () => {
-  it('defaults off for new sessions and historical inputs; off explicitly overrides complexity routing', async () => {
-    const { ctx, agent } = await harness()
-    expect(ctx.sessionProjections.getProjections(agent.session).values.asyncDispatch).toBe(false)
-    await admit(ctx, agent, [undefined])
-    expect(await currentContext(ctx, agent)).toContain('Async dispatch: off')
-    expect(dispatchGuidance(false)).toContain('overrides general instructions')
-    expect(dispatchGuidance(false)).toContain('explicit instruction in the current user message')
-    expect(dispatchGuidance(true)).toContain('ordinary questions and discussion do not need a task card')
-    expect(dispatchGuidance(true)).toContain('Existing permissions and approval requirements remain unchanged')
-  })
-
-  it('persists selection, isolates sessions, and does not rewrite the admitted policy', async () => {
+describe('historical async dispatch', () => {
+  it.each([undefined, false, true])('ignores a queued input with asyncDispatch=%s', async (enabled) => {
     const { ctx, agent, session } = await harness()
-    const second = await liveSession(ctx, brandString<SessionId>('dispatch-two'))
-    const selected = await ctx.commands.execute(agent, '/async-dispatch on', [], new AbortController().signal)
-    expect(selected?.result.kind).toBe('success')
-    expect(ctx.sessionProjections.getProjections(session).values.asyncDispatch).toBe(true)
-    expect(ctx.sessionProjections.getProjections(second).values.asyncDispatch).toBe(false)
-    expect(await currentContext(ctx, agent)).toContain('Async dispatch: off')
-    await admit(ctx, agent, [true])
-    expect(await currentContext(ctx, agent)).toContain('Async dispatch: on')
-    await ctx.commands.execute(agent, '/async-dispatch off', [], new AbortController().signal)
     expect(ctx.sessionProjections.getProjections(session).values.asyncDispatch).toBe(false)
-    expect(await currentContext(ctx, agent)).toContain('Async dispatch: on')
-    const events = session.snapshotEvents()
-    const replayed = events.reduce((state, event) => dispatchProjection.apply(state, event), dispatchProjection.init())
-    expect(replayed).toEqual({ selected: false, active: true })
-    const cut = Math.floor(events.length / 2)
-    const checkpoint = events.slice(0, cut).reduce((state, event) => dispatchProjection.apply(state, event), dispatchProjection.init())
-    expect(events.slice(cut).reduce((state, event) => dispatchProjection.apply(state, event), checkpoint)).toEqual(replayed)
-  })
-
-  it('locks queue inputs independently and uses the last admitted human input in a combined step', async () => {
-    const { ctx, agent } = await harness()
-    await admit(ctx, agent, [true])
-    expect(await currentContext(ctx, agent)).toContain('Async dispatch: on')
-    await admit(ctx, agent, [])
-    expect(await currentContext(ctx, agent)).toContain('Async dispatch: on')
-    await admit(ctx, agent, [false])
-    expect(await currentContext(ctx, agent)).toContain('Async dispatch: off')
-    await admit(ctx, agent, [false, true])
-    expect(await currentContext(ctx, agent)).toContain('Async dispatch: on')
-    await admit(ctx, agent, [true, undefined])
-    expect(await currentContext(ctx, agent)).toContain('Async dispatch: off')
-  })
-
-  it('rejects malformed selection and removes policy and command when disposed', async () => {
-    const { ctx, agent, fiber } = await harness()
-    expect((await ctx.commands.execute(agent, '/async-dispatch maybe', [], new AbortController().signal))?.result.kind).toBe('error')
-    expect(ctx.sessionProjections.getProjections(agent.session).values.asyncDispatch).toBe(false)
-    await fiber.dispose()
-    expect(ctx.commands.list(agent)).toEqual([])
-    expect(ctx.sessionProjections.getProjections(agent.session).values.asyncDispatch).toBeUndefined()
+    expect(ctx.commands.list(agent).some(command => command.name === 'async-dispatch')).toBe(false)
+    const before = session.snapshotEvents()
+    await admit(ctx, agent, [enabled])
+    expect(session.snapshotEvents()).toEqual(before)
     expect(await currentContext(ctx, agent)).not.toContain('session-dispatch-policy')
+  })
+
+  it('replays historical selections without changing subsequent prompts or writing new events', async () => {
+    const { ctx, agent, session, fiber } = await harness()
+    session.append('conversation/async-dispatch-selected', { enabled: true })
+    session.append('conversation/async-dispatch-admitted', { enabled: true })
+    expect(ctx.sessionProjections.getProjections(session).values.asyncDispatch).toBe(true)
+    expect(await currentContext(ctx, agent)).not.toContain('session-dispatch-policy')
+    const before = session.snapshotEvents()
+    await admit(ctx, agent, [true, false])
+    expect(session.snapshotEvents()).toEqual(before)
+    expect(await currentContext(ctx, agent)).not.toContain('session-dispatch-policy')
+    await fiber.dispose()
+    expect(ctx.sessionProjections.getProjections(session).values.asyncDispatch).toBeUndefined()
   })
 })

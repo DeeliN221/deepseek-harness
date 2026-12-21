@@ -19,7 +19,7 @@ import {
   type SessionPanelActivity, type SessionPanelActivityItem, type SessionPanelActivityItemStatus,
 } from '../src/client/activities.ts'
 import { islandSource } from '../src/client/island.ts'
-import type { ProjectRowInjected, SessionPanelInjected, SessionPanelToggleInjected } from '../src/client/slots.ts'
+import type { ProjectRowInjected, SessionPanelInjected, SessionPanelToggleInjected, TasksSectionInjected } from '../src/client/slots.ts'
 import { apply as applyNode } from '../src/index.ts'
 
 const SID = 'session-1' as SessionId
@@ -83,6 +83,11 @@ async function bench() {
       'conversation.chat.aside': { kind: 'single', scope: 'session' },
     },
   } as never, () => null)
+  const openSession = vi.fn()
+  ctx.provide('uiWorkspace', { openSession } as never)
+  const statuses = createSnapshotStore(new Map())
+  ctx.provide('uiSession', { sessionStatus: statuses } as never)
+  ctx.provide('uiSession.sessionStatus', statuses as never)
   const host = { home: '/Users/me', isLoopback: true }
   ctx.provide('connection', { api: { settings: {} }, isLoopback: false } as never)
   ctx.provide('remote', { $on: () => () => {}, $host: host } as never)
@@ -92,7 +97,7 @@ async function bench() {
   ctx.locale.setLocale('zh')
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
-  return { ctx, fiber, host }
+  return { ctx, fiber, host, openSession }
 }
 
 /** Inject face of one registration, called for the test Session. */
@@ -105,7 +110,7 @@ function faceOf(ctx: Context, slot: string, id: string | undefined): unknown {
 
 describe('ui-session-panel browser half', () => {
   it('declares the services it binds', () => {
-    expect(inject).toEqual(['slots', 'locale', 'remote', 'uiResponsive'])
+    expect(inject).toEqual(['slots', 'locale', 'remote', 'uiResponsive', 'uiWorkspace', 'uiSession.sessionStatus'])
   })
 
   it('registers the fold control and row details Factories, the toggle first among the header utilities, the panel in the Chat aside, the Environment section, and the project row', async () => {
@@ -121,6 +126,14 @@ describe('ui-session-panel browser half', () => {
     const section = ctx.slots.entries('conversation.session.panel.section').find(entry => entry.options.id === 'environment')
     expect(section?.options.order).toBe(0)
     expect(ctx.slots.entries('conversation.session.panel.environment.row').map(entry => entry.options.id)).toEqual(['project'])
+  })
+
+  it('opens the selected task Session through Workspace navigation', async () => {
+    const { ctx, openSession } = await bench()
+    const tasks = faceOf(ctx, 'conversation.session.panel.section', 'tasks') as TasksSectionInjected
+    const child = 'task-1' as SessionId
+    tasks.openTask(child)
+    expect(openSession).toHaveBeenCalledWith(child)
   })
 
   it('hands the toggle the room to dock the panel tracks, and both the shared visibility', async () => {
@@ -150,19 +163,20 @@ describe('ui-session-panel browser half', () => {
     const panel = faceOf(ctx, 'conversation.chat.aside', undefined) as SessionPanelInjected
     const roster = panel.hooks.sections
     const first = roster.getSnapshot()
-    expect(first).toEqual([{ id: 'environment', label: '环境', kind: 'slot' }, { id: 'turn-files', label: '产物', kind: 'slot' }])
+    expect(first).toEqual([{ id: 'environment', label: '环境', kind: 'slot' }, { id: 'turn-files', label: '产物', kind: 'slot' }, { id: 'tasks', label: '任务', kind: 'slot' }])
     expect(roster.getSnapshot()).toBe(first)
     const listener = vi.fn()
     const off = roster.subscribe(listener)
     ctx.locale.setLocale('en')
     expect(listener).toHaveBeenCalled()
-    expect(roster.getSnapshot()).toEqual([{ id: 'environment', label: 'Environment', kind: 'slot' }, { id: 'turn-files', label: 'Deliverables', kind: 'slot' }])
+    expect(roster.getSnapshot()).toEqual([{ id: 'environment', label: 'Environment', kind: 'slot' }, { id: 'turn-files', label: 'Deliverables', kind: 'slot' }, { id: 'tasks', label: 'Tasks', kind: 'slot' }])
 
     const jobs = activityFixture('jobs', { order: 300, title: () => ctx.locale.getSnapshot().active === 'en' ? 'Jobs' : '后台任务' })
     const disposeJobs = ctx.sessionPanelActivities.register(jobs.activity)
     expect(roster.getSnapshot()).toEqual([
       { id: 'environment', label: 'Environment', kind: 'slot' },
       { id: 'turn-files', label: 'Deliverables', kind: 'slot' },
+      { id: 'tasks', label: 'Tasks', kind: 'slot' },
       { id: 'jobs', label: 'Jobs', kind: 'activity' },
     ])
 
@@ -171,6 +185,7 @@ describe('ui-session-panel browser half', () => {
     expect(roster.getSnapshot()).toEqual([
       { id: 'environment', label: 'Environment', kind: 'slot' },
       { id: 'turn-files', label: 'Deliverables', kind: 'slot' },
+      { id: 'tasks', label: 'Tasks', kind: 'slot' },
       { id: 'jobs', label: 'Jobs', kind: 'activity' },
     ])
     roster.getSnapshot()
@@ -179,6 +194,7 @@ describe('ui-session-panel browser half', () => {
     expect(roster.getSnapshot()).toEqual([
       { id: 'environment', label: '环境', kind: 'slot' },
       { id: 'turn-files', label: '产物', kind: 'slot' },
+      { id: 'tasks', label: '任务', kind: 'slot' },
       { id: 'jobs', label: '后台任务', kind: 'activity' },
     ])
     expect(error).toHaveBeenCalledTimes(1)
@@ -196,11 +212,11 @@ describe('ui-session-panel browser half', () => {
       ctx.sessionPanelActivities.register(activityFixture('subagents', { order: 200 }).activity),
       ctx.sessionPanelActivities.register(activityFixture('jobs', { order: 300 }).activity),
     ]
-    expect(ids()).toEqual(['environment', 'turn-files', 'change-requests', 'subagents', 'jobs'])
+    expect(ids()).toEqual(['environment', 'turn-files', 'tasks', 'change-requests', 'subagents', 'jobs'])
     panel.moveSection('jobs', 'change-requests', 'before')
-    expect(ids()).toEqual(['environment', 'turn-files', 'jobs', 'change-requests', 'subagents'])
+    expect(ids()).toEqual(['environment', 'turn-files', 'tasks', 'jobs', 'change-requests', 'subagents'])
     panel.moveSection('environment', 'subagents', 'after')
-    expect(ids()).toEqual(['environment', 'turn-files', 'jobs', 'change-requests', 'subagents'])
+    expect(ids()).toEqual(['environment', 'turn-files', 'tasks', 'jobs', 'change-requests', 'subagents'])
     for (const dispose of disposers) dispose()
   })
 

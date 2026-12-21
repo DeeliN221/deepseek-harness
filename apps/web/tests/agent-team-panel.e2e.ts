@@ -17,7 +17,7 @@ import {
   launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
 import {
-  assertWarningDialogLayout, connectFreshWorkspace, connectFreshWorkspaceZh, dismissSessionPanel,
+  connectFreshWorkspace, connectFreshWorkspaceZh, dismissSessionPanel,
   newEnglishPage, saveFailureShot, sessionPanelToggle, showSessionPanel,
   waitReporting, writeComposerDraft,
 } from './support.ts'
@@ -32,14 +32,14 @@ const RESEARCHER_DESCRIPTION = 'Researcher: investigate the construction and ver
 const RECEIPT_LOCALES = [
   {
     language: 'English', code: 'en', browserLocale: 'en-US', connect: connectFreshWorkspace,
-    modelButton: /^Select model/u, toggle: 'Enable agent teamwork', title: 'Agent teamwork',
+    modelButton: /^Select model/u, dispatch: 'Async dispatch', title: 'Agent teamwork',
     enabled: 'Enabled', disabled: 'Disabled',
     suggestions: 'Trigger suggestions', commandLabel: 'Team',
     failure: 'Failed: Use /team on or /team off.',
   },
   {
     language: 'Chinese', code: 'zh', browserLocale: 'zh-CN', connect: connectFreshWorkspaceZh,
-    modelButton: /^选择模型/u, toggle: '开启智能体团队协作', title: '智能体团队协作',
+    modelButton: /^选择模型/u, dispatch: '后台派发', title: '智能体团队协作',
     enabled: '已开启', disabled: '已停用',
     suggestions: '触发候选建议', commandLabel: '智能体团队协作',
     failure: '执行失败：Use /team on or /team off.',
@@ -94,19 +94,6 @@ async function settleDockProbe(page: Page): Promise<void> {
     }
     requestAnimationFrame(frame)
   }))
-}
-
-async function openTeamSettings(page: Page, chinese = false): Promise<void> {
-  const trigger = page.getByRole('button', { name: chinese ? /^选择模型/u : /^Select model/u })
-  await trigger.click()
-  await expect.poll(() => trigger.getAttribute('aria-expanded')).toBe('true')
-  await page.getByRole('menuitem', { name: chinese ? /^智能体团队协作 /u : /^Agent teamwork /u }).click()
-}
-
-async function closeModelMenu(page: Page): Promise<void> {
-  const trigger = page.getByRole('button', { name: /^(Select model|选择模型)/u })
-  if (await trigger.getAttribute('aria-expanded') === 'true') await trigger.click()
-  await expect.poll(() => trigger.getAttribute('aria-expanded')).toBe('false')
 }
 
 async function seedTeamConversation(page: Page, scaffold: WebScaffold): Promise<void> {
@@ -184,191 +171,24 @@ describe('web e2e: agent teamwork panel', () => {
     await scaffold?.close()
   })
 
-  it('shows the explanation and switch only on the detail pane and returns to the summary', async () => {
-    onTestFailed(() => saveFailureShot(page, 'web-e2e-team-info'))
-    const trigger = page.getByRole('button', { name: /^Select model/u })
-    await trigger.click()
-    const menu = page.locator('[data-model-menu]')
-    const summary = menu.getByRole('menuitem', { name: 'Agent teamwork Off', exact: true })
-    await summary.waitFor()
-    const stateColor = await summary.getByText('Off', { exact: true }).evaluate(element => getComputedStyle(element).color)
-    const modelColor = await menu.getByRole('menuitem', { name: 'Model DeepSeek-V4-Flash', exact: true })
-      .getByText('DeepSeek-V4-Flash', { exact: true }).evaluate(element => getComputedStyle(element).color)
-    expect(stateColor).toBe(modelColor)
-    const inspectArrow = (element: HTMLElement | SVGElement) => {
-      const { left, right, width, height } = element.getBoundingClientRect()
-      return { left, right, width, height, color: getComputedStyle(element).color, glyph: element.innerHTML }
-    }
-    const peerArrow = menu.getByRole('menuitem', { name: 'Model DeepSeek-V4-Flash', exact: true }).locator('svg').last()
-    expect(await summary.locator('svg').evaluate(inspectArrow)).toEqual(await peerArrow.evaluate(inspectArrow))
-    expect(await menu.getByRole('switch').count()).toBe(0)
-    expect(await page.getByRole('button', { name: 'About agent teamwork', exact: true }).count()).toBe(0)
-    const rootSnapshot = await captureStableAria(page, '[data-model-menu]', scaffold.workspaceCwd)
-    const original = await menu.elementHandle()
-    if (original === null) throw new Error('Model menu is missing')
-    try {
-      await summary.click()
-      const toggle = menu.getByRole('switch', { name: 'Enable agent teamwork', exact: true })
-      await toggle.waitFor()
-      expect(await original.evaluate(element => element.isConnected)).toBe(true)
-      await menu.getByText('Coordinate work and progress across agents with a shared task board for better results on complex tasks, with correspondingly higher token costs.', { exact: true }).waitFor()
-      expect(await page.getByRole('tooltip').count()).toBe(0)
-      expect(await toggle.getAttribute('aria-checked')).toBe('false')
-      await page.mouse.move(0, 0)
-      await toggle.press('ArrowDown')
-      expect(await toggle.evaluate(element => ({
-        rowBackground: getComputedStyle(element.parentElement!).backgroundColor,
-        focusVisible: element.matches(':focus-visible'),
-        outline: getComputedStyle(element).outlineStyle,
-        descriptionGap: element.parentElement!.nextElementSibling!.getBoundingClientRect().top
-          - element.parentElement!.getBoundingClientRect().bottom,
-      }))).toEqual({ rowBackground: 'rgba(0, 0, 0, 0)', focusVisible: true, outline: 'solid', descriptionGap: 0 })
-      const settingsSnapshot = await captureStableAria(page, '[data-model-menu]', scaffold.workspaceCwd)
-      await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'info.expected.md'),
-        `## Root\n\n${rootSnapshot}\n\n## Team settings\n\n${settingsSnapshot}`, MODE)
-      await page.keyboard.press('Escape')
-      await expect.poll(() => summary.evaluate(element => element === document.activeElement)).toBe(true)
-      expect(await menu.getByRole('switch').count()).toBe(0)
-      await summary.press('Enter')
-      await toggle.waitFor()
-      await page.keyboard.press('Escape')
-      await summary.waitFor()
-      expect(await summary.evaluate(element => element === document.activeElement)).toBe(true)
-      expect(scaffold.ctx.agentTeams.isEnabled(scaffold.ctx.agents.list()[0]!)).toBe(false)
-      await page.keyboard.press('Escape')
-      await menu.waitFor({ state: 'hidden' })
-      expect(tripwire.pageErrors).toEqual([])
-    } finally {
-      await closeModelMenu(page)
-      await original.dispose()
-    }
-  })
-
-  it('aligns settings with the root menu and keeps explanatory text noninteractive in wide and narrow viewports', async () => {
-    onTestFailed(() => saveFailureShot(page, 'web-e2e-team-settings-page'))
-    const viewport = page.viewportSize()!
-    try {
-      await openTeamSettings(page)
-      const menu = page.locator('[data-model-menu]')
-      const toggle = menu.getByRole('switch', { name: 'Enable agent teamwork', exact: true })
-      const description = menu.getByText('Coordinate work and progress across agents with a shared task board for better results on complex tasks, with correspondingly higher token costs.', { exact: true })
-      await description.click()
-      expect(await menu.isVisible()).toBe(true)
-      expect(await toggle.getAttribute('aria-checked')).toBe('false')
-      for (const size of [viewport, { width: 390, height: 700 }]) {
-        await page.setViewportSize(size)
-        await page.keyboard.press('Escape')
-        const summary = menu.getByRole('menuitem', { name: 'Agent teamwork Off', exact: true })
-        await summary.waitFor()
-        const rootBounds = await menu.evaluate((element) => {
-          const { width, left, right } = element.getBoundingClientRect()
-          return { width, left, right }
-        })
-        expect(rootBounds.width).toBe(240)
-        await summary.click()
-        await toggle.waitFor()
-        await expect.poll(() => menu.evaluate((element) => {
-          const { width, left, right } = element.getBoundingClientRect()
-          return { width, left, right }
-        })).toEqual(rootBounds)
-        await expect.poll(() => menu.evaluate((element) => {
-          const bounds = element.getBoundingClientRect()
-          return bounds.left >= 12 && bounds.right <= innerWidth - 12
-            && bounds.top >= 12 && bounds.bottom <= innerHeight - 12
-            && element.scrollWidth <= element.clientWidth
-        })).toBe(true)
-        expect(await description.evaluate((element) => {
-          const bounds = element.getBoundingClientRect()
-          const style = getComputedStyle(element)
-          return bounds.height > Number.parseFloat(style.lineHeight)
-            && element.scrollHeight <= element.clientHeight && style.textOverflow !== 'ellipsis'
-        })).toBe(true)
-      }
-      const labelBounds = await menu.getByText('Enable agent teamwork', { exact: true }).boundingBox()
-      if (labelBounds === null) throw new Error('Team label is not visible')
-      await page.mouse.click(labelBounds.x + labelBounds.width / 2, labelBounds.y + labelBounds.height / 2)
-      await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('true')
-      await expect.poll(() => toggle.isEnabled()).toBe(true)
-      await toggle.press('Escape')
-      await menu.getByRole('menuitem', { name: 'Agent teamwork On', exact: true }).click()
-      const gap = await toggle.evaluate((element) => {
-        const control = element.getBoundingClientRect()
-        const label = element.parentElement!.querySelector('span')!.getBoundingClientRect()
-        return { x: (label.right + control.left) / 2, y: control.top + control.height / 2 }
-      })
-      await page.mouse.click(gap.x, gap.y)
-      await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('false')
-      expect(await page.getByRole('tooltip').count()).toBe(0)
-      expect(tripwire.pageErrors).toEqual([])
-    } finally {
-      await closeModelMenu(page)
-      await page.setViewportSize(viewport)
-    }
-  })
-
-  it('defaults off and saves a Session selection in the model menu', async () => {
+  it('starts with teamwork off and keeps an explicit selection scoped to one Session', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-team-mode'))
-    const assertNoSubagentsSection = async (): Promise<void> => {
-      expect(await (await showSubagentsSection(page)).count()).toBe(0)
-      await dismissSessionPanel(page)
-    }
-    await assertNoSubagentsSection()
-    await openTeamSettings(page)
-    const toggle = page.getByRole('switch', { name: 'Enable agent teamwork', exact: true })
-    await toggle.waitFor()
-    expect(await toggle.getAttribute('aria-checked')).toBe('false')
-    await toggle.focus()
-    await page.keyboard.press('Shift+Tab')
-    expect(await page.getByRole('button', { name: /^Select model/u }).evaluate(element => element === document.activeElement)).toBe(true)
-    expect(await toggle.count()).toBe(0)
-    await openTeamSettings(page)
-    expect(await toggle.evaluate(element => element === document.activeElement)).toBe(true)
-    await page.keyboard.press('Space')
-    await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('true')
-    await closeModelMenu(page)
-    await assertNoSubagentsSection()
     const agent = scaffold.ctx.agents.list()[0]!
-    expect(scaffold.ctx.commands.list(agent).some(command => command.name === 'team')).toBe(false)
+    expect(scaffold.ctx.agentTeams.isEnabled(agent)).toBe(false)
+    await scaffold.ctx.agentTeams.setEnabled(agent, true)
+    expect(scaffold.ctx.agentTeams.isEnabled(agent)).toBe(true)
+    expect(scaffold.ctx.commands.list(agent).some(command => command.name === 'team' || command.name === 'async-dispatch')).toBe(false)
     expect(agent.session.ownEvents().filter(event => event.type === 'command/run' || event.type === 'command/done')).toEqual([])
     const other = await scaffold.ctx.agents.create({ sessionId: brandString<SessionId>('other-team-mode'), agentOptions: agent.options })
     expect(scaffold.ctx.agentTeams.isEnabled(other.agent)).toBe(false)
     await other.dispose()
     const beforeReload = tripwire.warnings.length
     await page.reload({ waitUntil: 'load' })
-    await assertNoSubagentsSection()
-    await openTeamSettings(page)
-    expect(await toggle.getAttribute('aria-checked')).toBe('true')
-    await closeModelMenu(page)
+    expect(await (await showSubagentsSection(page)).count()).toBe(0)
+    await dismissSessionPanel(page)
+    expect(scaffold.ctx.agentTeams.isEnabled(agent)).toBe(true)
     acknowledgeReloadConnectionLoss(tripwire, beforeReload)
   }, 60_000)
-
-  it('toggles from the model menu and keeps text editing usable after refocusing', async () => {
-    onTestFailed(() => saveFailureShot(page, 'web-e2e-team-command-input'))
-    const input = page.locator('[data-composer-input]').first()
-    const agent = scaffold.ctx.agents.list()[0]!
-    for (const enabled of [false, true]) {
-      await openTeamSettings(page)
-      const toggle = page.getByRole('switch', { name: 'Enable agent teamwork', exact: true })
-      await toggle.click()
-      await expect.poll(() => toggle.getAttribute('aria-checked')).toBe(String(enabled))
-      await closeModelMenu(page)
-      await expect.poll(() => scaffold.ctx.agentTeams.isEnabled(agent)).toBe(enabled)
-      await expect.poll(() => input.textContent()).toBe('')
-      await page.getByRole('button', { name: 'Account menu', exact: true }).focus()
-      await input.click()
-      await page.keyboard.insertText('asdas')
-      await expect.poll(() => input.textContent()).toBe('asdas')
-      expect(await input.evaluate((element) => {
-        const selection = window.getSelection()
-        return document.activeElement === element && selection?.isCollapsed === true
-          && selection.anchorNode?.textContent === 'asdas' && selection.anchorOffset === 5
-      })).toBe(true)
-      await input.press('Backspace')
-      await expect.poll(() => input.textContent()).toBe('asda')
-      await writeComposerDraft(page, input, '')
-    }
-    expect(tripwire.pageErrors).toEqual([])
-  })
 
   it('shows tasks in their own section without subagents and hides it after the last task is deleted', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-team-task-only'))
@@ -515,20 +335,17 @@ describe('web e2e: agent teamwork panel', () => {
   }, 60_000)
 
   it('hides the board while disabled and restores its tasks when re-enabled', async () => {
-    await openTeamSettings(page)
-    const toggle = page.getByRole('switch', { name: 'Enable agent teamwork', exact: true })
-    await toggle.click()
-    await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('false')
-    await closeModelMenu(page)
+    const agent = scaffold.ctx.agents.list()[0]!
     const section = await showSubagentsSection(page)
+    const tasks = page.locator(SHARED_TASKS_SECTION)
+    await tasks.waitFor()
+    await scaffold.ctx.agentTeams.setEnabled(agent, false)
+    await tasks.waitFor({ state: 'detached' })
     await section.locator('[data-activity-row]').filter({ hasText: /Researcher/u }).waitFor()
     expect(await page.locator('[data-session-panel-activities="subagents"]').count()).toBe(1)
     expect(await page.locator('[data-session-panel-activities="shared-tasks"]').count()).toBe(0)
     await dismissSessionPanel(page)
-    await openTeamSettings(page)
-    await toggle.click()
-    await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('true')
-    await closeModelMenu(page)
+    await scaffold.ctx.agentTeams.setEnabled(agent, true)
     await (await showSharedTasksSection(page)).getByText('Agent task', { exact: true }).waitFor()
     await dismissSessionPanel(page)
   })
@@ -826,50 +643,6 @@ describe('web e2e: agent teamwork panel', () => {
     await dismissSessionPanel(page)
   })
 
-  it('confirms disabling after a recorded model request and keeps cancellation side-effect free', async () => {
-    onTestFailed(() => saveFailureShot(page, 'web-e2e-team-disable-confirmation'))
-    const agent = scaffold.ctx.agents.list()[0]!
-    const selection = agent.model.current()
-    if (selection === undefined) throw new Error('Team fixture has no selected model')
-    agent.session.append('request/header', { header: { config: selection }, reason: 'initial' })
-    await scaffold.ctx.sessions.flush(agent.session)
-    const openConfirmation = async (): Promise<void> => {
-      await openTeamSettings(page)
-      await page.getByRole('switch', { name: 'Enable agent teamwork', exact: true }).click()
-      await page.getByRole('dialog', { name: 'Disable agent teamwork?', exact: true }).waitFor()
-    }
-    await openConfirmation()
-    const dialog = page.getByRole('dialog', { name: 'Disable agent teamwork?', exact: true })
-    await assertWarningDialogLayout(dialog)
-    expect(await page.getByRole('group', { name: 'Agent teamwork', exact: true }).count()).toBe(0)
-    expect(await page.getByRole('button', { name: /^Select model/u }).getAttribute('aria-expanded')).toBe('false')
-    expect(await dialog.getByRole('checkbox').count()).toBe(0)
-    expect(scaffold.ctx.agentTeams.isEnabled(agent)).toBe(true)
-    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'disable-confirmation.expected.md'),
-      await captureStableAria(page, '[aria-modal="true"]', scaffold.workspaceCwd), MODE)
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-    await dialog.waitFor({ state: 'hidden' })
-    await expect.poll(() => page.getByRole('button', { name: /^Select model/u }).evaluate(element => element === document.activeElement)).toBe(true)
-    expect(scaffold.ctx.agentTeams.isEnabled(agent)).toBe(true)
-    await openConfirmation()
-    await page.keyboard.press('Escape')
-    await dialog.waitFor({ state: 'hidden' })
-    await expect.poll(() => page.getByRole('button', { name: /^Select model/u }).evaluate(element => element === document.activeElement)).toBe(true)
-    expect(scaffold.ctx.agentTeams.isEnabled(agent)).toBe(true)
-    await openConfirmation()
-    await dialog.getByRole('button', { name: 'Disable', exact: true }).click()
-    await dialog.waitFor({ state: 'hidden' })
-    await expect.poll(() => page.getByRole('button', { name: /^Select model/u }).evaluate(element => element === document.activeElement)).toBe(true)
-    await expect.poll(() => scaffold.ctx.agentTeams.isEnabled(agent)).toBe(false)
-    await openTeamSettings(page)
-    await page.getByRole('switch', { name: 'Enable agent teamwork', exact: true }).click()
-    await expect.poll(() => scaffold.ctx.agentTeams.isEnabled(agent)).toBe(true)
-    expect(await dialog.count()).toBe(0)
-    await closeModelMenu(page)
-    expect(agent.session.ownEvents().filter(event => event.type === 'command/run' || event.type === 'command/done')).toEqual([])
-    expect(tripwire.pageErrors).toEqual([])
-  })
-
   it('hides the Shared tasks section when the last shared task is deleted', async () => {
     const agent = scaffold.ctx.agents.list()[0]!
     const tasks = await showSharedTasksSection(page)
@@ -889,14 +662,13 @@ describe('web e2e: agent teamwork panel', () => {
 
   it.skipIf(MODE === 'record')('keeps the fixture inventory closed', async () => {
     await assertFixtureInventory(SNAPSHOT_DIR, [
-      'task.expected.md', 'resize.expected.md', 'info.expected.md', 'task-only.expected.md',
-      'disable-confirmation.expected.md', 'collaboration.zh.expected.md',
+      'task.expected.md', 'resize.expected.md', 'task-only.expected.md',
       'command-error.en.expected.md', 'command-error.zh.expected.md',
     ])
   })
 })
 
-it.each(RECEIPT_LOCALES)('toggles teamwork in $language without command records or Chat changes after reload', async (locale) => {
+it.each(RECEIPT_LOCALES)('omits the team and dispatch controls in $language and preserves Chat across API changes and reload', async (locale) => {
   await withTeamReceiptPage(locale, async (page, scaffold, tripwire) => {
     const agent = scaffold.ctx.agents.list()[0]
     if (agent === undefined) throw new Error('Team receipt fixture has no Agent')
@@ -939,14 +711,20 @@ it.each(RECEIPT_LOCALES)('toggles teamwork in $language without command records 
       await expect.poll(captureLayout).toEqual(recordedLayout)
     }
     for (const enabled of [true, false]) {
-      await openTeamSettings(page, locale.code === 'zh')
-      const toggle = page.getByRole('switch', { name: locale.toggle, exact: true })
-      await toggle.click()
-      await expect.poll(() => toggle.getAttribute('aria-checked')).toBe(String(enabled))
+      await scaffold.ctx.agentTeams.setEnabled(agent, enabled)
+      const trigger = page.getByRole('button', { name: locale.modelButton })
+      await trigger.click()
+      const menu = page.locator('[data-model-menu]')
+      await menu.getByRole('menuitem').first().waitFor()
+      expect(await menu.getByText(locale.title).count()).toBe(0)
+      expect(await menu.getByText(locale.dispatch).count()).toBe(0)
+      expect(await menu.getByRole('switch', { name: locale.title }).count()).toBe(0)
+      expect(await menu.getByRole('switch', { name: locale.dispatch }).count()).toBe(0)
+      await trigger.click()
+      await menu.waitFor({ state: 'detached' })
       await expect.poll(() => scaffold.ctx.agentTeams.isEnabled(agent)).toBe(enabled)
-      expect(scaffold.ctx.commands.list(agent).some(command => command.name === 'team')).toBe(false)
+      expect(scaffold.ctx.commands.list(agent).some(command => command.name === 'team' || command.name === 'async-dispatch')).toBe(false)
       expect(commandEvents()).toEqual([])
-      await closeModelMenu(page)
       await assertChatUnchanged()
     }
     await scaffold.ctx.sessions.flush(agent.session)
@@ -1032,49 +810,4 @@ it('shows the Chinese Shared tasks section without subagents', async () => {
     expect(await section.locator('[data-team-task-details]').count()).toBe(0)
     expect(await page.locator(SUBAGENTS_SECTION).count()).toBe(0)
   })
-})
-
-it('uses the Chinese collaboration name in the switch and disable confirmation', async () => {
-  const scaffold = await launchWebScaffold()
-  let browser: Browser | undefined
-  try {
-    browser = await chromium.launch()
-    const page = await browser.newPage({ locale: 'zh-CN', timezoneId: 'Asia/Shanghai' })
-    const tripwire = watchConsole(page)
-    await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
-    await connectFreshWorkspaceZh(page, scaffold.workspaceCwd)
-    const agent = scaffold.ctx.agents.list()[0]
-    if (agent === undefined) throw new Error('Chinese Team fixture has no Agent')
-    const trigger = page.getByRole('button', { name: /^选择模型/u })
-    await trigger.click()
-    await page.getByRole('menuitem', { name: '智能体团队协作 关闭', exact: true }).waitFor()
-    await closeModelMenu(page)
-    await scaffold.ctx.agentTeams.setEnabled(agent, true)
-    const selection = agent.model.current()
-    if (selection === undefined) throw new Error('Chinese Team fixture has no model')
-    agent.session.append('request/header', { header: { config: selection }, reason: 'initial' })
-    await scaffold.ctx.sessions.flush(agent.session)
-    await trigger.click()
-    await page.getByRole('menuitem', { name: '智能体团队协作 开启', exact: true }).click()
-    const toggle = page.getByRole('switch', { name: '开启智能体团队协作', exact: true })
-    await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('true')
-    await page.getByText('通过共享任务板协调多个智能体的分工与进度，复杂任务表现更佳，token 开销也相应更高。', { exact: true }).waitFor()
-    expect(await page.getByRole('tooltip').count()).toBe(0)
-    expect(await toggle.evaluate(element => element.parentElement!.scrollWidth <= element.parentElement!.clientWidth)).toBe(true)
-    const menu = await captureStableAria(page, '[data-model-menu]', scaffold.workspaceCwd)
-    await toggle.click()
-    const dialog = page.getByRole('dialog', { name: '确认关闭智能体团队协作？', exact: true })
-    await dialog.waitFor()
-    await dialog.getByText('对话过程中关闭智能体团队协作，将停止共享任务工具和团队协调指令。', { exact: true }).waitFor()
-    await assertWarningDialogLayout(dialog)
-    const confirmation = await captureStableAria(page, '[aria-modal="true"]', scaffold.workspaceCwd)
-    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'collaboration.zh.expected.md'),
-      `## Menu\n\n${menu}\n\n## Confirmation\n\n${confirmation}`, MODE)
-    await dialog.getByRole('button', { name: '取消', exact: true }).click()
-    expect(scaffold.ctx.agentTeams.isEnabled(agent)).toBe(true)
-    expect(tripwire.pageErrors).toEqual([])
-    expect(tripwire.warnings).toEqual([])
-  } finally {
-    try { await browser?.close() } finally { await scaffold.close() }
-  }
 })

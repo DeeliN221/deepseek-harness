@@ -1,0 +1,14 @@
+.task:has(> button:disabled):hover {
+  background: transparent;
+}
+
+.task > button:disabled {
+  cursor: default;
+}
+
+.status {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}

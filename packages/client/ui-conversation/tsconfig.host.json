@@ -23,25 +23,10 @@
       "path": "../../settings/settings"
     },
     {
-      "path": "../../core/agent"
-    },
-    {
       "path": "../../core/session"
     },
     {
-      "path": "../../core/system-prompt"
-    },
-    {
-      "path": "../../interaction/commands"
-    },
-    {
       "path": "../../session/session-projection"
-    },
-    {
-      "path": "../../util/brand"
-    },
-    {
-      "path": "../../api/session-controller/tsconfig.host.json"
     }
   ]
 }

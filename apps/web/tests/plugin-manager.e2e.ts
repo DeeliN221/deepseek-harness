@@ -1337,12 +1337,9 @@ describe('web e2e: plugin manager', () => {
     expect(tripwire.pageErrors).toEqual([])
   }, 60_000)
 
-  it('provides Team mode per Session without an experimental plugin switch', async () => {
-    onTestFailed(() => saveFailureShot(page, 'web-e2e-plugin-manager-team'))
-    onTestFinished(closeSettings)
-    const panel = await openPluginsPanel()
-    expect(await panel.getByRole('switch', { name: '启用 智能体团队', exact: true }).count()).toBe(0)
-    expect(await panel.locator('[data-plugin-package="@deepseek-ai/dsh-experimental-agent-team-profile"]').count()).toBe(0)
+  it('loads Team services without a plugin switch or a model menu control', async () => {
+    const bundles = await scaffold.ctx.pluginManager.listBundles()
+    expect(bundles.map(bundle => bundle.name)).not.toContain('@deepseek-ai/dsh-experimental-agent-team-profile')
     expect([...scaffold.ctx.loader.entries()].filter(entry =>
       ['agent-team', 'tool-agent-team', 'ui-agent-team'].includes(entry.options.id)
         && entry.fiber?.state === FiberState.ACTIVE)).toHaveLength(3)
@@ -1352,12 +1349,10 @@ describe('web e2e: plugin manager', () => {
       await teamPage.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await connectFreshWorkspaceZh(teamPage, scaffold.workspaceCwd)
       await teamPage.getByRole('button', { name: /^选择模型/u }).click()
-      await teamPage.getByRole('menuitem', { name: '智能体团队协作 关闭', exact: true }).click()
-      const mode = teamPage.getByRole('switch', { name: '开启智能体团队协作', exact: true })
-      await mode.waitFor()
-      expect(await mode.getAttribute('aria-checked')).toBe('false')
-      await mode.click()
-      await expect.poll(() => mode.getAttribute('aria-checked')).toBe('true')
+      const menu = teamPage.locator('[data-model-menu]')
+      await menu.waitFor()
+      expect(await menu.getByText('智能体团队协作').count()).toBe(0)
+      expect(await menu.getByText('后台派发').count()).toBe(0)
       expect(teamTripwire.pageErrors).toEqual([])
       expect(teamTripwire.warnings).toEqual([])
     } finally {

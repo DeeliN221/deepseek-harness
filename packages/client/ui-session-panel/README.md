@@ -1,5 +1,5 @@
 ---
-description: "The Session panel: a header toggle and a floating panel in the Chat View's aside whose sections other plugins register and the reader can reorder, with the built-in Environment section."
+description: "The Session panel: a header toggle and a floating panel in the Chat View's aside whose sections other plugins register and the reader can reorder, with built-in Environment, Deliverables, and Tasks sections."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-client-ui-session-panel` adds a Session header toggle that shows or hides a floating panel of facts about the current Session. The panel lives in the Chat View: it docks beside the transcript, in the Chat View's end gutter or in the room the transcript leaves by moving into its start gutter, and where neither holds it opens over the transcript on request. The reader can drag its sections into another order. It draws section titles, leaves section content to the plugins that register sections, ships the Environment section, and provides the `sessionPanelActivities` service, whose ongoing work the toggle shows.
+Use the Session header toggle to show or hide the current Session’s panel in Chat. The panel docks beside the transcript when space allows and opens over it otherwise. The panel includes Environment, Deliverables, and Tasks. Plugins can add more sections. Environment stays first, and you can drag the other sections into any order. The toggle shows ongoing work reported through `sessionPanelActivities`.
 
 ## Table of Contents
 
@@ -26,6 +26,8 @@ English | [中文](README.zh.md)
 ## Use this package
 
 The `@deepseek-ai/dsh-web-app` bundle loads this package by default. The toggle is the first Session header utility, before sharing and the schedule catalog. It is an icon button with the panel name and any [work on the Session island](#session-island) as its accessible name, a tooltip that says whether a press shows or hides the panel, shown after 500ms of hover or at once on keyboard focus, and `aria-expanded` for whether the panel shows.
+
+The **Tasks** section lists task Sessions created directly by this Session, including older tasks and tasks in other Workspaces. It hides when the list is empty. Select a task to open its Session. Archived tasks stay visible with the **Archived** label. Restore the Session in the sidebar before opening it. **Action required** takes priority over **Running**. Once execution stops, the row shows **Failed** for an unread execution error and **Idle** otherwise. Idle tells you only that the task is not running. It does not confirm success.
 
 <a id="docking"></a>
 ### Docking and the overlay
@@ -118,7 +120,7 @@ The `sessionPanelActivities` service keeps registered activities and, for each S
 
 | File | Role |
 |---|---|
-| [`src/client/index.ts`](src/client/index.ts) | Dictionaries, the `sessionPanelActivities` service, the toggle, the panel, the Environment section, and the project row |
+| [`src/client/index.ts`](src/client/index.ts) | Dictionaries, the `sessionPanelActivities` service, the toggle, the panel, the built-in sections, and the project row |
 | [`src/client/slots.ts`](src/client/slots.ts) | Slot declarations and component props |
 | [`src/client/visibility.ts`](src/client/visibility.ts) | Presentation, the shared visibility state, the dock probes, and each Session's room to dock |
 | [`src/client/sections.ts`](src/client/sections.ts) | Unified section roster projection, the reader's stored order with Environment held first, and the move that changes it |

@@ -365,6 +365,16 @@ export type EnvironmentSectionProps =
 /** Session files with localized section and action labels. */
 export type TurnFilesSectionProps = PropsRuntime<'conversation.session.panel.section'> & PropsLocale<typeof NS>
 
+/** Navigation action shared by the task rows. */
+export interface TasksSectionInjected {
+  /** Reveal the task in the main conversation. */
+  readonly openTask: (sessionId: SessionId) => void
+}
+
+/** Session catalog, live status and navigation for direct task Sessions. */
+export type TasksSectionProps = PropsRuntime<'conversation.session.panel.section'>
+  & PropsLocale<typeof NS> & InjectFace<TasksSectionInjected>
+
 /** Full props of the project row. */
 export type ProjectRowProps =
   PropsRuntime<'conversation.session.panel.environment.row'>

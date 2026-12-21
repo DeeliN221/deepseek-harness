@@ -320,7 +320,7 @@ export interface SessionPromptRequest {
   /** Non-whitespace text or attachments; an empty array continues an eligible failed idle Session. */
   readonly content: readonly PromptContentPart[]
   readonly clientTimeZone?: string
-  /** Orchestration preference captured by this submission; omitted means off. */
+  /** Legacy submission metadata retained for wire compatibility. It has no dispatch effect. */
   readonly asyncDispatch?: boolean
   /** Unattended empty continuation, conditional on an unchanged log and eligible interruption. */
   readonly recovery?: {

@@ -16,7 +16,6 @@ import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { ShortcutCommandId, ShortcutFixedCommand } from '@deepseek-ai/dsh-client-shortcuts/client'
-import type { CommandExecution, CommandSubmitAttachment } from '@deepseek-ai/dsh-commands/types'
 import { UiConversation } from './conversation/assembly.ts'
 import { setSendGestureSource } from './input/send-gesture.ts'
 import { UserText, PlainUserText, SessionReference } from './user-text/UserText.tsx'
@@ -51,7 +50,6 @@ import { ConversationPanel } from './skeleton/ConversationPanel.tsx'
 import { ConversationHeader } from './skeleton/ConversationHeader.tsx'
 import { ConversationSession, ConversationSessionHeader } from './skeleton/ConversationSession.tsx'
 import { InputBar } from './skeleton/InputBar.tsx'
-import { AsyncDispatchControl, type AsyncDispatchInjected } from './skeleton/AsyncDispatchControl.tsx'
 import { todoDockEntry } from './skeleton/TodoPanel.tsx'
 import { installStopShortcut } from './stop-shortcut.ts'
 import { TRAJECTORY_VIEW_ID, resolveActiveView } from './view-selection.ts'
@@ -75,7 +73,6 @@ export const inject = [
   'slots', 'sessions', 'fileUpload', 'uiSession', 'uiSession.sessionStatus', 'uiWorkspace', 'locale', 'configForms',
   'uiResponsive',
 ]
-
 
 // Stable no-session sources keep the renderer's observable-hook cache and
 // hook order unchanged across current-Session transitions.
@@ -134,22 +131,6 @@ interface FileCommandRegistry {
     available(session: { sessionId: SessionId }): boolean
     ui: { kind: 'action'; run(session: { sessionId: SessionId }): void }
   }): () => void
-}
-
-/**
- * The `remote.commands` Remote namespace as an optional service. Read through
- * `ctx.get` because the namespace is mounted by the Client Remote assembly and
- * the dispatch switch reports unavailability instead of failing its injection.
- */
-interface CommandsNamespace {
-  execute(
-    sessionId: SessionId,
-    line: string,
-    attachments: readonly CommandSubmitAttachment[],
-  ): Promise<
-    | { readonly ok: true; readonly value: CommandExecution | undefined }
-    | { readonly ok: false; readonly error: { readonly message: string } }
-  >
 }
 
 /** Resolve the session-scoped Conversation action face, failing loud. */
@@ -524,26 +505,6 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
       },
     }),
   }, ConversationSessionHeader)
-
-  slots.inject('conversation.input.model.options', () => slots.register({
-    name: 'conversation.input.model.options',
-    id: 'async-dispatch',
-    order: 30,
-    locale: NS,
-    inject: (sessionId): AsyncDispatchInjected => ({
-      save: async (enabled) => {
-        const session = sessions.binding(sessionId)?.session
-        const commands = ctx.get('remote.commands') as CommandsNamespace | undefined
-        if (session === undefined || commands === undefined) return t('dispatch.unavailable')
-        return concreteConversation(ctx).selectAsyncDispatch(session, enabled, async () => {
-          const result = await commands.execute(sessionId, `/async-dispatch ${enabled ? 'on' : 'off'}`, [])
-          if (!result.ok) return result.error.message
-          if (result.value === undefined) return t('dispatch.unavailable')
-          return result.value.result.kind === 'error' ? result.value.result.text : null
-        })
-      },
-    }),
-  }, AsyncDispatchControl))
 
   const fileIntake = createComposerFileIntake()
   const registerComposerBar = () => slots.register({

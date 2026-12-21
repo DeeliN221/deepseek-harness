@@ -16,13 +16,13 @@
   zh: 6be65c6ac84ce497
 /deepseek-ai-dsh-client-ui-conversation/conversation-assembly:
   en: 323af7d7b968cb30
-  zh: 00e10a0d5d80d623
+  zh: 5b5ff313b1b0992e
 /deepseek-ai-dsh-client-ui-conversation/sent-user-text:
   en: ff591930a2641a96
   zh: dbbfe361392fe9be
 /deepseek-ai-dsh-client-ui-conversation/shell-and-standard-props:
-  en: 1d7a7ec4e389779c
-  zh: d8b36544fe7e0ab8
+  en: b8ab8f8718c87c6e
+  zh: 97ae02668aea2e56
 /deepseek-ai-dsh-client-ui-conversation/shell-and-standard-props/control-geometry:
   en: 876be274c65b56d9
   zh: c3adbf5a16e0e38e
@@ -32,18 +32,6 @@
 /deepseek-ai-dsh-client-ui-conversation/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
-/deepseek-ai-dsh-client-ui-conversation/model-experience/async-dispatch-preference:
-  en: e9d8fea9e7c40053
-  zh: 7b1d496fbd89e21e
-/deepseek-ai-dsh-client-ui-conversation/model-experience/async-dispatch-preference/what-the-model-sees:
-  en: fbc67ce95d85d8eb
-  zh: ff9d801a6107b8e8
-/deepseek-ai-dsh-client-ui-conversation/model-experience/async-dispatch-preference/token-effect:
-  en: ed666d1db3ae6d26
-  zh: 708b3ea771eecb00
-/deepseek-ai-dsh-client-ui-conversation/model-experience/async-dispatch-preference/kv-cache-effect:
-  en: 3e0c8b1f5c9d42ce
-  zh: 4cca8ac4f5aa5e63
 /deepseek-ai-dsh-client-ui-conversation/model-experience/manual-continuation-request:
   en: 6a7ae99570c9c007
   zh: 26e86063e97d82c7

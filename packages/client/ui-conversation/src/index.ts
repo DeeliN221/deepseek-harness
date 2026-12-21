@@ -5,7 +5,7 @@ import type { Volatile, Context } from '@deepseek-ai/cordis'
 import type { ViewTabSelection } from './submission-settings.ts'
 import z from '@deepseek-ai/schemastery'
 import type { ConversationConfig } from './types.ts'
-import { AsyncDispatchPolicy } from './host/async-dispatch.ts'
+import { dispatchProjection } from './host/async-dispatch.ts'
 import { BUSY_ENTER_FIELD, VIEW_TABS_FIELD } from './submission-settings.ts'
 
 import { ConversationSettingsFields } from './submission-settings.ts'
@@ -29,12 +29,13 @@ export const Config = z.object({
   [VIEW_TABS_FIELD]: ConversationSettingsFields[VIEW_TABS_FIELD].volatile(),
 })
 
-/** Register browser conversation preferences.
- * @param ctx Plugin context used for optional settings presentation.
+/**
+ * Register browser conversation preferences and the read-only historical dispatch projection.
+ * @param ctx - Plugin context for optional settings and Session projections.
  */
 export function apply(ctx: Context): void {
-  ctx.inject(['sessionProjections', 'systemPrompt', 'commands', 'agents'], (child) => {
-    child.plugin(AsyncDispatchPolicy)
+  ctx.inject(['sessionProjections'], async (child) => {
+    await child.sessionProjections.register(dispatchProjection)
   })
   ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
 }

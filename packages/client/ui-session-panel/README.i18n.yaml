@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-session-panel/README.md
 /:
-  en: 9cfd79fbc4ba3dcb
-  zh: e5e498e99e2bebd2
+  en: 39968d9f1d26d842
+  zh: 3b252108e17ea5fd
 /deepseek-ai-dsh-client-ui-session-panel:
   en: aff5b9d70836e810
   zh: 2cb8c75d3c82fba9
 /deepseek-ai-dsh-client-ui-session-panel/summary:
-  en: 87e7c3f84e1a28f0
-  zh: 9d3de2573b36b627
+  en: ffa056bcd71b2b47
+  zh: d5889c6a2e2ac5dc
 /deepseek-ai-dsh-client-ui-session-panel/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-client-ui-session-panel/use-this-package:
-  en: 5cdaff114d20dba2
-  zh: 33c9b8dbedcd28d4
+  en: b99ca08a8854a4b8
+  zh: 87e8c1d7c19bddc4
 /deepseek-ai-dsh-client-ui-session-panel/use-this-package/docking-and-the-overlay:
   en: fae0ff4d2d1f8f3a
   zh: 7f7139807b3d2c97
@@ -30,8 +30,8 @@
   en: 0d4b24984665585b
   zh: fd943ba57bb8fd7a
 /deepseek-ai-dsh-client-ui-session-panel/understand-the-implementation:
-  en: dd211dcd1232e120
-  zh: 619bce8c3d629f25
+  en: 3c29069982dc2dc6
+  zh: 5ea2f8481660422d
 /deepseek-ai-dsh-client-ui-session-panel/further-exploration:
   en: decfa1b92e25ec6c
   zh: 255c7862690a2f23

@@ -40,6 +40,8 @@ kind: "package-reference"
 
 适配器把每个 `SessionEventLikeEntry` 直接交给 assembler。外层 `type` 区分持久事件与 Client-only transient event，内部 `event` 则统一公开 `type`、`seq`、`time` 与 `data`；Definition 接收这个内部 `SessionEventLike`。replacement window 可以包含两种 entry，历史 prepend 携带持久 entry，实时 append 则可以携带任一种。持久与瞬态事件使用同一组 match/start/update 接口。当前最早的 start 初始化 State；后续所有 Match，包括同一身份的其他 start，都用于更新。不消费 Assistant delta 的 Definition 对 `assistant/live-chunk` 返回 `null`。replace window 或 revision 断档从完整已加载窗口重建；连续 revision 的 append、prepend 与 Assistant settlement 使用增量组装。settlement 只删除具名 attempt 的 transient match，应用可选持久 entry，并从剩余最早的 start 重算受影响的 Context，刷新前序索引及 dependent，不替换无关 target node。没有剩余 start 的 Context 不保留 State，但其 key 和已发布节点仍保留，供后续证据复用，直到完整窗口重建；所属 Definition 可以隐藏这些节点。assembler 拥有 Context 匹配、Turn/Step location、target node 物化、target activity 和稳定 target source。`ConversationSnapshot` 只包含与 target 无关的 View 与 active-target 事实；Session lifecycle 状态仍属于 `SessionSnapshot`。
 
+本地历史窗口从某一轮次中途开始时，assembler 会包含提供该轮次位置数据的上下文。更早的步骤在读者请求加载后才会进入窗口。
+
 多个 Definition 可以为同一输入和生命周期角色共享只读 Match 与 Location。各 Definition 仍持有独立的 Context、State 和有序 Match 列表；Match 对象不会跨 assembler 实例复用。
 
 注册入口接受原有可调用的 `match`，或只读的事件类型到处理函数表。Registry 在注册关系变化时复制表条目并预计算有序候选 Set。函数形式的 Definition 保持原有可调用 API，接收全部事件；表中的处理函数只接收已声明类型。修改表需要注销后重新注册。只有 `entries()` 与 `fallbackEntry()` 的旧 assembler 适配器保留原有分发路径。
@@ -76,9 +78,11 @@ Queue 预览启用空白折叠和文档边缘 trim，保留 emoji，并使用 CS
 
 `conversation.input.attachImage(sessionId, file)` 将图片交给指定会话已挂载的输入框。无法接收附件时返回 false。添加图片会保留草稿文字，由用户决定何时发送。
 
-模型菜单提供会话级“后台派发”开关，新会话默认关闭。点击标签所在行或开关一次即可切换。状态读取已保存的会话投影；保存期间禁用开关并阻止重复操作，失败通过模型菜单提示。简短悬停／键盘提示说明对下一条消息生效，已开始的任务继续执行。`/async-dispatch on|off` 通过现有命令服务持久保存选择，不启动模型任务。每条用户消息在附件准备前捕获所选值；缺少该字段的历史消息和非 Web 输入按关闭处理。切换不影响当前运行回合。消息入场时，同一步最后一条人工消息决定本步及后续步骤的策略，队列消息分别保留各自提交时的值。必需模型上下文在关闭时优先当前会话执行，开启时优先派发合适的看板执行任务；普通问答直接回复，当次用户明确派发指令可覆盖偏好。此偏好不修改权限或已有任务。
+Web 提交消息时省略 `asyncDispatch`。Host 将 `conversation/async-dispatch-selected` 和 `conversation/async-dispatch-admitted` 历史事件回放到只读的 `asyncDispatch` 投影中，供旧客户端读取。历史选择和排队消息中的 `asyncDispatch` 值都不会向模型上下文添加派发指令。
 
 root 作用域的 hoc Slot `conversation.hero.frame` 在所有阶段都包裹滚动区，因此首页结束时各层不会让输入框重新挂载。它的所有者 props 提供 `hero`，仅在独立 Conversation 的空白首页时为 true。各层需让滚动区仍是 body 的直接 flex 子项，例如使用 `display: contents`。首页阶段，绘制背景的 Conversation 根元素隔离层叠上下文：层中负 `z-index` 的装饰画在该背景之上、所有 Conversation 内容之下，包括输入区的接管面板。其他阶段根元素不参与层叠隔离，未经 portal 的 Conversation 浮层仍能盖住悬浮在中栏上方的 AppFrame 元素。各层自行处理输入。没有占用者时，body 保持原样。
+
+会话控制器在本地记录取消请求后，「停止」按钮会暂时禁用并显示「正在停止」。此时 Host 可能仍在运行。若取消请求被拒绝，按钮恢复可用，界面会提示停止失败。
 
 宽度小于 768px 时，Web 的 View 标签与页头的 20px 左内边距对齐。桌面客户端和较宽的 Web 窗口保留标签额外的 8px 左内边距。
 
@@ -232,20 +236,6 @@ selector 必须是 owner currency 的纯函数。非 null 返回值作为 `match
 
 <a id="model-experience"></a>
 ## 模型体验
-
-### 后台派发偏好
-
-#### 模型看到什么
-
-必需的 `<session-dispatch-policy>` 运行时上下文携带最后一条入场人工消息所捕获的偏好。关闭指导覆盖按复杂度自动进入看板的规则；开启指导优先合适的看板执行。当次用户明确派发指令可覆盖偏好。历史缺字段输入按关闭处理，空重试消息保留已入场策略。
-
-#### Token 影响
-
-策略在运行时上下文中增加一小段固定文本。选择命令本身不发起模型请求。
-
-#### KV Cache 影响
-
-改变选择不重写系统提示词或活动请求。新入场偏好更新运行时上下文，供应商的前缀复用由最终消息历史决定。
 
 ### 手动继续请求
 

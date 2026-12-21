@@ -1,0 +1,9 @@
+- id: tool-session-control
+  disabled: false
+  config:
+    dispatchProject: true
+    sendMessage: false
+# The local model returns just the requested replies, with no turn-status tool calls.
+- id: goal-round-driver
+  config:
+    turnGuardEnabled: false

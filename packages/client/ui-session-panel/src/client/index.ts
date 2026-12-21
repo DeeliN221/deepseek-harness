@@ -4,18 +4,21 @@
  * environment/context sections registered in `conversation.session.panel.section`
  * alongside live activity sections rendered uniformly from the
  * `sessionPanelActivities` service, lays out marked rows, offers the fold control
- * and row hover details Factories, and ships the Environment section with the
- * working folder row.
+ * and row hover details Factories, and ships the Environment, Deliverables,
+ * and Tasks sections.
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { RemoteHostFacts } from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { SessionPanelActivityHub, type SessionPanelActivities } from './activities.ts'
+import { TasksSection } from './TasksSection.tsx'
 import { TurnFilesSection } from './TurnFilesSection.tsx'
 import { EnvironmentSection } from './EnvironmentSection.tsx'
 import { islandSource } from './island.ts'
@@ -26,7 +29,7 @@ import { SessionPanel } from './SessionPanel.tsx'
 import { SessionPanelToggle } from './SessionPanelToggle.tsx'
 import { ENVIRONMENT_SECTION_ID, sectionSource } from './sections.ts'
 import type {
-  ProjectRowInjected, SessionPanelInjected, SessionPanelToggleInjected,
+  ProjectRowInjected, SessionPanelInjected, SessionPanelToggleInjected, TasksSectionInjected,
 } from './slots.ts'
 import { SessionPanelState } from './visibility.ts'
 import { de, en, es, fr, ja, NS, pt, ru, zh, type SessionPanelKey } from './locales.ts'
@@ -58,14 +61,14 @@ declare module '@deepseek-ai/cordis' {
 
 /**
  * Required services: the slot registry, dictionaries, the Host facts of the Remote carrier, and the `uiResponsive`
- * owner of the panel's `useMediaQuery` prop.
+ * owner of the panel's `useMediaQuery` prop, task navigation and live Session status.
  */
-export const inject = ['slots', 'locale', 'remote', 'uiResponsive']
+export const inject = ['slots', 'locale', 'remote', 'uiResponsive', 'uiWorkspace', 'uiSession.sessionStatus']
 
 /**
  * Client plugin body: register the dictionaries, provide `sessionPanelActivities`,
  * and register the fold control and row details Factories, the header toggle,
- * the panel, and the Environment section with its project row.
+ * the panel, and its built-in sections.
  * @param ctx - client root context.
  */
 export function apply(ctx: ClientContext): void {
@@ -142,6 +145,15 @@ export function apply(ctx: ClientContext): void {
     label: () => t('section.files'),
     locale: NS,
   }, TurnFilesSection))
+
+  ctx.slots.inject('conversation.session.panel.section', () => ctx.slots.register({
+    name: 'conversation.session.panel.section',
+    id: 'tasks',
+    order: 12,
+    label: () => t('section.tasks'),
+    locale: NS,
+    inject: (): TasksSectionInjected => ({ openTask: (id) => { ctx.uiWorkspace.openSession(id) } }),
+  }, TasksSection))
 
   ctx.slots.inject('conversation.session.panel.environment.row', () => ctx.slots.register({
     name: 'conversation.session.panel.environment.row',
