@@ -26,6 +26,7 @@
 
 .document .diagram {
   display: block;
+  font: var(--dsw-font-markdown-base);
   max-width: 100%;
   height: auto;
   margin: 12px auto;

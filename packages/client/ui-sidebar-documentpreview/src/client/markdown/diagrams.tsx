@@ -7,9 +7,10 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { LoadingIndicator } from '../LoadingIndicator.tsx'
 import css from './MarkdownBody.module.css'
 import type {} from './locales.ts'
+import type { MermaidImage } from './mermaid.ts'
 
 type Translate = PropsLocale<'documentMarkdown'>['t']
-type MermaidResult = { readonly code: string; readonly url: string | undefined }
+type MermaidResult = { readonly code: string; readonly image: MermaidImage | undefined }
 
 function MermaidDiagram({ code, t }: { code: string; t: Translate }): ReactNode {
   const id = `dsh-mermaid-${useId().replaceAll(/[^a-zA-Z0-9_-]/gu, '-')}`
@@ -17,21 +18,23 @@ function MermaidDiagram({ code, t }: { code: string; t: Translate }): ReactNode 
   useEffect(() => {
     let active = true
     void import('./mermaid.ts').then(module => module.renderMermaid(id, code)).then(
-      (url) => { if (active) setResult({ code, url }) },
-      () => { if (active) setResult({ code, url: undefined }) },
+      (image) => { if (active) setResult({ code, image }) },
+      () => { if (active) setResult({ code, image: undefined }) },
     )
     return () => { active = false }
   }, [code, id])
   if (result?.code !== code) {
     return <div data-document-mermaid="loading"><LoadingIndicator inline label={t('diagram.loading')} /></div>
   }
-  if (result.url === undefined) {
+  if (result.image === undefined) {
     return <div data-document-mermaid="error">
       <p role="alert">{t('diagram.mermaidError')}</p>
       <pre>{code}</pre>
     </div>
   }
-  return <img data-document-mermaid="ready" className={css.diagram} src={result.url} alt={t('diagram.mermaid')} />
+  const { url, widthEm } = result.image
+  return <img data-document-mermaid="ready" className={css.diagram} src={url}
+    style={{ width: widthEm === undefined ? undefined : `${widthEm}em` }} alt={t('diagram.mermaid')} />
 }
 
 /**
