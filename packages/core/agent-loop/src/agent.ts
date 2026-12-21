@@ -619,7 +619,7 @@ export class ReactLoopAgent implements AgentDriver {
       // oxlint-disable-next-line typescript/no-non-null-assertion -- the instance logged the header it now folds
       ? requestProposal(session.requestHeader()!)
       : maxTokens === undefined ? {} : { maxTokens }
-    const { provider: _provider, model: _model, reasoningEffort: _effort, ...controls } = persisted
+    const { provider: _provider, model: _model, reasoningEffort: _effort, fast: _fast, ...controls } = persisted
     const seedConfig = deepFreeze(structuredClone({ ...controls, ...selection }))
     const proposedConfig = await this.dispatch.waterfall(
       'agent/request', { turn, step, signal },

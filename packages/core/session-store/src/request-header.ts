@@ -22,11 +22,13 @@ import type { SessionStateDefinition } from '@deepseek-ai/dsh-session-data'
  */
 export function canonicalHeader(header: EpochHeader): EpochHeader {
   const adapterDefaults = header.adapterDefaults
+  const hasAdapterDefaults = adapterDefaults !== undefined
+    && (adapterDefaults.reasoningEffort === true
+      || adapterDefaults.fast === true
+      || adapterDefaults.maxTokens === true)
   return {
     config: header.config,
-    ...adapterDefaults?.reasoningEffort === true || adapterDefaults?.maxTokens === true
-      ? { adapterDefaults }
-      : {},
+    ...hasAdapterDefaults ? { adapterDefaults } : {},
     ...header.tools !== undefined && header.tools.length > 0 ? { tools: header.tools } : {},
   }
 }
@@ -46,6 +48,7 @@ export function headerEquals(a: EpochHeader, b: EpochHeader): boolean {
   if (
     !callConfigEquals(a.config, b.config)
     || a.adapterDefaults?.reasoningEffort !== b.adapterDefaults?.reasoningEffort
+    || a.adapterDefaults?.fast !== b.adapterDefaults?.fast
     || a.adapterDefaults?.maxTokens !== b.adapterDefaults?.maxTokens
   ) return false
   const at = a.tools ?? []

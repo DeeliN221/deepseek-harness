@@ -36,6 +36,13 @@ describe('canonicalHeader', () => {
       adapterDefaults: { maxTokens: true },
       tools: [tool('a')],
     })
+    expect(canonicalHeader({
+      config: { ...CONFIG, fast: true },
+      adapterDefaults: { fast: true },
+    })).toEqual({
+      config: { ...CONFIG, fast: true },
+      adapterDefaults: { fast: true },
+    })
   })
 })
 
@@ -56,6 +63,10 @@ describe('headerEquals', () => {
         config: { ...base.config, maxTokens: 256_000 },
         adapterDefaults: { maxTokens: true },
       },
+    )).toBe(false)
+    expect(headerEquals(
+      { config: { ...CONFIG, fast: true } },
+      { config: { ...CONFIG, fast: true }, adapterDefaults: { fast: true } },
     )).toBe(false)
     expect(headerEquals(base, { ...base, tools: [] })).toBe(false)
     expect(headerEquals(base, { ...base, tools: [tool('a', 'changed')] })).toBe(false)

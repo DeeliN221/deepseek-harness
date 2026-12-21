@@ -344,6 +344,56 @@ describe('request stability across the loop', () => {
     expect(headers.map(event => event.data.header.adapterDefaults)).toEqual([undefined, undefined])
   })
 
+  it('rematerializes the route fast default after a model or effort switch omits it', async () => {
+    const ultra = brandString<ReasoningEffortId>('ultra')
+    const max = brandString<ReasoningEffortId>('max')
+    const adapter = new MockAdapter(
+      [textResponse('old fast'), textResponse('new default'), textResponse('new max default')],
+      {
+        efforts: [{ id: ultra, name: 'Ultra' }, { id: max, name: 'Max' }],
+        defaultEffort: ultra,
+      },
+      undefined,
+      { default: false },
+    )
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('fast-selection-switch'), {
+      provider: 'mock',
+      model: 'old',
+      reasoningEffort: ultra,
+      fast: true,
+    })
+    send(agent, 'first')
+    await waitForIdle(ctx, agent)
+
+    // The model menu records the new route, then the chosen effort; both
+    // selections follow the route's fast default by omitting the control.
+    agent.model.select({ provider: 'mock', model: 'new' })
+    agent.model.select({ provider: 'mock', model: 'new', reasoningEffort: ultra })
+    send(agent, 'second')
+    await waitForIdle(ctx, agent)
+
+    agent.model.select({ provider: 'mock', model: 'new', reasoningEffort: max })
+    send(agent, 'third')
+    await waitForIdle(ctx, agent)
+
+    expect(adapter.requests.map(request => ({
+      model: request.model,
+      reasoningEffort: request.reasoningEffort,
+      fast: request.fast,
+    }))).toEqual([
+      { model: 'old', reasoningEffort: ultra, fast: true },
+      { model: 'new', reasoningEffort: ultra, fast: false },
+      { model: 'new', reasoningEffort: max, fast: false },
+    ])
+    const headers = agent.session.snapshotEvents().filter(event => event.type === 'request/header')
+    expect(headers.map(event => event.data.header.adapterDefaults)).toEqual([
+      undefined,
+      { fast: true },
+      { fast: true },
+    ])
+  })
+
   it('keeps exact-model resolution, request logging, and dispatch on one adapter registration', async () => {
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
