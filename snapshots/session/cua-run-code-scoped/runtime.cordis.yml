@@ -35,3 +35,8 @@
           - id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
             name: Fixture
             executablePath: /fixture/app
+
+# Keep the recorded model turns independent of completion self-checks.
+- id: goal-round-driver
+  config:
+    turnGuardEnabled: false

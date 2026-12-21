@@ -1,13 +1,12 @@
 - banner:
   - navigation "Session hierarchy": Read the attached file with
-  - text: Standard mode
   - button "Session panel"
   - button "More actions"
   - button "Open right sidebar"
   - tablist:
     - tab "Chat" [selected]
     - tab "Trajectory"
-  - button "More conversation views"
+  - text: Standard mode
 - text: poem.txt TXT 16B
 - button "reference-1.png, click to view original":
   - img "reference-1.png"
@@ -28,5 +27,6 @@
 - button "Select model, current DeepSeek-V4-Flash-Vision-Exp, reasoning effort high": DeepSeek-V4-Flash-Vision-Exp high
 - button "Send message" [disabled]
 - button "1 turns 2 steps · {{throughput}} tok/s": 1 turns 2 steps{{throughput}} tok/s
+- 'timer "Elapsed time: {{duration}}"'
 - button "17.3K tok · Cache hit 51%": 17.3K tokCache hit 51%
 - button "1% of context used": 1%

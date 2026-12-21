@@ -67,3 +67,8 @@
 - insert:
     - id: cua-consent-fixture
       name: './consent-fixture.mjs'
+
+# Keep the recorded model turns independent of completion self-checks.
+- id: goal-round-driver
+  config:
+    turnGuardEnabled: false

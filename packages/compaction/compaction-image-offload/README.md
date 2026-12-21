@@ -1,5 +1,5 @@
 ---
-description: "The image offload executor for deployments composing compaction: what happens when an image-capable route rejects a request as over its image budget."
+description: "How the agent keeps historical attachments available by reference and retries oversized model requests."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Image-heavy conversations continue when older images exceed a model route's budget. The plugin permanently replaces those images with text naming each attachment and its available read-only path, then retries without spending the provider retry budget. Later requests retain that choice across route changes, resume, and replay. Token accounting follows the logged selections, and provider cache reuse ends at the first changed message.
+The agent sends new images to the model and keeps the originals in attachment storage. Before the next step, images preceding the latest assistant reply become text references, even during a sequence of tool calls. An authorized tool can read the image again. Other uploaded files already reach the model as text references on the first request.
 
 ## Table of Contents
 
@@ -25,7 +25,7 @@ Image-heavy conversations continue when older images exceed a model route's budg
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount this plugin in every composition that runs the agent loop with an image-capable route. The shipped `dsh` base does. Without it, an `IMAGE_OFFLOAD_REQUIRED` failure reaches ordinary recovery and ends the turn as an error. The plugin has no configuration: the DeepSeek adapter enforces its file-mode and inline-fallback budgets, the pi-ai adapter its base64 bound, and each reports the count it needs offloaded.
+The shipped `dsh` base mounts this plugin without configuration. It applies the same rule to uploaded images and tool results. A failed attempt leaves unanswered images available unless the adapter requests image offload or the server rejects the payload with HTTP 413. Either limit can prevent the first view.
 
 ### Minimal configuration
 
@@ -35,11 +35,11 @@ Mount this plugin in every composition that runs the agent loop with an image-ca
 
 ### What you can observe
 
-Each decision appends one `image/offload` event identifying the selected occurrences by current message-event sequence and depth-first image index. The message events and surface node identities remain unchanged. An agent retry follows a fresh `request/header` identifying a new message series. Summary retries remain inside the same compaction bracket.
+Each decision appends one `image/offload` event identifying the selected occurrences by current message-event sequence and zero-based image index within the message. The message events and surface node identities remain unchanged. An agent retry follows a fresh `request/header` identifying a new message series. Summary retries remain inside the same compaction bracket.
 
 ### Failures and recovery
 
-The plugin acts only on `IMAGE_OFFLOAD_REQUIRED` failures that carry `offloadImages`. It walks the surface in model request order, skips assistant nodes and images already marked, and marks that many occurrences. When nothing remains to offload it delegates on the `agent/request-error` waterfall, so downstream recovery or the ordinary turn error applies. The retry spends no provider retry budget and logs no `llm/retry` event. Cancellation before recording a selection delegates without adding an `image/offload` event; cancellation after a committed selection stops retry but preserves the omission.
+For `IMAGE_OFFLOAD_REQUIRED` with `offloadImages`, the plugin selects that many retained input images in request order. For HTTP 413 it replaces all remaining input images in the request with references and retries once. If no image remains, ordinary error handling applies. Neither repair spends the provider retry budget. Cancellation before recording leaves the selection unchanged. Cancellation after recording stops the retry and preserves the references.
 
 -----
 
@@ -91,8 +91,8 @@ A selection turns earlier images into placeholder text, so provider cache reuse 
 <a id="known-limitations-and-deferred-work"></a>
 
 - **Offloaded images never return automatically** — a larger budget, a larger route, or compaction lowering the total leaves the marks in place; recovery is the read-only path in the placeholder.
-- **Every offload costs one failed attempt** — nothing plans an offload before dispatch; the route's rejection is the signal, which matches the planned move to provider-reported uncacheable images.
-- **A temporary small budget offloads permanently** — a Files outage that forces the inline fallback, or a temporary switch to a small-budget route, offloads images a later route would have sent.
+- **An oversized first request can still fail.** If the text and references alone exceed the limit, the caller must reduce the request.
+- **A standalone summary can precede the next step.** It may still include recent images. Recovery on rejection is limited to the selected span.
 
 <a id="dev-note"></a>
 ### Dev Note

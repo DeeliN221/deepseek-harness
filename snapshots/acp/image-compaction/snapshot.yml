@@ -6,8 +6,8 @@ recording: authored
 header:
   class: image-compaction
   pin: true
-  promptChanges: 1
-  toolSchemasSource: escalation-approved
+  systemPromptSource: session/read-image
+  toolSchemasSource: session/read-image
 permission: danger-full-access
 input:
   attachments:

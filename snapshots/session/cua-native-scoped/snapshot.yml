@@ -6,6 +6,7 @@ recording: authored
 header:
   class: cua-native-scoped
   pin: true
+  changes: 5
   toolSchemasSource: cua-native
 platform: posix
 permission: danger-full-access

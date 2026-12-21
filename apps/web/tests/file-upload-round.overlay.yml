@@ -1,0 +1,4 @@
+# The recorded exchange ends after the read tool and the answer.
+- id: goal-round-driver
+  config:
+    turnGuardEnabled: false

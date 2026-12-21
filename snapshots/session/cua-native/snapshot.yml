@@ -6,6 +6,7 @@ recording: authored
 header:
   class: cua-native
   pin: true
+  changes: 5
 replay:
   override: true
 platform: posix

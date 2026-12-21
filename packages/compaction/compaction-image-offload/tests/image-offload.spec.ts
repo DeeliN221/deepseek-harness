@@ -9,7 +9,7 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
-import type { ImageVariantId } from '@deepseek-ai/dsh-attachment/types'
+import type { AttachmentId, ImageVariantId } from '@deepseek-ai/dsh-attachment/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { resolveAdapterOptions } from '@deepseek-ai/dsh-llm-deepseek'
 import { inlineImages } from '@deepseek-ai/dsh-llm-deepseek/src/images.ts'
@@ -156,15 +156,18 @@ describe('summary image offload', () => {
 
   it('offloads only the selected summary span and stops after exhausting its images', async () => {
     const { compact, agent, adapter } = await summaryHarness([
-      textResponse('before'), textResponse('selected'), textResponse('after'),
-      offloadRequired(1), offloadRequired(1), offloadRequired(1),
+      textResponse('selected'), offloadRequired(1), offloadRequired(1), offloadRequired(1),
     ])
-    await seedImages(agent, ['outside-before'])
+    // Seed surrounding nodes directly so no intervening step retires them before the summary.
+    const outside = (name: string) => agent.session.append('user/message', createUserMessage({
+      content: [image(name)], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    outside('outside-before')
     const selected = await seedImages(agent, ['first', 'second'])
-    await seedImages(agent, ['outside-after'])
-    agent.session.append('turn/start', { turn: 4 })
+    outside('outside-after')
+    agent.session.append('turn/start', { turn: 2 })
     await expect(compact.compactRegion(selected.start, selected.end, agent)).rejects.toMatchObject({ code: IMAGE_OFFLOAD_REQUIRED_CODE })
-    expect(adapter.requests.slice(3).map(offloadedNames)).toEqual([[], ['first'], ['first', 'second']])
+    expect(adapter.requests.slice(1).map(offloadedNames)).toEqual([[], ['first'], ['first', 'second']])
     expect(decisions(agent.session).map(event => event.data.targets)).toEqual([
       [{ seq: selected.start, imageIndexes: [0] }], [{ seq: selected.start, imageIndexes: [1] }],
     ])
@@ -224,6 +227,83 @@ describe('summary image offload', () => {
 })
 
 describe('compaction-image-offload', () => {
+  it('keeps text and file handles, and sends each new occurrence of the same image once', async () => {
+    const adapter = new ScriptedAdapter([textResponse('seen'), textResponse('seen again'), textResponse('done')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('attachments'), { provider: 'mock', model: 'mock' })
+    const picture = image('photo.png')
+    const files = ['notes.pdf', 'sheet.xlsx', 'audio.mp3', 'clip.mp4', 'archive.zip'].map((name, index): ContentBlock => ({
+      type: 'file', attachment: { name, bytes: 1024, attachmentId: brandString<AttachmentId>(`sha256:${String(index).repeat(64)}`) },
+    }))
+    await seedImages(agent, ['photo.png'])
+    agent.followup(createUserMessage({ content: [...files, picture], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'continue' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(adapter.requests.map(offloadedNames)).toEqual([[], ['photo.png'], ['photo.png', 'photo.png']])
+    for (const request of adapter.requests.slice(1)) {
+      const blocks = request.messages.flatMap(message => message.content)
+      expect(blocks.some(block => block.type === 'file')).toBe(false)
+      const text = blocks.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+      for (const file of files) {
+        if (file.type === 'file') expect(text).toContain(file.attachment.name)
+      }
+      expect(blocks).toContainEqual({ type: 'text', text: 'seen' })
+    }
+    expect(decisions(agent.session)).toHaveLength(2)
+  })
+
+  it('leaves answered images intact when cancellation precedes the next step', async () => {
+    const adapter = new ScriptedAdapter([textResponse('seen')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('cancel-step'), { provider: 'mock', model: 'mock' })
+    await seedImages(agent, ['first'])
+    ctx.on('agent/pre-step', (_, next) => {
+      agent.cancel({ kind: 'user' })
+      return next()
+    }, { prepend: true })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'stop' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(adapter.requests).toHaveLength(1)
+    expect(decisions(agent.session)).toEqual([])
+  })
+
+  it('repairs HTTP 413 before an earlier listener can treat it as context overflow', async () => {
+    const adapter = new ScriptedAdapter([
+      () => { throw new LlmError('too large', 'CONTEXT_WINDOW_EXCEEDED', { status: 413 }) }, textResponse('recovered'),
+    ])
+    const ctx = new Context()
+    contexts.push(ctx)
+    await mountAgentLoopTestDependencies(ctx)
+    ctx.on('agent/request-error', async () => { throw new Error('unexpected overflow recovery') })
+    await ctx.plugin(offload)
+    await ctx.plugin(AgentLoop, {})
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('overflow-413'), { provider: 'mock', model: 'mock' })
+    await seedImages(agent, ['first'])
+    expect(adapter.requests.map(offloadedNames)).toEqual([[], ['first']])
+  })
+
+  it('retries a 413 once with references and delegates a second rejection', async () => {
+    const reject = () => { throw new LlmError('payload too large', 'HTTP_413') }
+    const adapter = new ScriptedAdapter([reject, reject])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('large-upload'), { provider: 'mock', model: 'mock' })
+    await seedImages(agent, ['first', 'second'])
+    expect(adapter.requests.map(offloadedNames)).toEqual([[], ['first', 'second']])
+    expect(decisions(agent.session)).toHaveLength(1)
+    expect(agent.session.snapshotEvents().at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error' } } })
+  })
+
+  it('recovers an oversized summary of an existing session using the selected images only', async () => {
+    const { compact, agent, adapter } = await summaryHarness([
+      textResponse('answer'), () => { throw new LlmError('too large', 'SERVER', { status: 413 }) }, textResponse('summary'),
+    ])
+    await seedImages(agent, ['first', 'second'])
+    await compact.compactNow(agent, new AbortController().signal)
+    expect(adapter.requests.map(offloadedNames)).toEqual([[], [], ['first', 'second']])
+  })
+
   it('cancelling at failed-attempt settlement preserves images for later turns', async () => {
     const adapter = new ScriptedAdapter([offloadRequired(1), textResponse('continued')])
     const ctx = await harness(adapter)

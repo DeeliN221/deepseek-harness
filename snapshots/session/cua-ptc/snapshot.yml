@@ -6,7 +6,7 @@ recording: authored
 header:
   class: cua-ptc
   pin: true
-  toolSchemasSource: ptc-turn
+  changes: 3
 replay:
   override: true
 platform: posix

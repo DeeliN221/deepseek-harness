@@ -3,29 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/compaction/compaction-image-offload/README.md
 /:
-  en: b599a8ee08c48558
-  zh: 4534254e1fd4cdcf
+  en: b1340fbb36e99065
+  zh: e1febebc1004acf3
 /deepseek-ai-dsh-compaction-image-offload:
   en: 943faf0e7d54c535
   zh: 9d62398ac8842657
 /deepseek-ai-dsh-compaction-image-offload/summary:
-  en: 8881f7155e7f99c7
-  zh: 1e01354c7a7b1e68
+  en: 064784dee32a30bb
+  zh: dc97c9fbe9851826
 /deepseek-ai-dsh-compaction-image-offload/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-compaction-image-offload/use-this-package:
-  en: 4e36e8e742bc94ed
-  zh: ca42226676c9da28
+  en: 1fab838796ddc315
+  zh: 8c5d181c32999388
 /deepseek-ai-dsh-compaction-image-offload/use-this-package/minimal-configuration:
   en: 7e32fdf2571d190c
   zh: 6b455c98d3afa3e0
 /deepseek-ai-dsh-compaction-image-offload/use-this-package/what-you-can-observe:
-  en: 6a156ba4e44b520a
-  zh: a61fc63697f85095
+  en: 98b25d0456839fdf
+  zh: 241e7f87c16d1bd6
 /deepseek-ai-dsh-compaction-image-offload/use-this-package/failures-and-recovery:
-  en: 453802a8e8338955
-  zh: c49c3d1871cca863
+  en: 09cdeda2b9cd75aa
+  zh: 1877671acba458e4
 /deepseek-ai-dsh-compaction-image-offload/understand-the-implementation:
   en: 61d7de1373f1c420
   zh: bec696992dfa774a
@@ -48,8 +48,8 @@
   en: 1ddf05ccd042aa85
   zh: 0f2984a2e6b8c5c7
 /deepseek-ai-dsh-compaction-image-offload/known-limitations-and-deferred-work:
-  en: 56e34b1ca548fa07
-  zh: 8ad247f5251a5461
+  en: 04a0a1d88b729aec
+  zh: fc12f40f94e9db2f
 /deepseek-ai-dsh-compaction-image-offload/known-limitations-and-deferred-work/dev-note:
   en: 0fed5dda6850632e
   zh: a195b8087b74be06

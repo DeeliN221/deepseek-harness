@@ -61,3 +61,8 @@
 - id: ptc-runtime
   config:
     executionMode: per-call
+
+# Keep the recorded model turns independent of completion self-checks.
+- id: goal-round-driver
+  config:
+    turnGuardEnabled: false

@@ -5,6 +5,26 @@ import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { ImageOffloadTarget } from './projection.ts'
 
 /**
+ * Keep new tool results and unanswered inputs visible until a model response.
+ * Failed attempts leave no assistant message. Empty nodes can disappear from
+ * derived history, so count occurrences rather than indexing surface nodes by message position.
+ * @param session - current conversation, including any restored history.
+ */
+export function offloadAnsweredImages(session: Session): void {
+  const messages = session.deriveMessages()
+  const lastReply = messages.findLastIndex(message => message.role === 'assistant')
+  let count = 0
+  for (const [index, message] of messages.entries()) {
+    if (index >= lastReply) break
+    if (message.role !== 'user' && message.role !== 'tool') continue
+    for (const block of message.content) {
+      if (block.type === 'image' && !block.offloaded) count++
+    }
+  }
+  if (count > 0) offloadOldestImages(session, session.surface.nodes, count)
+}
+
+/**
  * Record one decision omitting the oldest retained input-image occurrences.
  * Assistant nodes carry model output and are excluded. Image indexes count
  * every occurrence, including previously offloaded ones, within each message.
