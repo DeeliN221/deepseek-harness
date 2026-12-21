@@ -44,7 +44,7 @@
           },
           "timeoutMs": {
             "type": "number",
-            "description": "Timeout in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed."
+            "description": "Foreground wait in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed. The same job retains any original total execution limit."
           },
           "workdir": {
             "type": "string",
@@ -52,7 +52,7 @@
           },
           "run_in_background": {
             "type": "boolean",
-            "description": "Run in the background and return a job id immediately (collect with job_output, stop with job_kill). No timeout applies."
+            "description": "Run in the background and return a job id immediately (collect with job_output, stop with job_kill). Search-only commands (such as find, grep, and rg) have a 600000ms total limit. Other commands, including builds, tests and delegated CLI tasks, may run longer without a total deadline. Foreground waiting counts toward any total limit; promotion does not reset it."
           },
           "sandbox_permissions": {
             "type": "string",
@@ -75,7 +75,7 @@
     },
     {
       "name": "create_goal",
-      "description": "Create a persisted goal that keeps this session working across automatic continuation rounds. Use it when the direct human request is a long-running objective, even if the user did not say \"goal\"; not for single-turn work.",
+      "description": "Create a persisted goal that keeps this session working across automatic continuation rounds. Use it when the direct human request is a long-running objective, even if the user did not say \"goal\"; not for single-turn work. Night-mode fields are available only when the direct human explicitly asks for a night or unattended run.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -86,6 +86,18 @@
           "max_goal_rounds": {
             "type": "number",
             "description": "Optional positive safe-integer limit on automatic continuation rounds."
+          },
+          "night_deadline_at": {
+            "type": "string",
+            "description": "Optional ISO-8601 timestamp with a timezone offset or Z when the night run must stop. Requires night_wrap_up_reserve_minutes."
+          },
+          "night_wrap_up_reserve_minutes": {
+            "type": "number",
+            "description": "Minutes before night_deadline_at reserved for wrap-up instead of new work; required with night_deadline_at."
+          },
+          "night_max_tokens": {
+            "type": "number",
+            "description": "Optional positive cumulative token budget for the night run; the round budget is max_goal_rounds."
           }
         },
         "required": [
@@ -445,6 +457,10 @@
                     "in_progress",
                     "completed"
                   ]
+                },
+                "eta": {
+                  "type": "string",
+                  "description": "Optional estimate of the effort left, free text such as `~30m`, `20-30m`, or `1h` (at most 32 characters). Omit when unknown."
                 }
               },
               "required": [
@@ -475,13 +491,15 @@
           },
           "action": {
             "type": "string",
-            "description": "edit, pause, and resume require a direct top-level human request. complete and blocked are also allowed during an automatic continuation of this goal; blocked is rejected before the configured minimum round count.",
+            "description": "edit, pause, resume, and night require a direct top-level human request. complete and blocked are also allowed during an automatic continuation of this goal; blocked is rejected before the configured minimum round count. handoff is allowed during the current goal round of an open night run and records the morning handoff before pausing the goal.",
             "enum": [
               "edit",
               "pause",
               "resume",
               "complete",
-              "blocked"
+              "blocked",
+              "night",
+              "handoff"
             ]
           },
           "objective": {
@@ -495,6 +513,39 @@
           "blocked_reason": {
             "type": "string",
             "description": "Required only with action blocked: the concrete condition that persisted across rounds and blocks progress."
+          },
+          "night_deadline_at": {
+            "type": "string",
+            "description": "Valid with action night: ISO-8601 timestamp with a timezone offset or Z when the night run must stop."
+          },
+          "night_wrap_up_reserve_minutes": {
+            "type": "number",
+            "description": "Valid with action night: minutes before night_deadline_at reserved for wrap-up instead of new work."
+          },
+          "night_max_tokens": {
+            "type": "number",
+            "description": "Valid with action night: optional positive cumulative token budget for the run."
+          },
+          "completed": {
+            "type": "array",
+            "description": "Required with action handoff: concrete items completed before the night stop.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unfinished": {
+            "type": "array",
+            "description": "Required with action handoff: concrete items still unfinished at the night stop.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "risks": {
+            "type": "array",
+            "description": "Required with action handoff: concrete risks or caveats for the next session.",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [

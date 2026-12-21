@@ -55,3 +55,8 @@
         args: [driver.mjs, .dsh/computer-use-fixture]
         reconnect:
           enabled: false
+
+# Keep the recorded model turns independent of completion self-checks.
+- id: goal-round-driver
+  config:
+    turnGuardEnabled: false

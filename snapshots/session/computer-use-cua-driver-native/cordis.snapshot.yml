@@ -50,3 +50,8 @@
       name: '@deepseek-ai/dsh-computer-use'
     - id: native-computer-use-fixture
       name: './native-fixture.mjs'
+
+# Keep the recorded model turns independent of completion self-checks.
+- id: goal-round-driver
+  config:
+    turnGuardEnabled: false

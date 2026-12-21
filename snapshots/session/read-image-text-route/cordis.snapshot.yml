@@ -46,3 +46,8 @@
 
 - id: attachment-local
   name: '@deepseek-ai/dsh-attachment-local'
+
+# Keep the recorded model turns independent of completion self-checks.
+- id: goal-round-driver
+  config:
+    turnGuardEnabled: false

@@ -11,3 +11,8 @@
             executablePath: /fixture/app
     - id: reload-cua-provider
       name: './reload-provider.mjs'
+
+# Keep the recorded model turns independent of completion self-checks.
+- id: goal-round-driver
+  config:
+    turnGuardEnabled: false
