@@ -25,7 +25,7 @@ corepack pnpm run typecheck    # tsx scripts/build.ts --scope typecheck
 corepack pnpm test             # build:native-system + vitest
 ```
 
-`pre-push` 钩子（lefthook）执行 `pnpm run typecheck`；在没有构建产物的工作树里（`git worktree`）它会因
+`pre-push` 钩子（lefthook）通过 `scripts/pre-push-typecheck.ts` 执行 `pnpm run typecheck`：远端已包含待推提交、并发推送已携带该提交、或同一工作树已通过类型检查时直接跳过。在没有构建产物的工作树里（`git worktree`）它会因
 项目引用未构建而失败，此时要么先在该工作树构建，要么用 `--no-verify` 推送并把证据留在 PR 里。
 
 ## 发版链路

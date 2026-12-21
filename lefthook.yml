@@ -52,7 +52,8 @@ pre-merge-commit:
 pre-push:
   jobs:
     - name: typecheck
-      run: pnpm run typecheck
+      use_stdin: true
+      run: node_modules/.bin/tsx scripts/pre-push-typecheck.ts
 
     # Declaration drift (a new import without its package.json section) only
     # surfaced in CI; verify it locally before every push.

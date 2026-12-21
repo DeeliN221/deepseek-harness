@@ -50,6 +50,7 @@ import type { TypeScriptCompiler } from './typescript-compiler.ts'
 import { runAggregate } from './run-gates.ts'
 import type { Gate } from './run-gates.ts'
 import { stagePublishedDshDocs } from './stage-dsh-docs.ts'
+import { recordTypecheckPass, typecheckFingerprint } from './typecheck-cache.ts'
 
 /**
  * Steps one build invocation runs: every artifact and check, only artifacts, only aggregate checks,
@@ -286,7 +287,12 @@ async function main(): Promise<number> {
   })
   if (scope === 'check' || scope === 'typecheck') {
     const gates = buildGates(root, scope, compiler, {}, serial)
-    return runAggregate(name, gates, workers(gates))
+    const exitCode = await runAggregate(name, gates, workers(gates))
+    if (exitCode === 0 && scope === 'typecheck' && !crossCheck) {
+      const fingerprint = typecheckFingerprint(root)
+      if (fingerprint !== undefined) recordTypecheckPass(root, fingerprint)
+    }
+    return exitCode
   }
 
   const repositoryEnvironment = repositoryClientBuildEnvironment(root, process.env)
