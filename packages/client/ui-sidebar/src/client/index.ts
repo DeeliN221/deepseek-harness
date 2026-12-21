@@ -10,8 +10,15 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 // Type-only: pulls the Session root standard-props merge.
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+// Type-only: pulls the settings slot declarations for the Pages section.
+import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SidebarPanelMetadata, SidebarRootInjected, SidebarSectionInjected } from './contract/slots.ts'
 import { createPanelPins } from './panel-pins.ts'
+import { SETTINGS_PANEL_IDS } from './panel-order.ts'
+import {
+  SettingsPagesIcon, SettingsPagesSection, SETTINGS_PAGES_SECTION_ID,
+  type SettingsPagesInjected,
+} from './SettingsPagesSection.tsx'
 import { HeaderLeadingControls } from './HeaderLeadingControls.tsx'
 // Plain (non-module) stylesheet: stable `.dshsn-*` hooks for the logo-row tools,
 // the settings gear seat and the 工作区 / Bot Team tabs.
@@ -56,6 +63,7 @@ export const inject = ['slots', 'layout', 'uiWorkspace', 'locale', 'shortcuts']
 export function apply(ctx: ClientContext): void {
   const workspaceNavigation = ctx.get('uiWorkspace') as unknown as WorkspaceNavigation
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-sidebar: dictionaries')
+  const t = ctx.locale.bind(NS)
   const panels = createSnapshotStore<readonly SidebarPanelMetadata[]>([])
   const syncPanels = (): void => {
     const next = ctx.slots.entriesOfSlot('sidebar.panellist').map(({ options }) => {
@@ -70,7 +78,46 @@ export function apply(ctx: ClientContext): void {
     })) return
     panels.set(next)
   }
-  ctx.effect(() => ctx.slots.subscribe('sidebar.panellist', syncPanels), 'ui-sidebar: panel entries')
+  const settingsPagesInjected = (): SettingsPagesInjected => ({
+    selectPanel: (id) => { ctx.layout.selectPanel(id) },
+    hooks: { panels },
+  })
+  // The Settings dialog lists the panels moved out of the sidebar header; the
+  // section exists only while at least one of those panels is registered.
+  let disposePagesSection: (() => void) | undefined
+  const syncPagesSection = (): void => {
+    const hasPages = panels.getSnapshot().some(panel => SETTINGS_PANEL_IDS.includes(panel.id))
+    if (hasPages) {
+      if (disposePagesSection !== undefined) return
+      disposePagesSection = ctx.slots.inject('settings.section', function* () {
+        yield ctx.slots.register({
+          name: 'settings.section',
+          id: SETTINGS_PAGES_SECTION_ID,
+          order: 30,
+          label: () => t('pages.nav'),
+          locale: NS,
+          inject: settingsPagesInjected,
+        }, SettingsPagesSection)
+        yield ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: SETTINGS_PAGES_SECTION_ID,
+          order: 30,
+        }, SettingsPagesIcon))
+      })
+    } else if (disposePagesSection !== undefined) {
+      disposePagesSection()
+      disposePagesSection = undefined
+    }
+  }
+  ctx.effect(() => () => {
+    disposePagesSection?.()
+    disposePagesSection = undefined
+  }, 'ui-sidebar: settings pages')
+  const syncSidebarPanels = (): void => {
+    syncPanels()
+    syncPagesSection()
+  }
+  ctx.effect(() => ctx.slots.subscribe('sidebar.panellist', syncSidebarPanels), 'ui-sidebar: panel entries')
   ctx.effect(() => ctx.locale.subscribe(syncPanels), 'ui-sidebar: panel labels')
   const panelPins = createPanelPins()
   // 常驻工具行的设置/成就入口只在对应槽真有注册者时出现：快照直接由槽的
@@ -140,5 +187,5 @@ export function apply(ctx: ClientContext): void {
     locale: NS,
     inject: injectProps,
   }, HeaderLeadingControls))
-  syncPanels()
+  syncSidebarPanels()
 }

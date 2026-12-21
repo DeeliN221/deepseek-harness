@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 /**
- * The sidebar's logo row draws the settings gear in the brand seat, the
- * resident entry (上下文洞察) in front of the Plugins launcher, and the
- * remaining tool strip behind it. This suite covers dynamic membership,
- * selection, locale refresh, disposal, analytics, the row's DOM order and its
- * arrow-key walk through the production slot renderer.
+ * The sidebar's logo row draws the settings gear in the brand seat and the
+ * remaining tool strip; 上下文洞察 and 收藏夹 open from the Settings dialog
+ * instead. This suite covers dynamic membership, selection, locale refresh,
+ * disposal, analytics, the row's DOM order and its arrow-key walk through the
+ * production slot renderer.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -31,8 +31,10 @@ const TASK_CENTER = 'dsh-task-center' as MainPanelId
 /** Second strip member, registered later by these specs. */
 const TASK_BOARD = 'task-board' as MainPanelId
 const PLUGINS = 'plugins' as MainPanelId
-/** Resident entry in front of the Plugins launcher (上下文洞察). */
+/** 上下文洞察 entry moved from the logo row to the Settings dialog. */
 const CONTEXT = 'dsh-context' as MainPanelId
+/** 收藏夹 entry moved from the logo row to the Settings dialog. */
+const FAVORITES = 'favorites' as MainPanelId
 const runtimes = new Set<SlotTestRuntime>()
 // jsdom has no scrollIntoView; the row reveals a focused launcher with it.
 const scrollIntoView = vi.fn()
@@ -172,13 +174,6 @@ function strip(view: ReturnType<SlotTestRuntime['renderRoot']>) {
   const nav = view.container.querySelector<HTMLElement>('nav.dshsn-tools')
   if (nav === null) throw new Error('tools nav not rendered')
   return nav
-}
-
-/** The resident group in front of the Plugins launcher (上下文洞察). */
-function lead(view: ReturnType<SlotTestRuntime['renderRoot']>) {
-  const group = view.container.querySelector<HTMLElement>('.dshsn-lead')
-  if (group === null) throw new Error('lead group not rendered')
-  return group
 }
 
 /** The single top row that carries every logo-row launcher. */
@@ -367,27 +362,23 @@ describe('sidebar fixed tool strip', () => {
 
 describe('sidebar logo row layout', () => {
   it.each([false, true])(
-    'orders 设置 → 上下文洞察 → 工具行 in the logo row (collapsed=%s)',
+    'keeps the context and favorites pages out of the logo row (collapsed=%s)',
     async (collapsed) => {
       const { runtime, locale, view } = await bench(collapsed)
       await mountStrip(runtime, locale)
       await mountPanel(runtime, { id: CONTEXT, heading: 'Context content', label: 'Context insight', order: 30 })
+      await mountPanel(runtime, { id: FAVORITES, heading: 'Favorites content', label: 'Favorites', order: 25 })
       await mountPanel(runtime, { id: PLUGINS, heading: 'Plugins content', label: 'Plugins' })
       await mountSeats(runtime)
 
-      // 2026-12-01 user requirement: the settings gear replaces the brand icon
-      // at the head of the wide row; the rail has no brand seat, so the gear
-      // stays at the strip's end there. The Plugins page keeps no launcher: the
-      // settings entry opens it (2026-12-05).
+      // 2026-12-21 user requirement: the header keeps only the settings gear and
+      // the collapse toggle; 上下文洞察 and 收藏夹 live in Settings.
       expect(launcherOrder(view)).toEqual(collapsed
-        ? [CONTEXT, TASK_BOARD, TASK_CENTER, 'settings']
-        : ['settings', CONTEXT, TASK_BOARD, TASK_CENTER])
-      // The resident group is exactly the context entry.
-      expect(within(lead(view)).getAllByRole('button').map(button => button.getAttribute('aria-label')))
-        .toEqual(['Context insight'])
-      // …and it does not join the scrollable strip behind it.
-      expect([...strip(view).querySelectorAll('[data-dshsn-panel]')].map(node => node.getAttribute('data-dshsn-panel')))
-        .toEqual([TASK_BOARD, TASK_CENTER])
+        ? [TASK_BOARD, TASK_CENTER, 'settings']
+        : ['settings', TASK_BOARD, TASK_CENTER])
+      expect(view.container.querySelector('.dshsn-lead')).toBeNull()
+      expect(within(logoRow(view)).queryByRole('button', { name: 'Context insight' })).toBeNull()
+      expect(within(logoRow(view)).queryByRole('button', { name: 'Favorites' })).toBeNull()
       // The Plugins page is registered but never gets a logo-row launcher.
       expect(within(logoRow(view)).queryByRole('button', { name: 'Plugins' })).toBeNull()
     },
@@ -397,6 +388,7 @@ describe('sidebar logo row layout', () => {
     const { runtime, view } = await bench()
     await mountPanel(runtime, { id: CONTEXT, heading: 'Context content', label: 'Context insight' })
     const before = launcherOrder(view)
+    expect(before).toEqual([])
 
     // The achievements proxy is gone: a footer action stays in its parked seat
     // and never claims a launcher of its own in the logo row.
@@ -405,8 +397,7 @@ describe('sidebar logo row layout', () => {
       expect(view.container.querySelector('[data-slot="sidebar.footer.action"]')).not.toBeNull()
     })
     expect(launcherOrder(view)).toEqual(before)
-    expect(within(lead(view)).getAllByRole('button').map(button => button.getAttribute('aria-label')))
-      .toEqual(['Context insight'])
+    expect(view.container.querySelector('.dshsn-lead')).toBeNull()
 
     await footer.dispose()
     await waitFor(() => {
@@ -415,30 +406,22 @@ describe('sidebar logo row layout', () => {
     expect(launcherOrder(view)).toEqual(before)
   })
 
-  it('walks the whole row with the arrow keys, across the lead group and the strip', async () => {
+  it('walks the strip with the arrow keys', async () => {
     const { runtime, locale, view } = await bench()
     await mountStrip(runtime, locale)
-    await mountPanel(runtime, { id: CONTEXT, heading: 'Context content', label: 'Context insight', order: 30 })
 
-    const context = within(lead(view)).getByRole('button', { name: 'Context insight' })
     const board = within(strip(view)).getByRole('button', { name: 'Task board' })
     const centre = within(strip(view)).getByRole('button', { name: 'Alpha panel' })
 
-    context.focus()
-    fireEvent.keyDown(context, { key: 'ArrowRight' })
-    expect(document.activeElement).toBe(board)
-    // The Plugins launcher is not a global-panel row, so the walk skips it.
+    board.focus()
     fireEvent.keyDown(board, { key: 'ArrowRight' })
     expect(document.activeElement).toBe(centre)
-    // The end of the row keeps focus where it is.
     fireEvent.keyDown(centre, { key: 'ArrowRight' })
     expect(document.activeElement).toBe(centre)
     fireEvent.keyDown(centre, { key: 'ArrowLeft' })
     expect(document.activeElement).toBe(board)
     fireEvent.keyDown(board, { key: 'ArrowLeft' })
-    expect(document.activeElement).toBe(context)
-    fireEvent.keyDown(context, { key: 'ArrowLeft' })
-    expect(document.activeElement).toBe(context)
+    expect(document.activeElement).toBe(board)
     // A focused launcher reveals itself in the row's scroller.
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
   })
@@ -490,11 +473,12 @@ describe('sidebar view tabs', () => {
     await mountTeam(runtime)
     await view.findByRole('tab', { name: 'Agents' })
 
-    // The resident context entry sits in the lead group; the strip keeps the
-    // two tool panels, and the Bot Team panel is never a tool row.
+    // The strip keeps the two tool panels, and the Bot Team panel is never a
+    // tool row. 上下文洞察 now opens from Settings instead of the header.
     expect([...strip(view).querySelectorAll('[data-dshsn-panel]')].map(node => node.getAttribute('data-dshsn-panel')))
       .toEqual([TASK_BOARD, TASK_CENTER])
-    expect(within(lead(view)).getByRole('button', { name: 'Context' })).toBeTruthy()
+    expect(view.container.querySelector('.dshsn-lead')).toBeNull()
+    expect(view.queryByRole('button', { name: 'Context' })).toBeNull()
 
     const tabs = view.getAllByRole('tab')
     expect(tabs.map(tab => tab.textContent)).toEqual(['Workspace', 'Agents'])
@@ -560,13 +544,13 @@ describe('sidebar entry click analytics', () => {
     await mountStrip(runtime, locale)
     await mountPanel(runtime, { id: CONTEXT, heading: 'Context content', label: 'Context insight', order: 30 })
     await mountPanel(runtime, { id: PLUGINS, heading: 'Plugins content', label: 'Plugins' })
-    for (const name of ['Context insight', 'Alpha panel', 'Task board']) {
+    for (const name of ['Alpha panel', 'Task board']) {
       fireEvent.click(await view.findByRole('button', { name }))
     }
     // Panel launchers report nothing; the removed Plugins launcher was the only
     // sidebar entry that did.
     expect(track).not.toHaveBeenCalled()
-    expect(layout.selectPanel.mock.calls).toEqual([[CONTEXT], [TASK_CENTER], [TASK_BOARD]])
+    expect(layout.selectPanel.mock.calls).toEqual([[TASK_CENTER], [TASK_BOARD]])
   })
 })
 

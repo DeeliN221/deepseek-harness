@@ -1,30 +1,32 @@
 /**
- * Which global panels the logo row carries, and on which side of the Plugins
- * launcher each one sits.
+ * Where each global panel is reachable from.
  *
- * The logo row draws, left to right: the lead entries, the Plugins launcher,
- * then the scrollable strip (`nav.dshsn-tools`) and the collapse toggle. The
- * lead group is the resident, never-scrolling half; the strip is the half that
- * gives way first when the column narrows, so only the high-frequency entries
- * belong in front of the Plugins launcher (2026-11-30 user requirement: 成就
- * and 上下文洞察 both go to the left of the Plugins tab).
+ * The logo row draws the brand/settings seat, the optional resident entries
+ * (`nav.dshsn-tools` strip) and the collapse toggle. Panels in
+ * SETTINGS_PANEL_IDS are not drawn in the sidebar at all: they are listed in
+ * the Settings dialog's Pages section instead, so the header stays down to the
+ * settings gear and the collapse toggle.
  */
 
 /**
- * Panels rendered as resident buttons in the logo row, ahead of the Plugins
- * launcher. 上下文洞察 is the "look at this session's context" entry and stays
- * in reach even when the strip behind the Plugins launcher has to scroll.
+ * Panels rendered as resident buttons in the logo row, ahead of the scrollable
+ * strip. Empty: no panel launcher stays in the header.
  */
-export const LEAD_PANEL_IDS: readonly string[] = ['dsh-context']
+export const LEAD_PANEL_IDS: readonly string[] = []
 
 /**
- * Panels rendered in the scrollable strip after the Plugins launcher, in the
- * order the registry reports them. `favorites` is the `dsh-favorites`
- * plugin's panel (kept replies plus the style profile injected into new
- * conversations). Achievements is NOT here: it is not a panel but a parked
- * footer action, so the shell draws it from the seat.
+ * Panels rendered in the scrollable strip in the order the registry reports
+ * them.
  */
-export const REST_PANEL_IDS: readonly string[] = ['dsh-task-center', 'task-board', 'favorites']
+export const REST_PANEL_IDS: readonly string[] = ['dsh-task-center', 'task-board']
+
+/**
+ * Panels reachable from the Settings dialog's Pages section instead of the
+ * sidebar header: 上下文洞察 and the 收藏夹 page. The Settings section renders
+ * them with their registered icons and labels, and opens the matching main
+ * panel.
+ */
+export const SETTINGS_PANEL_IDS: readonly string[] = ['dsh-context', 'favorites']
 
 /** One registered sidebar panel; the shell only needs its identity. */
 export interface ToolPanelEntry {
@@ -35,9 +37,9 @@ export interface ToolPanelEntry {
 /**
  * Split the registered panels into the lead group and the strip.
  * @param panels - registered panels, in the registry's row order.
- * @returns the lead entries (ahead of the Plugins launcher) and the strip
- * entries (behind it), both keeping the registry order; every other panel is
- * dropped so the logo row never renders a launcher the shell has no seat for.
+ * @returns the lead entries and the strip entries, both keeping the registry
+ * order; every other panel is dropped so the logo row never renders a launcher
+ * the shell has no seat for.
  */
 export function splitToolPanels<T extends ToolPanelEntry>(
   panels: readonly T[],
