@@ -3110,10 +3110,10 @@ describe('Workspace tree grouping', () => {
 
 describe('spawned task conversations', () => {
   const runs = ['run-1', 'run-2', 'run-3', 'run-4']
-  /** A group holding one source conversation and the run it spawned. */
-  function mountSpawned(main?: SessionId) {
+  /** A group holding one source conversation and the runs it spawned. */
+  function mountSpawned(main?: SessionId, groupBy: 'workspace' | 'flat' = 'workspace') {
     const preferences = createWorkspaceViewStore().create()
-    preferences.actions.setGroupBy('workspace')
+    preferences.actions.setGroupBy(groupBy)
     preferences.actions.setGroupExpanded('alpha', true)
     return mount({
       useSessions: hook(sessionState([
@@ -3124,12 +3124,22 @@ describe('spawned task conversations', () => {
     })
   }
 
-  it.each([undefined, sid('run-1')])('omits runs and disclosure with main %s', (main) => {
+  it.each([undefined, sid('run-1')])('lists runs in the Workspace group with main %s', (main) => {
     const b = mountSpawned(main)
-    expect(screen.getByText('source')).toBeTruthy()
-    expect(screen.queryByText(/^run-/)).toBeNull()
-    expect(screen.queryByRole('button', { name: /展开子会话|收起子会话/ })).toBeNull()
-    expect(screen.queryByTitle('4 个子会话')).toBeNull()
+    for (const id of ['source', ...runs]) expect(screen.getByText(id)).toBeTruthy()
+    const selected = (name: string) => screen.getByText(name).closest('[role="treeitem"]')?.getAttribute('aria-selected')
+    expect(selected('source')).toBe('false')
+    expect(selected('run-1')).toBe(main === undefined ? 'false' : 'true')
+    b.view.unmount()
+  })
+
+  it('lists runs in the flat list and search results', () => {
+    const b = mountSpawned(undefined, 'flat')
+    for (const id of ['source', ...runs]) expect(screen.getByText(id)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+    fireEvent.change(screen.getByPlaceholderText('搜索会话名称'), { target: { value: 'run-3' } })
+    const tree = screen.getByRole('tree', { name: '搜索结果' })
+    expect(within(tree).getByText('run-3')).toBeTruthy()
     b.view.unmount()
   })
 })

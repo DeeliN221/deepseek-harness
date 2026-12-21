@@ -1103,20 +1103,28 @@ describe('spawned task conversations', () => {
     ...summary(id, updatedAt), origin: 'task', parentId: sid(parentId),
   })
 
-  it('omits spawned runs from groups and flat lists while retaining standalone tasks', () => {
+  it('lists spawned runs in their Workspace group, flat list, members and search', () => {
     const sessions = list(summary('source', 4), spawned('run', 'source'), spawned('missing', 'absent'),
-      { ...summary('standalone', 2), origin: 'task' })
-    const groups = deriveGroups(sessions, [workspace('ws', ['source', 'standalone']), workspace('other', ['run', 'missing'])],
-      rowState({ pinned: ['run'] }), noAttention, view(['ws', 'other']))
-    expect(groups.map(group => group.sessionCount)).toEqual([2, 0])
-    expect(groups.flatMap(group => group.sessions.map(node => node.id))).toEqual(['source', 'standalone'])
-    expect(sessionMemberIds(sessions)).toEqual(['source', 'standalone'])
-    expect(visibleSessionIds(sessions, archived('run'), 'only')).toEqual([])
-    expect(searchResults(sessions, [], 'run', noArchive, 'show', noAttention, { items: [], hasMore: false }, 10).items).toEqual([])
+      spawned('loose', 'source', 0), { ...summary('standalone', 2), origin: 'task' })
+    const workspaces = [workspace('ws', ['source', 'standalone']), workspace('other', ['run', 'missing'])]
+    const groups = deriveGroups(sessions, workspaces, rowState({ pinned: ['run'] }), noAttention, view(['ws', 'other', UNGROUPED_KEY]))
+    expect(groups.map(group => group.key)).toEqual(['ws', 'other', UNGROUPED_KEY])
+    expect(groups.map(group => group.sessionCount)).toEqual([2, 2, 1])
+    expect(groups.flatMap(group => group.sessions.map(node => node.id)))
+      .toEqual(['source', 'standalone', 'run', 'missing', 'loose'])
+    expect(deriveFlat(sessions, sessions.ids, rowState({ pinned: ['run'] }), noAttention).map(row => row.id))
+      .toEqual(['run', 'source', 'missing', 'loose', 'standalone'])
+    expect(sessionMemberIds(sessions)).toEqual(['source', 'run', 'missing', 'loose', 'standalone'])
+    expect(visibleSessionIds(sessions, archived('run'), 'only')).toEqual(['run'])
+    expect(searchResults(sessions, workspaces, 'run', noArchive, 'show', noAttention, { items: [], hasMore: false }, 10).items
+      .map(item => item.id)).toEqual(['run'])
+    expect(searchResults(sessions, workspaces, 'missing', noArchive, 'show', noAttention, { items: [], hasMore: false }, 10).items
+      .map(item => item.id)).toEqual(['missing'])
   })
 
-  it('selects the source when a nested run opens from the board', () => {
+  it('selects a spawned run itself when it opens', () => {
     const sessions = withMain(list(summary('source', 2), spawned('run', 'source'), spawned('nested', 'run')), sid('nested'))
-    expect(currentRowSessionId(sessions)).toBe('source')
+    expect(currentRowSessionId(sessions)).toBe('nested')
+    expect(currentRowSessionId(withMain(list(summary('source', 2), spawned('run', 'source')), sid('run')))).toBe('run')
   })
 })

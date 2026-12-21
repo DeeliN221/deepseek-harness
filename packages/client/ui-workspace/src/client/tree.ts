@@ -39,12 +39,13 @@ type SessionStatuses = SessionStatusSnapshot
 
 function hiddenFromSidebar(session: SessionSummary): boolean {
   return session.origin === 'subagent' || session.origin === 'side'
-    || (session.origin === 'task' && session.parentId !== undefined)
 }
 /**
  * Resolve the browser row that represents the main view's Session.
  * @param list - sessions list snapshot; `mainView` retention marks the viewed Session.
- * @returns the nearest ordinary ancestor, stopping at missing parents or cycles.
+ * @returns the viewed Session, or for a subagent or side Session its nearest
+ *   ancestor of neither origin; missing parents and cycles stop at the last
+ *   Session reached.
  */
 export function currentRowSessionId(list: SessionListState): SessionId | undefined {
   let session = Object.values(list.byId).find(row => (row.retainedBy.mainView ?? 0) > 0)
@@ -299,9 +300,9 @@ export function pinCurrentBlank(
 export type ArchivedFilter = 'default' | 'show' | 'only'
 
 /**
- * Ordinary sessions are visible; blank placeholders require selection, while
- * an explicit model-switch segment remains visible until archived. Hidden
- * rows keep their ordering slots.
+ * Ordinary sessions, including spawned task conversations, are visible; blank
+ * placeholders require selection, while an explicit model-switch segment
+ * remains visible until archived. Hidden rows keep their ordering slots.
  */
 function sessionVisible(
   session: SessionSummary,
