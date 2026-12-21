@@ -925,3 +925,108 @@ describe('goal tool state transitions', () => {
     expect(blocked.additionalContexts).toBeUndefined()
   })
 })
+
+
+describe('goal tool night mode', () => {
+  it('declares night limits on create_goal and reports them through get_goal', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_700_000_000_000)
+    try {
+      const { ctx, root } = await harness()
+      openTurn(root, { kind: 'user' }, 'run overnight')
+      const deadline = new Date(1_700_000_000_000 + 3_600_000).toISOString()
+      const result = await execute(ctx, 'create_goal', {
+        objective: 'night run',
+        max_goal_rounds: 4,
+        night_deadline_at: deadline,
+        night_wrap_up_reserve_minutes: 10,
+        night_max_tokens: 500,
+      }, root.agent)
+      const goal = resultGoal(result)
+      expect(goal).toMatchObject({
+        objective: 'night run', maxGoalRounds: 4,
+        night: {
+          deadlineAt: 1_700_003_600_000,
+          wrapUpReserveMs: 600_000,
+          maxTokens: 500,
+          tokensUsed: 0,
+          skips: [],
+        },
+      })
+      const read = resultGoal(await execute(ctx, 'get_goal', {}, root.agent))
+      expect(read['night']).toMatchObject({ deadlineAt: 1_700_003_600_000, tokensUsed: 0 })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('rejects incomplete or malformed night arguments', async () => {
+    const { ctx, root } = await harness()
+    openTurn(root, { kind: 'user' })
+    const missingReserve = await execute(ctx, 'create_goal', {
+      objective: 'night', night_deadline_at: new Date(Date.now() + 60_000).toISOString(),
+    }, root.agent)
+    expect(missingReserve.error?.info?.code).toBe('GOAL_TOOL_INVALID_NIGHT')
+    const badDeadline = await execute(ctx, 'create_goal', {
+      objective: 'night', night_deadline_at: 'tomorrow', night_wrap_up_reserve_minutes: 5,
+    }, root.agent)
+    expect(badDeadline.error?.info?.code).toBe('GOAL_TOOL_INVALID_NIGHT')
+    expect(ctx.goals.get(root.agent)).toBeUndefined()
+  })
+
+  it('declares night mode through update_goal night and records a handoff during the night round', async () => {
+    const { ctx, root } = await harness()
+    const humanTurn = openTurn(root, { kind: 'user' }, 'run overnight')
+    const created = resultGoal(await execute(ctx, 'create_goal', { objective: 'night update' }, root.agent))
+    const deadline = new Date(Date.now() + 3_600_000).toISOString()
+    const declared = resultGoal(await execute(ctx, 'update_goal', {
+      goal_id: created['id'], revision: created['revision'], action: 'night',
+      night_deadline_at: deadline, night_wrap_up_reserve_minutes: 5,
+    }, root.agent))
+    expect(declared['night']).toMatchObject({ wrapUpReserveMs: 300_000, tokensUsed: 0 })
+    const night = declared['night'] as Record<string, unknown>
+    const nightId = night['nightId']
+    expect(typeof nightId).toBe('string')
+    closeTurn(root, humanTurn)
+
+    openTurn(root, {
+      kind: 'goal',
+      goalId: brandString<GoalId>(created['id'] as string),
+      revision: declared['revision'] as number,
+      round: 1,
+    })
+    const handedOff = resultGoal(await execute(ctx, 'update_goal', {
+      goal_id: created['id'], revision: declared['revision'], action: 'handoff',
+      completed: ['part A'], unfinished: ['part B'], risks: ['slow build'],
+    }, root.agent))
+    expect(handedOff).toMatchObject({ phase: 'paused' })
+    expect(handedOff['night']).toMatchObject({
+      handoff: {
+        completed: ['part A'],
+        unfinished: ['part B'],
+        risks: ['slow build'],
+        reason: 'handoff',
+      },
+    })
+  })
+
+  it('rejects model declaration of night mode without direct human authority', async () => {
+    const { ctx, root } = await harness()
+    openTurn(root, { kind: 'user' }, 'run overnight')
+    const created = resultGoal(await execute(ctx, 'create_goal', { objective: 'night authority' }, root.agent))
+    const humanTurn = 1
+    closeTurn(root, humanTurn)
+    openTurn(root, {
+      kind: 'goal',
+      goalId: brandString<GoalId>(created['id'] as string),
+      revision: created['revision'] as number,
+      round: 1,
+    })
+    const result = await execute(ctx, 'update_goal', {
+      goal_id: created['id'], revision: created['revision'], action: 'night',
+      night_deadline_at: new Date(Date.now() + 3_600_000).toISOString(),
+      night_wrap_up_reserve_minutes: 5,
+    }, root.agent)
+    expect(result.error?.info?.code).toBe('GOAL_TOOL_AUTHORITY_REQUIRED')
+  })
+})

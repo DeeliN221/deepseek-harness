@@ -1832,7 +1832,7 @@ The package also serves the six `terminal_*` tools from Web sidebar terminals. `
 
 ### `create_goal`
 
-Create a persisted goal that keeps this session working across automatic continuation rounds. Use it when the direct human request is a long-running objective, even if the user did not say "goal"; not for single-turn work.
+Create a persisted goal that keeps this session working across automatic continuation rounds. Use it when the direct human request is a long-running objective, even if the user did not say "goal"; not for single-turn work. Night-mode fields are available only when the direct human explicitly asks for a night or unattended run.
 
 ```json
 {
@@ -1845,6 +1845,18 @@ Create a persisted goal that keeps this session working across automatic continu
     "max_goal_rounds": {
       "type": "number",
       "description": "Optional positive safe-integer limit on automatic continuation rounds."
+    },
+    "night_deadline_at": {
+      "type": "string",
+      "description": "Optional ISO-8601 timestamp with a timezone offset or Z when the night run must stop. Requires night_wrap_up_reserve_minutes."
+    },
+    "night_wrap_up_reserve_minutes": {
+      "type": "number",
+      "description": "Minutes before night_deadline_at reserved for wrap-up instead of new work; required with night_deadline_at."
+    },
+    "night_max_tokens": {
+      "type": "number",
+      "description": "Optional positive cumulative token budget for the night run; the round budget is max_goal_rounds."
     }
   },
   "required": [
@@ -1886,13 +1898,15 @@ Update the current goal.
     },
     "action": {
       "type": "string",
-      "description": "edit, pause, and resume require a direct top-level human request. complete and blocked are also allowed during an automatic continuation of this goal; blocked is rejected before the configured minimum round count.",
+      "description": "edit, pause, resume, and night require a direct top-level human request. complete and blocked are also allowed during an automatic continuation of this goal; blocked is rejected before the configured minimum round count. handoff is allowed during the current goal round of an open night run and records the morning handoff before pausing the goal.",
       "enum": [
         "edit",
         "pause",
         "resume",
         "complete",
-        "blocked"
+        "blocked",
+        "night",
+        "handoff"
       ]
     },
     "objective": {
@@ -1906,6 +1920,39 @@ Update the current goal.
     "blocked_reason": {
       "type": "string",
       "description": "Required only with action blocked: the concrete condition that persisted across rounds and blocks progress."
+    },
+    "night_deadline_at": {
+      "type": "string",
+      "description": "Valid with action night: ISO-8601 timestamp with a timezone offset or Z when the night run must stop."
+    },
+    "night_wrap_up_reserve_minutes": {
+      "type": "number",
+      "description": "Valid with action night: minutes before night_deadline_at reserved for wrap-up instead of new work."
+    },
+    "night_max_tokens": {
+      "type": "number",
+      "description": "Valid with action night: optional positive cumulative token budget for the run."
+    },
+    "completed": {
+      "type": "array",
+      "description": "Required with action handoff: concrete items completed before the night stop.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "unfinished": {
+      "type": "array",
+      "description": "Required with action handoff: concrete items still unfinished at the night stop.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "risks": {
+      "type": "array",
+      "description": "Required with action handoff: concrete risks or caveats for the next session.",
+      "items": {
+        "type": "string"
+      }
     }
   },
   "required": [

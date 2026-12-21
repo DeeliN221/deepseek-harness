@@ -58,6 +58,8 @@ kind: "package-reference"
 
 Round 只在整个 agent 进入 idle 时启动；加载了子 agent 服务时，还要等该 agent 仍在推进的后代全部结束后才启动；完成、暂停和阻塞会阻止续行；宿主发起的暂停还会中止正在运行的轮次，而模型在自己轮次内发起的暂停会正常结束。编辑只会通过修订栅栏使进行中的 Round 失效，驱动器会继续新修订。轮次因模型输出上限（max tokens）结束不属于人工停止：续行保持启用，下一轮照常开始；只有连续三次截断才会以稳定代码 `max-tokens` 阻塞该 goal。驱动器也会在以下情况自行停止：持久性写入失败、agent 被取消、插件卸载，或 Round 上限耗尽——上限耗尽时它会以稳定代码 `round-limit` 记录一个 blocker。取消绝不会自动重启 Round：Round 已在进行的 goal 会在下一次 idle 时被暂停；与 goal 尝试无关的取消只会停用续行。Agent 被处置（例如进程正常关停，或重载拥有该 Agent 的插件）时，Round 以 `disposed` 原因中止，此时只停用续行，goal 保持 active，与插件卸载时一致；用户、父 Agent 与 hook 发起的取消仍会暂停它。agent 进入 idle 时仍在排队的 Round 提示会从收件箱移除，后续人类输入不会排在它后面等待；被取消的轮次属于其他工作时，续行会被停用而不是暂停。
 
+声明夜间模式的 goal 还会在 `deadlineAt`、轮次预算（`maxGoalRounds`）或可选 token 预算到达时停止。截止时间之前，驱动器会预留 `wrapUpReserveMs` 作为收尾时间：在该窗口内开始的 Round 会携带收尾指令，要求模型用 `update_goal action handoff` 提交晨间交接；没有提交时，宿主会写入回退交接。停止夜间运行会记录固定格式的晨间交接并暂停 goal。夜间运行打开期间，审批请求会被拒绝，用户问题会收到跳过答复；两者都会记录为持久的 `goal/night` 跳过记录。截止时间与预算由定时器强制执行，即使轮次正在运行也不例外，因此夜间停止提交时会取消运行中的轮次。
+
 轮末自检会在以下情况停止：模型声明 `done` 或 `blocked`、人类消息开启新请求、会话属于被委派的子 agent、agent 上存在 goal，或该请求的 `turnGuardMaxRounds` 已耗尽；用户取消会抑制下一次自检。自检轮在模型声明 `done` 处立即结束（这条工具结果直接收尾该轮），因此需要用户看到的说明必须与 `turn_status` 写在同一条消息里；`continue` 与 `blocked` 仍会占用模型的下一次输出（阻断必须给出原因）。被宿主处置结束的轮次也不排入自检问题——关闭进程，或重载拥有该 Agent 的插件，都属于这种情况：下一个宿主会通过自己的重启恢复继续这个请求，此处排入的问题会作为同一次中断的第二个续行消息送达。自检的轮次不会消耗 goal 的额度。
 
 确定性失败会在每次尝试时原样重复：工作目录不存在、非法或不可达（`WORKING_DIRECTORY_INVALID`、`WORKING_DIRECTORY_NOT_FOUND`、`WORKING_DIRECTORY_UNAVAILABLE`）、凭据不可用（`AUTH`、`ACCOUNT_SIGN_IN_REQUIRED`、`ACCOUNT_TOKEN_INVALID`、`INVALID_CREDENTIAL`、`MISSING_CREDENTIAL`、`NO_CREDENTIAL_STORE`），以及被提供方判定为请求本身非法的 `INVALID_REQUEST`、`UNSUPPORTED_OPTION`、`UNSUPPORTED_SCHEMA`。对这些错误，驱动器只放行 1 轮自动自检（提示词标为 `第 1/1 轮`）而不是整个额度，既保留模型唯一一次可行动的机会，也不再让会话反复上报同一个错误。新的用户消息会恢复完整额度。
@@ -66,7 +68,7 @@ Round 只在整个 agent 进入 idle 时启动；加载了子 agent 服务时，
 
 ### resume、fork 或卸载之后
 
-把驱动器挂载到现有 agent 上绝不会启用任何 goal 的续行；会话 resume 或 fork 后，active 的 goal 会保持停用续行，直到用户明确授权 resume——驱动器绝不会自行复活工作。卸载插件会取消进行中的 Round，并确保不再启动后续 Round。
+把驱动器挂载到现有 agent 上绝不会启用任何 goal 的续行；会话 resume 或 fork 后，active 的 goal 会保持停用续行，直到用户明确授权 resume——驱动器绝不会自行复活工作。卸载插件会取消进行中的 Round，并确保不再启动后续 Round。会话开始边界、重启或驱动器重载会改为核对打开的夜间 goal：已记录交接但尚未提交暂停的 goal 会被暂停，已过期或超出预算的运行会写入交接并暂停，仍然有效的运行会通过 `resume()` 重新启用——这会推进 revision 并拒绝重启前的任务回写。夜间交接完成后再由人类 resume 会结束夜间模式；新的声明会分配新的运行 id。
 
 -----
 
@@ -117,7 +119,7 @@ Round 只在整个 agent 进入 idle 时启动；加载了子 agent 服务时，
 
 #### 模型看到的内容
 
-每个已准入 Round 都是一段保留的用户角色 `<goal_round>` 块，其中点明完整目标与正数 Round 编号。更早的用户消息、goal 状态快照、assistant 输出与工具记录仍保留在同一会话历史中。
+每个已准入 Round 都是一段保留的用户角色 `<goal_round>` 块，其中点明完整目标与正数 Round 编号。更早的用户消息、goal 状态快照、assistant 输出与工具记录仍保留在同一会话历史中。打开的夜间运行的 Round 还会点明截止时间与 token 状态；收尾窗口内的 Round 会追加收尾与交接指令。
 
 #### Token 影响
 
@@ -137,7 +139,7 @@ Round 只在整个 agent 进入 idle 时启动；加载了子 agent 服务时，
 - **没有独立评估器**——面向模型的 goal 策略会判断证据是否足以完成，以及 blocker 在语义上是否未变；评估器支持的认证仍保持暂缓。
 - **只在同一会话执行**——此包有意不 spawn 新 agent、不 fork 会话前缀，也不实现 Ralph 风格的独立尝试；该工作流属于单独的插件层。
 - **已接受队列的卸载竞态**——Cordis 插件卸载是异步的。已经被 agent inbox 接受的 goal 提示词可以在卸载开始前启动并消耗其 Round；teardown 随后会取消请求、停用 goal 的续行并等待完全停稳。不会再启动后续 Round。
-- **只有 Round 上限，不是资源预算**——token、货币、时间与提供方配额策略保持独立。对应的会话事件不会归属于 goal 消息，也不会映射为 goal 阻塞代码。
+- **夜间模式预算，不是通用资源策略**——普通 goal 只限制轮次；声明的夜间运行额外加入挂钟截止时间、收尾预留与可选 token 预算，到达后驱动器停止并写出晨间交接。货币、提供方配额与风险阈值仍不在 goal 领域内。
 - **异常情况不自动重试**——暂时性的提供方与持久化失败需要之后由用户授权 resume，而不会采用隐式重试策略。
 
 <a id="dev-note"></a>

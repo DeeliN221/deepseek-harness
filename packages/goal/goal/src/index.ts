@@ -25,25 +25,34 @@ import {
 import type { GoalFoldState } from './fold.ts'
 import {
   GOAL_CHANGE_VERSION,
+  GOAL_NIGHT_VERSION,
   GoalError,
 } from './runtime.ts'
 import type {
   CreateGoalRequest,
   CreateGoalResult,
   EditGoalRequest,
+  EndGoalNightRequest,
   GoalActivation,
   GoalBlockReason,
+  GoalNightHandoffInput,
+  GoalNightPolicy,
+  GoalNightState,
+  GoalNightView,
   GoalPhase,
   GoalProjection,
   GoalProjectionState,
   GoalRef,
   GoalSnapshot,
   GoalView,
+  NightRunId as NightRunIdType,
+  RecordGoalNightSkipRequest,
 } from './types.ts'
 import type {
   GoalChangeMeta,
   GoalChanged,
   GoalClearChangeMeta,
+  GoalNightChangeMeta,
   GoalOperation,
   GoalSnapshotChangeMeta,
 } from './domain.ts'
@@ -51,7 +60,8 @@ import type {
 export type * from './types.ts'
 export type * from './domain.ts'
 export { GOAL_CHANGE_VERSION, GoalError, GoalId } from './runtime.ts'
-export { decodeGoalChange, foldGoal, goalChangeRef } from './fold.ts'
+export { GOAL_NIGHT_VERSION, NightRunId } from './runtime.ts'
+export { decodeGoalChange, decodeGoalNightChange, foldGoal, goalChangeRef } from './fold.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -77,15 +87,66 @@ const goalProjectionSchema: ZodType<GoalProjection | null> = zod.union([
   zod.null(),
 ]) as ZodType<GoalProjection | null>
 
+/** Wire schema for one night-mode policy. */
+const nightPolicySchema = zod.object({
+  deadlineAt: zod.number().int().positive(),
+  wrapUpReserveMs: zod.number().int().positive(),
+  maxTokens: zod.number().int().positive().optional(),
+}).strict()
+
+/** Wire schema for one skipped night action. */
+const nightSkipSchema = zod.object({
+  at: zod.number().int().nonnegative(),
+  kind: zod.union([zod.literal('decision'), zod.literal('high-risk')]),
+  subject: zod.string().min(1),
+  reason: zod.string().min(1),
+}).strict()
+
+/** Wire schema for one durable morning handoff. */
+const nightHandoffSchema = zod.object({
+  completed: zod.array(zod.string().min(1)),
+  unfinished: zod.array(zod.string().min(1)),
+  risks: zod.array(zod.string().min(1)),
+  resumePosition: zod.string().min(1),
+  reason: zod.union([
+    zod.literal('deadline'),
+    zod.literal('round-limit'),
+    zod.literal('token-limit'),
+    zod.literal('handoff'),
+  ]),
+  roundsStarted: zod.number().int().nonnegative(),
+  tokensUsed: zod.number().int().nonnegative(),
+  at: zod.number().int().nonnegative(),
+  goalRevision: zod.number().int().positive(),
+}).strict()
+
+/** Wire schema for the current night-mode run state. */
+const nightStateSchema = zod.object({
+  nightId: zod.string().min(1),
+  goalId: zod.string().min(1),
+  policy: nightPolicySchema,
+  declaredAt: zod.number().int().nonnegative(),
+  skips: zod.array(nightSkipSchema),
+  tokensUsed: zod.number().int().nonnegative(),
+  handoff: nightHandoffSchema.optional(),
+  lastAt: zod.number().int().nonnegative(),
+}).strict()
+
 const goalProjectionStateSchema: ZodType<GoalProjectionState> = zod.object({
   current: goalProjectionSchema,
   seenGoalIds: zod.array(zod.string().min(1)).refine(
     ids => new Set(ids).size === ids.length,
     { message: 'seen goal ids must be unique' },
   ),
+  night: nightStateSchema.nullable(),
   failure: zod.string().min(1).nullable(),
 }).strict().superRefine((state, context) => {
-  if (state.current === null) return
+  if (state.current === null) {
+    if (state.night !== null) {
+      context.addIssue({ code: 'custom', message: 'night state requires a current goal' })
+    }
+    return
+  }
   if (!state.seenGoalIds.includes(state.current.goal.id)) {
     context.addIssue({ code: 'custom', message: 'current goal id must be retained among seen goal ids' })
   }
@@ -94,6 +155,19 @@ const goalProjectionStateSchema: ZodType<GoalProjectionState> = zod.object({
   }
   if (state.current.roundsStarted > state.current.goal.maxGoalRounds) {
     context.addIssue({ code: 'custom', message: 'current goal rounds cannot exceed its configured limit' })
+  }
+  if (state.night !== null) {
+    if (state.night.goalId !== state.current.goal.id) {
+      context.addIssue({ code: 'custom', message: 'night state must belong to the current goal' })
+    }
+    if (state.night.declaredAt < state.current.createdAt) {
+      context.addIssue({ code: 'custom', message: 'night state cannot precede the current goal creation' })
+    }
+    if (state.night.handoff !== undefined
+      && (state.night.handoff.roundsStarted > state.current.roundsStarted
+        || state.night.handoff.tokensUsed > state.night.tokensUsed)) {
+      context.addIssue({ code: 'custom', message: 'night handoff cannot exceed recorded progress' })
+    }
   }
 }) as unknown as ZodType<GoalProjectionState>
 
@@ -106,6 +180,7 @@ function goalFoldState(state: GoalProjectionState): GoalFoldState {
     updatedAt: state.current?.updatedAt,
     lastRef: undefined,
     seenGoalIds: new Set(state.seenGoalIds),
+    night: state.night ?? undefined,
   }
 }
 
@@ -127,6 +202,7 @@ function goalProjectionState(state: GoalFoldState): GoalProjectionState {
   return {
     current,
     seenGoalIds: [...state.seenGoalIds],
+    night: state.night ?? null,
     failure: null,
   }
 }
@@ -142,11 +218,15 @@ function goalProjectionState(state: GoalFoldState): GoalProjectionState {
  */
 export function applyGoalProjection(state: GoalProjectionState, event: SessionEvent): GoalProjectionState {
   if (state.failure !== null) return state
-  if (event.type !== 'goal/change'
-    && (event.type !== 'user/message' || event.data.source.kind !== 'goal')) return state
+  const goalRoundMessage = event.type === 'user/message' && event.data.source.kind === 'goal'
+  const trackedAssistant = event.type === 'assistant/message' && state.night !== null
+    && state.night.handoff === undefined && state.current?.goal.phase === 'active'
+  if (event.type !== 'goal/change' && event.type !== 'goal/night'
+    && !goalRoundMessage && !trackedAssistant) return state
   const folded = goalFoldState(state)
   try {
     applyGoalEvent(folded, event)
+    if (event.type === 'assistant/message' && folded.night === state.night) return state
     return goalProjectionState(folded)
   } catch (error: unknown) {
     /* v8 ignore next -- the strict goal fold throws Error instances. */
@@ -159,10 +239,10 @@ export function applyGoalProjection(state: GoalProjectionState, event: SessionEv
 export const goalProjectionDefinition = {
   key: 'goal',
   stateSchema: goalProjectionStateSchema,
-  init: (): GoalProjectionState => ({ current: null, seenGoalIds: [], failure: null }),
+  init: (): GoalProjectionState => ({ current: null, seenGoalIds: [], night: null, failure: null }),
   apply: applyGoalProjection,
   wire: { viewSchema: goalProjectionSchema, view: state => state.current },
-  stateVersion: 6,
+  stateVersion: 7,
 } satisfies ProjectionDefinition<'goal', GoalProjectionState>
 
 /** Deployment defaults for goal creation. */
@@ -233,6 +313,98 @@ function resolveBlockReason(reason: unknown): GoalBlockReason {
   return { code, message: message.trim() }
 }
 
+/** Validate and detach one night policy against the declaration instant. */
+function resolveNightPolicy(policy: GoalNightPolicy, now: number): GoalNightPolicy {
+  const allowed = new Set(['deadlineAt', 'wrapUpReserveMs', 'maxTokens'])
+  for (const key of Object.keys(policy)) {
+    if (!allowed.has(key)) throw new GoalError(`goal night policy has unknown field "${key}"`, 'GOAL_INVALID_NIGHT_POLICY')
+  }
+  const deadlineAt = policy.deadlineAt
+  const wrapUpReserveMs = policy.wrapUpReserveMs
+  const maxTokens = policy.maxTokens
+  if (typeof deadlineAt !== 'number' || !Number.isSafeInteger(deadlineAt) || deadlineAt <= now) {
+    throw new GoalError('goal night deadlineAt must be a future epoch-millisecond safe integer', 'GOAL_INVALID_NIGHT_POLICY')
+  }
+  if (typeof wrapUpReserveMs !== 'number' || !Number.isSafeInteger(wrapUpReserveMs) || wrapUpReserveMs < 1
+    || wrapUpReserveMs >= deadlineAt - now) {
+    throw new GoalError(
+      'goal night wrapUpReserveMs must be a positive safe integer shorter than the time remaining before deadlineAt',
+      'GOAL_INVALID_NIGHT_POLICY',
+    )
+  }
+  if (maxTokens !== undefined && (typeof maxTokens !== 'number' || !Number.isSafeInteger(maxTokens) || maxTokens < 1)) {
+    throw new GoalError('goal night maxTokens must be a positive safe integer when present', 'GOAL_INVALID_NIGHT_POLICY')
+  }
+  return {
+    deadlineAt,
+    wrapUpReserveMs,
+    ...maxTokens === undefined ? {} : { maxTokens },
+  }
+}
+
+/** Validate and detach one list of handoff items. */
+function resolveHandoffList(value: unknown, field: string): string[] {
+  if (!Array.isArray(value)) {
+    throw new GoalError(`goal night handoff ${field} must be an array of strings`, 'GOAL_INVALID_NIGHT_HANDOFF')
+  }
+  return value.map((item: unknown) => {
+    if (typeof item !== 'string' || item.trim().length === 0) {
+      throw new GoalError(`goal night handoff ${field} items must be non-empty strings`, 'GOAL_INVALID_NIGHT_HANDOFF')
+    }
+    return item.trim()
+  })
+}
+
+/** Validate and detach model-supplied handoff content. */
+function resolveHandoffInput(input: GoalNightHandoffInput): GoalNightHandoffInput {
+  return {
+    completed: resolveHandoffList(input.completed, 'completed'),
+    unfinished: resolveHandoffList(input.unfinished, 'unfinished'),
+    risks: resolveHandoffList(input.risks, 'risks'),
+  }
+}
+
+/** Validate one skipped-action record. */
+function resolveNightSkip(request: RecordGoalNightSkipRequest): { kind: 'decision' | 'high-risk'; subject: string; reason: string } {
+  if (typeof request.subject !== 'string' || request.subject.trim().length === 0
+    || typeof request.reason !== 'string' || request.reason.trim().length === 0) {
+    throw new GoalError('goal night skip requires a non-empty subject and reason', 'GOAL_INVALID_NIGHT_HANDOFF')
+  }
+  return { kind: request.kind, subject: request.subject.trim(), reason: request.reason.trim() }
+}
+
+/** Stable invalid-phase error for one night operation. */
+function nightPhaseError(current: GoalSnapshot, action: string): GoalError {
+  return new GoalError(
+    `cannot ${action} for goal "${current.id}" from phase "${current.phase}"; expected active`,
+    'GOAL_INVALID_TRANSITION',
+  )
+}
+
+/** Detach one durable night state for callers. */
+function nightView(night: GoalNightState): GoalNightView {
+  return {
+    nightId: night.nightId,
+    policy: { ...night.policy },
+    declaredAt: night.declaredAt,
+    skips: night.skips.map(skip => ({ ...skip })),
+    tokensUsed: night.tokensUsed,
+    ...night.handoff === undefined ? {} : {
+      handoff: {
+        completed: [...night.handoff.completed],
+        unfinished: [...night.handoff.unfinished],
+        risks: [...night.handoff.risks],
+        resumePosition: night.handoff.resumePosition,
+        reason: night.handoff.reason,
+        roundsStarted: night.handoff.roundsStarted,
+        tokensUsed: night.handoff.tokensUsed,
+        at: night.handoff.at,
+        goalRevision: night.handoff.goalRevision,
+      },
+    },
+  }
+}
+
 /** Goal service (`ctx.goals`) backed exclusively by the owning session log. */
 export class GoalService extends TypertRemoteService {
   static inject = ['agents', 'sessionProjections']
@@ -279,7 +451,7 @@ export class GoalService extends TypertRemoteService {
   @Remote('get')
   get(agent: Agent): GoalView | undefined {
     this.assertLive(agent)
-    return this.view(this.state(agent.session), this.runtimeState(agent.session))
+    return this.view(this.projection(agent.session), this.runtimeState(agent.session))
   }
 
   /**
@@ -293,7 +465,7 @@ export class GoalService extends TypertRemoteService {
     this.assertLive(agent)
     this.setActivation(agent.session, 'disarmed')
     const runtime = this.runtimeState(agent.session)
-    return this.view(this.state(agent.session), runtime)
+    return this.view(this.projection(agent.session), runtime)
   }
 
   /**
@@ -306,11 +478,12 @@ export class GoalService extends TypertRemoteService {
   create(agent: Agent, request: CreateGoalRequest): GoalView {
     const spec = resolveCreateGoal(request, this.resolved.defaultMaxGoalRounds)
     const [state, runtime] = this.prepareMutation(agent)
-    const current = state?.goal
+    const current = state.current?.goal
     if (current !== undefined && current.phase !== 'complete') {
       throw new GoalError(`goal "${current.id}" already exists with phase "${current.phase}"`, 'GOAL_ALREADY_EXISTS')
     }
     const now = Date.now()
+    const nightPolicy = request.night === undefined ? undefined : resolveNightPolicy(request.night, now)
     const goal: GoalSnapshot = {
       id: brandString<GoalId>(`goal-${randomUUID()}`),
       revision: 1,
@@ -318,7 +491,18 @@ export class GoalService extends TypertRemoteService {
       phase: 'active',
       maxGoalRounds: spec.maxGoalRounds,
     }
-    return this.commitSnapshot(agent, runtime, 'create', goal, 0, now, now, 'armed')
+    const view = this.commitSnapshot(agent, runtime, 'create', goal, 0, now, now, 'armed')
+    if (nightPolicy === undefined) return view
+    this.appendNight(agent, {
+      kind: 'goal/night',
+      version: GOAL_NIGHT_VERSION,
+      operation: 'declare',
+      nightId: brandString<NightRunIdType>(`night-${randomUUID()}`),
+      goal: { id: goal.id, revision: goal.revision },
+      policy: nightPolicy,
+      declaredAt: Math.max(now, view.updatedAt),
+    })
+    return this.currentView(agent, runtime)
   }
 
   /**
@@ -449,23 +633,139 @@ export class GoalService extends TypertRemoteService {
     return { ...tombstone }
   }
 
+  /**
+   * Declare or replace night-mode limits for the current active goal. A new
+   * declaration allocates a fresh run id, fencing records from an earlier run.
+   * @param agent - owning live agent.
+   * @param ref - expected current revision.
+   * @param policy - deadline, wrap-up reserve, and optional token budget.
+   * @returns the updated live view carrying the night run.
+   */
+  declareNight(agent: Agent, ref: GoalRef, policy: GoalNightPolicy): GoalView {
+    const [state, runtime] = this.prepareMutation(agent)
+    const currentState = this.expectCurrent(state, ref)
+    const current = currentState.goal
+    if (current.phase !== 'active') throw nightPhaseError(current, 'declare night mode')
+    const declaredAt = this.nextMutationTime(currentState)
+    const resolved = resolveNightPolicy(policy, declaredAt)
+    this.appendNight(agent, {
+      kind: 'goal/night',
+      version: GOAL_NIGHT_VERSION,
+      operation: 'declare',
+      nightId: brandString<NightRunIdType>(`night-${randomUUID()}`),
+      goal: { id: current.id, revision: current.revision },
+      policy: resolved,
+      declaredAt,
+    })
+    return this.currentView(agent, runtime)
+  }
+
+  /**
+   * Record one action automatically skipped during the current night run.
+   * Requires the exact current goal revision, the current run id, and armed
+   * automatic continuation, so a stale or shut-down task cannot write back.
+   * @param agent - owning live agent.
+   * @param ref - expected current revision.
+   * @param request - run id and the skipped action's classification and reason.
+   */
+  recordNightSkip(agent: Agent, ref: GoalRef, request: RecordGoalNightSkipRequest): void {
+    const [state, runtime] = this.prepareMutation(agent)
+    const currentState = this.expectCurrent(state, ref)
+    const current = currentState.goal
+    const night = state.night
+    if (night === null) {
+      throw new GoalError('no night mode is declared for the current goal', 'GOAL_NIGHT_UNAVAILABLE')
+    }
+    if (night.nightId !== request.nightId || night.handoff !== undefined) {
+      throw new GoalError('goal night run is stale or already ended', 'GOAL_NIGHT_STALE')
+    }
+    if (current.phase !== 'active') throw nightPhaseError(current, 'record a night skip')
+    if (runtime.activation !== 'armed') {
+      throw new GoalError('night mode is not armed for automatic continuation', 'GOAL_NIGHT_STALE')
+    }
+    const skip = resolveNightSkip(request)
+    this.appendNight(agent, {
+      kind: 'goal/night',
+      version: GOAL_NIGHT_VERSION,
+      operation: 'skip',
+      nightId: night.nightId,
+      goal: { id: current.id, revision: current.revision },
+      skip,
+      at: Math.max(Date.now(), night.lastAt, currentState.updatedAt),
+    })
+  }
+
+  /**
+   * Stop the current night run by writing its morning handoff and pausing the
+   * goal. The handoff is committed before the pause so a crash between the two
+   * leaves a durable handoff that recovery completes by pausing the goal.
+   * @param agent - owning live agent.
+   * @param ref - expected current revision.
+   * @param request - run id, stop reason, and optional model-supplied handoff content.
+   * @returns the paused view carrying the morning handoff.
+   */
+  endNight(agent: Agent, ref: GoalRef, request: EndGoalNightRequest): GoalView {
+    const [state, runtime] = this.prepareMutation(agent)
+    const currentState = this.expectCurrent(state, ref)
+    const current = currentState.goal
+    const night = state.night
+    if (night === null) {
+      throw new GoalError('no night mode is declared for the current goal', 'GOAL_NIGHT_UNAVAILABLE')
+    }
+    if (night.nightId !== request.nightId || night.handoff !== undefined) {
+      throw new GoalError('goal night run is stale or already ended', 'GOAL_NIGHT_STALE')
+    }
+    if (current.phase !== 'active') throw nightPhaseError(current, 'end the night run')
+    const submitted = request.handoff === undefined ? undefined : resolveHandoffInput(request.handoff)
+    const completed = submitted?.completed ?? [
+      currentState.roundsStarted > 0
+        ? `No handoff was submitted; ${currentState.roundsStarted} goal round(s) had been admitted before the night run stopped.`
+        : 'No handoff was submitted and no goal round had been admitted before the night run stopped.',
+    ]
+    const unfinished = submitted?.unfinished ?? [`Objective remains unfinished: ${current.objective}`]
+    const risks = [...submitted?.risks ?? [`Night run stopped with reason "${request.reason}" without a model-submitted handoff.`]]
+    if (night.skips.length > 0) {
+      risks.push(`${night.skips.length} action(s) were skipped automatically during the night run; see the durable skip records.`)
+    }
+    const resumePosition = `session ${agent.session.id}; goal ${current.id} revision ${current.revision + 1}; `
+      + `round ${currentState.roundsStarted}/${current.maxGoalRounds}; resume with /goal resume`
+    this.appendNight(agent, {
+      kind: 'goal/night',
+      version: GOAL_NIGHT_VERSION,
+      operation: 'handoff',
+      nightId: night.nightId,
+      goal: { id: current.id, revision: current.revision },
+      reason: request.reason,
+      handoff: {
+        completed,
+        unfinished,
+        risks,
+        resumePosition,
+      },
+      roundsStarted: currentState.roundsStarted,
+      tokensUsed: night.tokensUsed,
+      at: Math.max(Date.now(), night.lastAt, currentState.updatedAt),
+    })
+    return this.commitCurrent(agent, currentState, runtime, 'pause', this.withPhase(current, 'paused'), 'disarmed')
+  }
+
   /** Resolve the durable and process-local state used by a mutation. */
-  private prepareMutation(agent: Agent): readonly [GoalProjection | null, GoalRuntimeState] {
+  private prepareMutation(agent: Agent): readonly [GoalProjectionState, GoalRuntimeState] {
     this.assertLive(agent)
-    return [this.state(agent.session), this.runtimeState(agent.session)]
+    return [this.projection(agent.session), this.runtimeState(agent.session)]
   }
 
   /** Reject stale or missing current-state refs. */
-  private expectCurrent(state: GoalProjection | null, ref: GoalRef): GoalProjection {
-    if (state === null) throw new GoalError('no current goal', 'GOAL_NOT_FOUND')
-    const current = state.goal
-    if (ref.id !== current.id || ref.revision !== current.revision) {
+  private expectCurrent(state: GoalProjectionState, ref: GoalRef): GoalProjection {
+    if (state.current === null) throw new GoalError('no current goal', 'GOAL_NOT_FOUND')
+    const current = state.current
+    if (ref.id !== current.goal.id || ref.revision !== current.goal.revision) {
       throw new GoalError(
-        `stale goal ref "${ref.id}" revision ${ref.revision}; current is "${current.id}" revision ${current.revision}`,
+        `stale goal ref "${ref.id}" revision ${ref.revision}; current is "${current.goal.id}" revision ${current.goal.revision}`,
         'GOAL_STALE_REVISION',
       )
     }
-    return state
+    return current
   }
 
   /** Enforce exact live-agent identity rather than trusting a matching id. */
@@ -475,11 +775,11 @@ export class GoalService extends TypertRemoteService {
     }
   }
 
-  /** Read the current durable projection maintained by the registry. */
-  private state(session: Session): GoalProjection | null {
+  /** Read the durable projection state maintained by the registry. */
+  private projection(session: Session): GoalProjectionState {
     const state = this.goalProjectionHandle.stateOf(session)
     if (state.failure !== null) throw new GoalError(state.failure, 'GOAL_STATE_CORRUPT')
-    return state.current
+    return state
   }
 
   /** Return the process-local activation state, initially disarmed. */
@@ -501,7 +801,7 @@ export class GoalService extends TypertRemoteService {
     runtime.activation = activation
     const state = this.goalProjectionHandle.stateOf(session)
     if (state.failure !== null) return
-    const goal = this.view(state.current, runtime)
+    const goal = this.view(state, runtime)
     this.ctx.emit('goal/activation-changed', {
       sessionId: session.id,
       ...goal === undefined ? {} : {
@@ -596,13 +896,7 @@ export class GoalService extends TypertRemoteService {
       updatedAt,
     }
     this.commit(agent, runtime, change, activation)
-    return {
-      ...goal,
-      roundsStarted,
-      createdAt,
-      updatedAt,
-      activation: runtime.activation,
-    }
+    return this.currentView(agent, runtime)
   }
 
   /** Commit one mutation into the goal log and live event stream. */
@@ -616,7 +910,7 @@ export class GoalService extends TypertRemoteService {
     } finally {
       runtime.pendingActivation = undefined
     }
-    const goal = this.view(this.state(agent.session), runtime)
+    const goal = this.view(this.projection(agent.session), runtime)
     const notification: GoalChanged = {
       operation: change.operation,
       ref: { ...ref },
@@ -626,7 +920,8 @@ export class GoalService extends TypertRemoteService {
   }
 
   /** Build a detached current view. */
-  private view(state: GoalProjection | null, runtime: GoalRuntimeState): GoalView | undefined {
+  private view(projection: GoalProjectionState, runtime: GoalRuntimeState): GoalView | undefined {
+    const state = projection.current
     if (state === null) return undefined
     return {
       ...state.goal,
@@ -634,7 +929,21 @@ export class GoalService extends TypertRemoteService {
       createdAt: state.createdAt,
       updatedAt: state.updatedAt,
       activation: runtime.activation,
+      ...projection.night === null ? {} : { night: nightView(projection.night) },
     }
+  }
+
+  /** Read the current view after a committed mutation. */
+  private currentView(agent: Agent, runtime: GoalRuntimeState): GoalView {
+    const view = this.view(this.projection(agent.session), runtime)
+    /* v8 ignore next -- the caller just committed a current goal */
+    if (view === undefined) throw new Error('goal view is missing after a committed mutation')
+    return view
+  }
+
+  /** Append one durable night record to the live agent's session log. */
+  private appendNight(agent: Agent, change: GoalNightChangeMeta): void {
+    agent.session.append('goal/night', change)
   }
 
   /**

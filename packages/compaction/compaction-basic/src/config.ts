@@ -36,6 +36,8 @@ const POLICY_CONFIG_KEYS = [
   'retainTokens',
   'summarizationProvider',
   'summarizationModel',
+  'summarizationReasoningEffort',
+  'summarizationFast',
   'maxTokens',
   'compactionRetries',
   'maxOverflowRetries',
@@ -85,6 +87,7 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
   const retention = resolveRetention(config, { retainRatio: DEFAULT_RETAIN_RATIO })
   validateRatioRetention(thresholdRatio, retention, 'BasicCompactionConfig')
   const modelPolicies = resolveModelPolicies(config.modelPolicies)
+  const summarizationReasoningEffort = resolveReasoningEffort(config)
   for (const [index, policy] of modelPolicies.entries()) {
     if (policy.maxTokens === undefined && config.maxTokens === undefined
       && policy.headroomTokens !== undefined) {
@@ -108,6 +111,8 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
     ...retention,
     summarizationProvider: config.summarizationProvider ?? '',
     summarizationModel: config.summarizationModel ?? '',
+    ...summarizationReasoningEffort === undefined ? {} : { summarizationReasoningEffort },
+    ...config.summarizationFast === undefined ? {} : { summarizationFast: config.summarizationFast },
     maxTokens,
     compactionRetries: config.compactionRetries ?? 1,
     maxOverflowRetries: config.maxOverflowRetries ?? 1,
@@ -132,6 +137,8 @@ export function resolveTargetPolicy(
   const inheritedRetention: ResolvedRetention = config.retainTokens === undefined
     ? { retainRatio: config.retainRatio }
     : { retainTokens: config.retainTokens }
+  const summarizationReasoningEffort = resolveReasoningEffort(override ?? {}, config.summarizationReasoningEffort)
+  const summarizationFast = override?.summarizationFast ?? config.summarizationFast
   return deepFreeze({
     target: { provider: target.provider, model: target.model },
     thresholdRatio: override?.thresholdRatio ?? config.thresholdRatio,
@@ -140,6 +147,8 @@ export function resolveTargetPolicy(
     ...resolveRetention(override ?? {}, inheritedRetention),
     summarizationProvider: override?.summarizationProvider ?? config.summarizationProvider,
     summarizationModel: override?.summarizationModel ?? config.summarizationModel,
+    ...summarizationReasoningEffort === undefined ? {} : { summarizationReasoningEffort },
+    ...summarizationFast === undefined ? {} : { summarizationFast },
     maxTokens: override?.maxTokens ?? config.maxTokens,
     compactionRetries: override?.compactionRetries ?? config.compactionRetries,
     maxOverflowRetries: override?.maxOverflowRetries ?? config.maxOverflowRetries,
@@ -227,10 +236,24 @@ export function resolveCompactSpec(
     retainTokens,
     summarizationProvider: policy.summarizationProvider,
     summarizationModel: policy.summarizationModel,
+    ...policy.summarizationReasoningEffort === undefined
+      ? {}
+      : { summarizationReasoningEffort: policy.summarizationReasoningEffort },
+    ...policy.summarizationFast === undefined ? {} : { summarizationFast: policy.summarizationFast },
     maxTokens: policy.maxTokens,
     compactionRetries: policy.compactionRetries,
     maxOverflowRetries: policy.maxOverflowRetries,
   })
+}
+
+/** Choose one explicit reasoning effort; an empty value clears an inherited effort. */
+function resolveReasoningEffort(
+  config: CompactionPolicyConfig,
+  fallback?: string,
+): string | undefined {
+  const configured = config.summarizationReasoningEffort
+  if (configured === undefined) return fallback
+  return configured.length === 0 ? undefined : configured
 }
 
 /** Choose an explicit retention form or inherit the already-resolved fallback. */
@@ -315,6 +338,21 @@ function validatePolicy(
   }
   if (maxOverflowRetries !== undefined) {
     assertNonNegativeInteger(`${name}.maxOverflowRetries`, maxOverflowRetries)
+  }
+  const summarizationReasoningEffort = config.summarizationReasoningEffort
+  if (summarizationReasoningEffort !== undefined) {
+    if (typeof summarizationReasoningEffort !== 'string') {
+      throw new Error(`${name}.summarizationReasoningEffort must be a string`)
+    }
+    if (summarizationReasoningEffort.trim() !== summarizationReasoningEffort) {
+      throw new Error(
+        `${name}.summarizationReasoningEffort must not have leading or trailing whitespace`,
+      )
+    }
+  }
+  const summarizationFast = config.summarizationFast
+  if (summarizationFast !== undefined && typeof summarizationFast !== 'boolean') {
+    throw new Error(`${name}.summarizationFast must be a boolean`)
   }
 
   validateSummarizationPair(config, name)

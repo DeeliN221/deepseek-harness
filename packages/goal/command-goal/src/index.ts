@@ -81,6 +81,7 @@ function renderGoal(title: string, goal: GoalView): CommandResult {
   /* v8 ignore next -- durable replay guarantees every blocked goal carries its validated reason */
   if (goal.phase === 'blocked' && reason === undefined) throw new TypeError('blocked goal is missing its reason')
   const blocker = reason === undefined ? [] : [`Blocker: ${reason.code}: ${reason.message}`]
+  const nightLines = renderNight(goal)
   return {
     kind: 'success',
     text: [
@@ -90,10 +91,33 @@ function renderGoal(title: string, goal: GoalView): CommandResult {
       `Objective: ${goal.objective}`,
       `Rounds: ${goal.roundsStarted}/${goal.maxGoalRounds}`,
       `Activation: ${goal.activation}`,
+      ...nightLines,
       '',
       `Commands: ${commandHint(goal)}`,
     ].join('\n'),
   }
+}
+
+/** Human-readable night-mode state and morning handoff, when declared. */
+function renderNight(goal: GoalView): string[] {
+  const night = goal.night
+  if (night === undefined) return []
+  const budget = night.policy.maxTokens === undefined ? 'unbounded' : String(night.policy.maxTokens)
+  const lines = [
+    `Night: deadline ${new Date(night.policy.deadlineAt).toISOString()}, `
+      + `wrap-up reserve ${night.policy.wrapUpReserveMs}ms, tokens ${night.tokensUsed}/${budget}, `
+      + `skipped ${night.skips.length}`,
+  ]
+  if (night.handoff !== undefined) {
+    lines.push(
+      `Handoff (${night.handoff.reason}, round ${night.handoff.roundsStarted}, tokens ${night.handoff.tokensUsed}):`,
+      `  Completed: ${night.handoff.completed.length === 0 ? '(none)' : night.handoff.completed.join('; ')}`,
+      `  Unfinished: ${night.handoff.unfinished.length === 0 ? '(none)' : night.handoff.unfinished.join('; ')}`,
+      `  Risks: ${night.handoff.risks.length === 0 ? '(none)' : night.handoff.risks.join('; ')}`,
+      `  Resume: ${night.handoff.resumePosition}`,
+    )
+  }
+  return lines
 }
 
 /** Exact current compare-and-set ref. */

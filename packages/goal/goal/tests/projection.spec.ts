@@ -168,6 +168,7 @@ describe('goal projection unit', () => {
     const state: GoalProjectionState = {
       current,
       seenGoalIds: [current.goal.id],
+      night: null,
       failure: null,
     }
     expect(goalProjectionDefinition.stateSchema.parse(state)).toEqual(state)

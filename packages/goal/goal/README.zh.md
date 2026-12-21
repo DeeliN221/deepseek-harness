@@ -65,6 +65,8 @@ goal 经历四种持久 phase——`active`、`paused`、`blocked`、`complete`�
 | `block` | 记录稳定的 blocker 代码与说明 |
 | `clear` | 移除当前 goal；其历史保留在会话日志中 |
 
+goal 还可以声明夜间模式：`create(..., { night })` 或 `declareNight(agent, ref, policy)` 会写入一条持久的 `goal/night` 声明，携带 `deadlineAt`、`wrapUpReserveMs` 与可选的 `maxTokens`，而 goal 的 `maxGoalRounds` 就是轮次预算。`recordNightSkip` 针对当前运行 id 记录一个被自动跳过的用户决策或高风险动作；`endNight` 先写入固定格式的晨间交接（`completed`、`unfinished`、`risks`、`resumePosition`），再暂停 goal。夜间记录要求精确匹配当前 goal revision 与运行 id：清除或替换 goal 会丢弃夜间状态，revision 或运行 id 已过期的任务会被拒绝。`GoalView.night` 暴露当前运行、跳过记录、token 用量与交接；token 用量统计运行打开期间已提交的 `assistant/message` 事件中提供方报告的 usage。
+
 pause、complete、block 和 clear 都会停用续行。block 是唯一保留策略自有 lower-kebab-case 代码与自由文本说明的 phase，因此提供方限制、预算耗尽、执行错误与请求人工输入共用一种持久 phase，而不是扩增生命周期状态。resume 只在 Round 上限仍有剩余容量时接受已停止的 goal，或 active 但已停用续行的 goal，并清除任何先前的 blocker reason。
 
 ### 什么会保留，什么不会
@@ -112,7 +114,7 @@ view.activation                        // 'armed' | 'disarmed' — not persisted
 
 ### 事件与归属
 
-`goal/changed` 在持久事件提交后触发，监听器失败会被隔离；载荷携带操作、精确 ref 与最新视图（clear tombstone 时省略）。`goal/activation-changed` 在不改变持久状态的情况下，转发携带精确当前 ref 的进程本地 `armed`／`disarmed` 边界；clear 后则不携带 goal。已准入的续行 Round 通过 `user/message` 事件上的 `GoalMessageSource { goalId, revision, round }` 归属，严格折叠会将其验证为当前 goal 的下一个已准入 Round。
+`goal/changed` 在持久事件提交后触发，监听器失败会被隔离；载荷携带操作、精确 ref 与最新视图（clear tombstone 时省略）。`goal/activation-changed` 在不改变持久状态的情况下，转发携带精确当前 ref 的进程本地 `armed`／`disarmed` 边界；clear 后则不携带 goal。已准入的续行 Round 通过 `user/message` 事件上的 `GoalMessageSource { goalId, revision, round }` 归属，严格折叠会将其验证为当前 goal 的下一个已准入 Round。版本 1 的 `goal/night` 记录承载夜间声明、被跳过动作或晨间交接；严格 fold 会按当前 goal revision 与运行 id 校验每条记录，宿主投影状态版本 7 在 goal 之外保留该夜间状态。
 
 </details>
 

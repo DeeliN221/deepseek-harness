@@ -5,7 +5,7 @@ import { agentEvents } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { createLiveSession, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { GoalId } from '@deepseek-ai/dsh-goal/types'
+import type { GoalId, NightRunId } from '@deepseek-ai/dsh-goal/types'
 import GoalService from '@deepseek-ai/dsh-goal'
 import type { GoalView } from '@deepseek-ai/dsh-goal'
 import { createUserMessage, LlmAdapter, LlmError  } from '@deepseek-ai/dsh-llm'
@@ -14,6 +14,8 @@ import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import type { SubagentRuntime } from '@deepseek-ai/dsh-subagent'
+import UserQuestionService from '@deepseek-ai/dsh-user-questions'
+import ApprovalService from '@deepseek-ai/dsh-user-approval'
 import * as goalSession from '../src/index.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -209,6 +211,40 @@ describe('goal-round outcome policy', () => {
     expect(block.text).toMatch(
       /<goal_round>\nObjective: "Ship verified support"\nRound: 3\/9[\s\S]*current workspace[\s\S]*verify[\s\S]*mark it complete/,
     )
+  })
+
+  it('renders night deadline and wrap-up instructions only when a night context is supplied', () => {
+    const goal: GoalView = {
+      id: brandString<GoalId>('goal-night-prompt'),
+      revision: 2,
+      objective: 'Ship overnight',
+      phase: 'active',
+      maxGoalRounds: 4,
+      roundsStarted: 1,
+      createdAt: 1,
+      updatedAt: 2,
+      activation: 'armed',
+      night: {
+        nightId: brandString<NightRunId>('night-prompt'),
+        policy: { deadlineAt: 1_700_003_600_000, wrapUpReserveMs: 600_000, maxTokens: 500 },
+        declaredAt: 1,
+        skips: [],
+        tokensUsed: 120,
+      },
+    }
+    const plain = goalSession.renderGoalRoundPrompt(goal, 2)[0]
+    if (plain?.type !== 'text') throw new Error('expected a text goal-round prompt')
+    expect(plain.text).not.toContain('Night mode:')
+
+    const ordinary = goalSession.renderGoalRoundPrompt(goal, 2, { wrapUp: false })[0]
+    if (ordinary?.type !== 'text') throw new Error('expected a text goal-round prompt')
+    expect(ordinary.text).toContain('Night mode: stops at 2023-11-14T23:13:20.000Z; tokens 120/500.')
+    expect(ordinary.text).not.toContain('Wrap-up window:')
+
+    const wrapUp = goalSession.renderGoalRoundPrompt(goal, 2, { wrapUp: true })[0]
+    if (wrapUp?.type !== 'text') throw new Error('expected a text goal-round prompt')
+    expect(wrapUp.text).toContain('Wrap-up window: start no new work.')
+    expect(wrapUp.text).toContain('update_goal action handoff with completed, unfinished, and risks')
   })
 
   it('quotes multiline or tag-like objective text as one unambiguous data value', () => {
@@ -1494,4 +1530,221 @@ describe('turn-end self-check', () => {
     expect(await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'blocked'))
       .toMatchObject({ roundsStarted: 1, activation: 'disarmed' })
   })
+})
+
+
+describe('night mode hard constraints', () => {
+  it('pauses at the night deadline, records a morning handoff, and rejects stale write-back', async () => {
+    const test = await harness(['hang'])
+    const created = test.ctx.goals.create(test.agent, {
+      objective: 'night deadline stop',
+      maxGoalRounds: 10,
+      night: { deadlineAt: Date.now() + 300, wrapUpReserveMs: 60 },
+    })
+    const nightId = created.night?.nightId
+    if (nightId === undefined) throw new Error('expected night run')
+    await waitForRequests(test.adapter, 1)
+
+    const ended = await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'paused')
+    await test.agent.whenIdle()
+
+    expect(ended).toMatchObject({
+      id: created.id,
+      phase: 'paused',
+      activation: 'disarmed',
+      revision: created.revision + 1,
+    })
+    expect(ended?.night?.handoff).toMatchObject({
+      reason: 'deadline',
+      roundsStarted: 1,
+      goalRevision: created.revision,
+    })
+    expect(ended?.night?.handoff?.completed.length).toBeGreaterThan(0)
+    expect(ended?.night?.handoff?.unfinished.length).toBeGreaterThan(0)
+    expect(ended?.night?.handoff?.risks.length).toBeGreaterThan(0)
+    expect(ended?.night?.handoff?.resumePosition).toContain(`goal ${created.id} revision ${created.revision + 1}`)
+
+    // A task that still holds the pre-stop ref cannot write back.
+    expect(() => test.ctx.goals.endNight(test.agent, { id: created.id, revision: created.revision }, {
+      nightId, reason: 'deadline',
+    })).toThrow(expect.objectContaining({ code: 'GOAL_STALE_REVISION' }))
+    expect(() => {
+      test.ctx.goals.recordNightSkip(test.agent, { id: created.id, revision: created.revision }, {
+        nightId, kind: 'decision', subject: 'late', reason: 'late',
+      })
+    }).toThrow(expect.objectContaining({ code: 'GOAL_STALE_REVISION' }))
+  })
+
+  it('stops at the night round budget with a handoff instead of a blocked goal', async () => {
+    const test = await harness([textResponse('one night round')])
+    test.ctx.goals.create(test.agent, {
+      objective: 'night round budget',
+      maxGoalRounds: 1,
+      night: { deadlineAt: Date.now() + 60_000, wrapUpReserveMs: 10_000 },
+    })
+
+    const ended = await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'paused')
+    await test.agent.whenIdle()
+
+    expect(test.adapter.requests).toHaveLength(1)
+    expect(ended?.night?.handoff?.reason).toBe('round-limit')
+    expect(ended?.blockedReason).toBeUndefined()
+  })
+
+  it('stops at the night token budget with a handoff', async () => {
+    const test = await harness([[
+      { type: 'block-start', index: 0, blockType: 'text' },
+      { type: 'block-end', index: 0, block: { type: 'text', text: 'spent tokens' } },
+      { type: 'usage', usage: { inputTokens: 10, outputTokens: 5 } },
+      { type: 'finish', reason: { kind: 'stop' } },
+    ]])
+    test.ctx.goals.create(test.agent, {
+      objective: 'night token budget',
+      maxGoalRounds: 10,
+      night: { deadlineAt: Date.now() + 60_000, wrapUpReserveMs: 10_000, maxTokens: 12 },
+    })
+
+    const ended = await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'paused')
+    await test.agent.whenIdle()
+
+    expect(test.adapter.requests).toHaveLength(1)
+    expect(ended?.night?.handoff).toMatchObject({ reason: 'token-limit', tokensUsed: 15 })
+  })
+
+  it('skips user questions and approval-required actions during an open night run', async () => {
+    const test = await harness(['hang'])
+    await test.ctx.plugin(UserQuestionService)
+    await test.ctx.plugin(ApprovalService)
+    test.ctx.goals.create(test.agent, {
+      objective: 'night skips',
+      maxGoalRounds: 10,
+      night: { deadlineAt: Date.now() + 60_000, wrapUpReserveMs: 10_000 },
+    })
+    await waitForRequests(test.adapter, 1)
+
+    const answer = await test.ctx.userQuestions.ask({
+      agent: test.agent,
+      questions: [{ id: 'branch', question: 'Proceed with branch B?' }],
+    })
+    expect(answer).toEqual({ answers: [{ id: 'branch', selected: [] }] })
+
+    const outcome = await test.ctx.approval.request({
+      agent: test.agent,
+      toolName: 'bash',
+      reason: 'destructive cleanup requires approval',
+    })
+    expect(outcome).toBe('rejected')
+
+    await vi.waitFor(() => {
+      expect(test.ctx.goals.get(test.agent)?.night?.skips).toHaveLength(2)
+    })
+    const skips = test.ctx.goals.get(test.agent)?.night?.skips ?? []
+    expect(skips[0]).toMatchObject({ kind: 'decision', subject: 'Proceed with branch B?' })
+    expect(skips[1]).toMatchObject({
+      kind: 'high-risk',
+      subject: 'bash',
+      reason: 'Approval outcome "rejected": destructive cleanup requires approval',
+    })
+  })
+
+  it('rearms a valid night goal after a driver restart and fences the old revision', async () => {
+    const test = await harness([textResponse('round after restart')])
+    await test.driver.dispose()
+    const created = test.ctx.goals.create(test.agent, {
+      objective: 'survive driver restart',
+      maxGoalRounds: 1,
+      night: { deadlineAt: Date.now() + 60_000, wrapUpReserveMs: 10_000 },
+    })
+    const nightId = created.night?.nightId
+    if (nightId === undefined) throw new Error('expected night run')
+    const oldRef = { id: created.id, revision: created.revision }
+
+    await test.ctx.plugin(goalSession, { turnGuardEnabled: false })
+    const ended = await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'paused')
+    await test.agent.whenIdle()
+
+    expect(test.adapter.requests).toHaveLength(1)
+    expect(requestText(test.adapter.requests[0]!)).toContain('Round: 1/1')
+    expect(ended).toMatchObject({ id: created.id, revision: created.revision + 2 })
+    expect(ended?.night?.handoff?.reason).toBe('round-limit')
+    expect(() => {
+      test.ctx.goals.recordNightSkip(test.agent, oldRef, {
+        nightId, kind: 'decision', subject: 'pre-restart task', reason: 'pre-restart task',
+      })
+    }).toThrow(expect.objectContaining({ code: 'GOAL_STALE_REVISION' }))
+  })
+
+  it('stops an expired night run on restart without starting a round', async () => {
+    const test = await harness([])
+    await test.driver.dispose()
+    const created = test.ctx.goals.create(test.agent, {
+      objective: 'expired before restart',
+      maxGoalRounds: 5,
+      night: { deadlineAt: Date.now() + 80, wrapUpReserveMs: 20 },
+    })
+    await new Promise(resolve => setTimeout(resolve, 140))
+    await test.ctx.plugin(goalSession, { turnGuardEnabled: false })
+
+    const ended = await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'paused')
+    await test.agent.whenIdle()
+
+    expect(test.adapter.requests).toHaveLength(0)
+    expect(ended).toMatchObject({ id: created.id, revision: created.revision + 1 })
+    expect(ended?.night?.handoff?.reason).toBe('deadline')
+  })
+
+  it('starts the wrap-up prompt when a restarted night goal is inside its reserve window', async () => {
+    const test = await harness([textResponse('wrap it up')])
+    await test.driver.dispose()
+    const created = test.ctx.goals.create(test.agent, {
+      objective: 'wrap up before the deadline',
+      maxGoalRounds: 1,
+      night: { deadlineAt: Date.now() + 2000, wrapUpReserveMs: 1900 },
+    })
+    await new Promise(resolve => setTimeout(resolve, 160))
+    await test.ctx.plugin(goalSession, { turnGuardEnabled: false })
+
+    await waitForRequests(test.adapter, 1)
+    expect(requestText(test.adapter.requests[0]!)).toContain('Wrap-up window: start no new work.')
+    const ended = await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'paused')
+    expect(ended?.id).toBe(created.id)
+  })
+
+  it('finishes an interrupted night stop whose handoff was recorded before its pause', async () => {
+    const test = await harness([])
+    await test.driver.dispose()
+    const created = test.ctx.goals.create(test.agent, {
+      objective: 'finish interrupted stop',
+      maxGoalRounds: 5,
+      night: { deadlineAt: Date.now() + 60_000, wrapUpReserveMs: 10_000 },
+    })
+    const nightId = created.night?.nightId
+    if (nightId === undefined) throw new Error('expected night run')
+    test.agent.session.append('goal/night', {
+      kind: 'goal/night',
+      version: 1,
+      operation: 'handoff',
+      nightId,
+      goal: { id: created.id, revision: created.revision },
+      reason: 'deadline',
+      handoff: {
+        completed: ['saved work'],
+        unfinished: ['next step'],
+        risks: ['none'],
+        resumePosition: 'resume here',
+      },
+      roundsStarted: 0,
+      tokensUsed: 0,
+      at: Math.max(Date.now(), created.updatedAt, created.night?.declaredAt ?? 0),
+    })
+    await test.ctx.plugin(goalSession, { turnGuardEnabled: false })
+
+    const ended = await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'paused')
+    await test.agent.whenIdle()
+
+    expect(test.adapter.requests).toHaveLength(0)
+    expect(ended).toMatchObject({ id: created.id, revision: created.revision + 1 })
+    expect(ended?.night?.handoff?.completed).toEqual(['saved work'])
+  })
+
 })

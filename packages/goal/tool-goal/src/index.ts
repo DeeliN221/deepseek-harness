@@ -7,7 +7,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { GoalId, GoalRef, GoalView } from '@deepseek-ai/dsh-goal/types'
+import type { GoalId, GoalNightPolicy, GoalRef, GoalView } from '@deepseek-ai/dsh-goal/types'
 import { boundContextSummary, createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 declare module '@deepseek-ai/dsh-llm' {
@@ -46,14 +46,15 @@ interface ResolvedConfig {
   readonly blockedAfterConsecutiveRounds: number
 }
 
-type UpdateAction = 'edit' | 'pause' | 'resume' | 'complete' | 'blocked'
+type UpdateAction = 'edit' | 'pause' | 'resume' | 'complete' | 'blocked' | 'night' | 'handoff'
 
-const UPDATE_ACTIONS: UpdateAction[] = ['edit', 'pause', 'resume', 'complete', 'blocked']
+const UPDATE_ACTIONS: UpdateAction[] = ['edit', 'pause', 'resume', 'complete', 'blocked', 'night', 'handoff']
 
 const CREATE_DESCRIPTION =
   'Create a persisted goal that keeps this session working across automatic continuation rounds. '
   + 'Use it when the direct human request is a long-running objective, even if the user did not say "goal"; '
-  + 'not for single-turn work.'
+  + 'not for single-turn work. Night-mode fields are available only when the direct human explicitly asks for '
+  + 'a night or unattended run.'
 
 const GET_DESCRIPTION = 'Read the current session goal, including the id and revision that update_goal requires.'
 
@@ -69,6 +70,30 @@ type GoalToolValue =
       roundsStarted: number
       maxGoalRounds: number
       blockedReason?: { code: string; message: string }
+      night?: {
+        nightId: string
+        deadlineAt: number
+        wrapUpReserveMs: number
+        maxTokens?: number
+        tokensUsed: number
+        skips: {
+          at: number
+          kind: 'decision' | 'high-risk'
+          subject: string
+          reason: string
+        }[]
+        handoff?: {
+          completed: string[]
+          unfinished: string[]
+          risks: string[]
+          resumePosition: string
+          reason: string
+          roundsStarted: number
+          tokensUsed: number
+          at: number
+          goalRevision: number
+        }
+      }
     }
     activation: GoalView['activation']
   }
@@ -105,6 +130,46 @@ const GOAL_VALUE_SCHEMA = {
                 message: { type: 'string', required: true },
               },
             },
+            night: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                nightId: { type: 'string', required: true },
+                deadlineAt: { type: 'number', required: true },
+                wrapUpReserveMs: { type: 'number', required: true },
+                maxTokens: { type: 'number' },
+                tokensUsed: { type: 'number', required: true },
+                skips: {
+                  type: 'array',
+                  required: true,
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    properties: {
+                      at: { type: 'number', required: true },
+                      kind: { type: 'string', required: true, enum: ['decision', 'high-risk'] },
+                      subject: { type: 'string', required: true },
+                      reason: { type: 'string', required: true },
+                    },
+                  },
+                },
+                handoff: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    completed: { type: 'array', required: true, items: { type: 'string' } },
+                    unfinished: { type: 'array', required: true, items: { type: 'string' } },
+                    risks: { type: 'array', required: true, items: { type: 'string' } },
+                    resumePosition: { type: 'string', required: true },
+                    reason: { type: 'string', required: true },
+                    roundsStarted: { type: 'number', required: true },
+                    tokensUsed: { type: 'number', required: true },
+                    at: { type: 'number', required: true },
+                    goalRevision: { type: 'number', required: true },
+                  },
+                },
+              },
+            },
           },
         },
         activation: { type: 'string', required: true, enum: ['armed', 'disarmed'] },
@@ -121,7 +186,8 @@ function guidance(blockedAfter: number): string {
     + 'resume to rearm it. Mark complete only when the objective is actually achieved. Mark '
     + `blocked only after the same blocking condition persists for at least ${blockedAfter} `
     + 'consecutive goal rounds, and report that concrete condition in blocked_reason; difficulty, uncertainty, '
-    + 'or useful remaining work is not blocked.'
+    + 'or useful remaining work is not blocked. Declare night mode only from a direct human request; while a night '
+    + 'run is open the wrap-up prompt asks you to call update_goal action handoff with completed, unfinished, and risks.'
 }
 
 /** Validate config even when apply is called directly outside Loader normalization. */
@@ -155,6 +221,61 @@ function goalRef(goalId: string, revision: number): GoalRef {
   return { id: brandString<GoalId>(goalId), revision }
 }
 
+/** Whether an optional minute count is meaningful rather than a strict-schema zero filler. */
+function hasPositiveMinutes(value: number | undefined): value is number {
+  return value !== undefined && value !== 0
+}
+
+/** Parse one timezone-qualified ISO-8601 deadline into epoch milliseconds. */
+function parseNightDeadline(value: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) {
+    throw new HarnessError(
+      'night_deadline_at must be an ISO-8601 timestamp with a timezone offset or Z',
+      'GOAL_TOOL_INVALID_NIGHT',
+    )
+  }
+  const parsed = Date.parse(value)
+  if (!Number.isSafeInteger(parsed)) {
+    throw new HarnessError('night_deadline_at is not a valid timestamp', 'GOAL_TOOL_INVALID_NIGHT')
+  }
+  return parsed
+}
+
+/** Build one night policy from model arguments, or undefined when none were supplied. */
+function resolveNightRequest(args: {
+  readonly night_deadline_at?: string
+  readonly night_wrap_up_reserve_minutes?: number
+  readonly night_max_tokens?: number
+}): GoalNightPolicy | undefined {
+  const deadline = hasText(args.night_deadline_at) ? args.night_deadline_at : undefined
+  const reserveMinutes = hasPositiveMinutes(args.night_wrap_up_reserve_minutes)
+    ? args.night_wrap_up_reserve_minutes
+    : undefined
+  const maxTokens = hasPositiveMinutes(args.night_max_tokens) ? args.night_max_tokens : undefined
+  if (deadline === undefined && reserveMinutes === undefined && maxTokens === undefined) return undefined
+  if (deadline === undefined || reserveMinutes === undefined) {
+    throw new HarnessError(
+      'night mode requires night_deadline_at and night_wrap_up_reserve_minutes',
+      'GOAL_TOOL_INVALID_NIGHT',
+    )
+  }
+  if (!Number.isFinite(reserveMinutes) || reserveMinutes < 0) {
+    throw new HarnessError('night_wrap_up_reserve_minutes must be a positive number', 'GOAL_TOOL_INVALID_NIGHT')
+  }
+  const wrapUpReserveMs = Math.round(reserveMinutes * 60_000)
+  if (!Number.isSafeInteger(wrapUpReserveMs) || wrapUpReserveMs < 1) {
+    throw new HarnessError('night_wrap_up_reserve_minutes is too small', 'GOAL_TOOL_INVALID_NIGHT')
+  }
+  if (maxTokens !== undefined && (!Number.isSafeInteger(maxTokens) || maxTokens < 1)) {
+    throw new HarnessError('night_max_tokens must be a positive safe integer', 'GOAL_TOOL_INVALID_NIGHT')
+  }
+  return {
+    deadlineAt: parseNightDeadline(deadline),
+    wrapUpReserveMs,
+    ...maxTokens === undefined ? {} : { maxTokens },
+  }
+}
+
 /** Stable compact model result; activation is an observation, not replay state. */
 function goalValue(goal: GoalView | undefined): GoalToolValue {
   if (goal === undefined) return { goal: null }
@@ -168,6 +289,29 @@ function goalValue(goal: GoalView | undefined): GoalToolValue {
       maxGoalRounds: goal.maxGoalRounds,
       ...goal.blockedReason === undefined ? {} : {
         blockedReason: { code: goal.blockedReason.code, message: goal.blockedReason.message },
+      },
+      ...goal.night === undefined ? {} : {
+        night: {
+          nightId: goal.night.nightId,
+          deadlineAt: goal.night.policy.deadlineAt,
+          wrapUpReserveMs: goal.night.policy.wrapUpReserveMs,
+          ...goal.night.policy.maxTokens === undefined ? {} : { maxTokens: goal.night.policy.maxTokens },
+          tokensUsed: goal.night.tokensUsed,
+          skips: goal.night.skips.map(skip => ({ ...skip })),
+          ...goal.night.handoff === undefined ? {} : {
+            handoff: {
+              completed: [...goal.night.handoff.completed],
+              unfinished: [...goal.night.handoff.unfinished],
+              risks: [...goal.night.handoff.risks],
+              resumePosition: goal.night.handoff.resumePosition,
+              reason: goal.night.handoff.reason,
+              roundsStarted: goal.night.handoff.roundsStarted,
+              tokensUsed: goal.night.handoff.tokensUsed,
+              at: goal.night.handoff.at,
+              goalRevision: goal.night.handoff.goalRevision,
+            },
+          },
+        },
       },
     },
     activation: goal.activation,
@@ -231,14 +375,28 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         type: 'number',
         description: 'Optional positive safe-integer limit on automatic continuation rounds.',
       },
+      night_deadline_at: {
+        type: 'string',
+        description: 'Optional ISO-8601 timestamp with a timezone offset or Z when the night run must stop. Requires night_wrap_up_reserve_minutes.',
+      },
+      night_wrap_up_reserve_minutes: {
+        type: 'number',
+        description: 'Minutes before night_deadline_at reserved for wrap-up instead of new work; required with night_deadline_at.',
+      },
+      night_max_tokens: {
+        type: 'number',
+        description: 'Optional positive cumulative token budget for the night run; the round budget is max_goal_rounds.',
+      },
     },
     output: GOAL_OUTPUT,
     execute(args, exec) {
       const execution = goalToolExecution(ctx, exec, turnOf)
       requireDirectHuman(ctx, execution)
+      const night = resolveNightRequest(args)
       const goal = ctx.goals.create(execution.agent, {
         objective: args.objective,
         ...args.max_goal_rounds === undefined ? {} : { maxGoalRounds: args.max_goal_rounds },
+        ...night === undefined ? {} : { night },
       })
       return Promise.resolve(goalValue(goal))
     },
@@ -256,8 +414,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         type: 'string',
         required: true,
         enum: UPDATE_ACTIONS,
-        description: 'edit, pause, and resume require a direct top-level human request. complete and blocked are also allowed '
-          + 'during an automatic continuation of this goal; blocked is rejected before the configured minimum round count.',
+        description: 'edit, pause, resume, and night require a direct top-level human request. complete and blocked are also '
+          + 'allowed during an automatic continuation of this goal; blocked is rejected before the configured minimum round count. '
+          + 'handoff is allowed during the current goal round of an open night run and records the morning handoff before pausing the goal.',
       },
       objective: { type: 'string', description: 'Replacement objective; valid only with action edit.' },
       max_goal_rounds: { type: 'number', description: 'Replacement cap; valid only with action edit.' },
@@ -265,11 +424,49 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         type: 'string',
         description: 'Required only with action blocked: the concrete condition that persisted across rounds and blocks progress.',
       },
+      night_deadline_at: {
+        type: 'string',
+        description: 'Valid with action night: ISO-8601 timestamp with a timezone offset or Z when the night run must stop.',
+      },
+      night_wrap_up_reserve_minutes: {
+        type: 'number',
+        description: 'Valid with action night: minutes before night_deadline_at reserved for wrap-up instead of new work.',
+      },
+      night_max_tokens: {
+        type: 'number',
+        description: 'Valid with action night: optional positive cumulative token budget for the run.',
+      },
+      completed: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Required with action handoff: concrete items completed before the night stop.',
+      },
+      unfinished: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Required with action handoff: concrete items still unfinished at the night stop.',
+      },
+      risks: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Required with action handoff: concrete risks or caveats for the next session.',
+      },
     },
     output: GOAL_OUTPUT,
     execute(args, exec) {
       const execution = goalToolExecution(ctx, exec, turnOf)
       const ref = goalRef(args.goal_id, args.revision)
+      if (args.action === 'night') {
+        requireDirectHuman(ctx, execution)
+        const night = resolveNightRequest(args)
+        if (night === undefined) {
+          throw new HarnessError(
+            'action night requires night_deadline_at and night_wrap_up_reserve_minutes',
+            'GOAL_TOOL_INVALID_NIGHT',
+          )
+        }
+        return Promise.resolve(goalValue(ctx.goals.declareNight(execution.agent, ref, night)))
+      }
       if (args.action === 'edit') {
         requireDirectHuman(ctx, execution)
         const goal = ctx.goals.edit(execution.agent, ref, {
@@ -294,6 +491,31 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         return Promise.resolve(goalValue(goal))
       }
       const authority = completionAuthority(ctx, execution)
+      if (args.action === 'handoff') {
+        if (args.completed === undefined || args.unfinished === undefined || args.risks === undefined) {
+          throw new HarnessError(
+            'action handoff requires completed, unfinished, and risks arrays',
+            'GOAL_TOOL_INVALID_HANDOFF',
+          )
+        }
+        const current = ctx.goals.get(execution.agent)
+        if (current === undefined || current.night === undefined || current.night.handoff !== undefined) {
+          throw new HarnessError(
+            'action handoff requires an open night run on the current goal',
+            'GOAL_TOOL_INVALID_HANDOFF',
+          )
+        }
+        const goal = ctx.goals.endNight(execution.agent, ref, {
+          nightId: current.night.nightId,
+          reason: 'handoff',
+          handoff: {
+            completed: args.completed,
+            unfinished: args.unfinished,
+            risks: args.risks,
+          },
+        })
+        return Promise.resolve(goalValue(goal))
+      }
       if (args.action === 'blocked'
         && (args.blocked_reason === undefined || args.blocked_reason.trim().length === 0)) {
         throw new HarnessError('blocked_reason is required with action blocked', 'GOAL_TOOL_INVALID_UPDATE')
@@ -326,14 +548,20 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }
       return Promise.resolve(goalValue(goal))
     },
-    presentCall: args => present(
-      `${args.action === 'blocked' ? 'Mark' : args.action.charAt(0).toUpperCase() + args.action.slice(1)} goal`,
-      'other',
-      args.action === 'blocked' && hasText(args.blocked_reason)
-        ? args.blocked_reason
-        : args.action === 'edit' && hasText(args.objective)
-          ? args.objective
-          : args.action === 'edit' && hasRoundCap(args.max_goal_rounds) ? args.max_goal_rounds : args.goal_id,
-    ),
+    presentCall: (args) => {
+      let title = `${args.action.charAt(0).toUpperCase() + args.action.slice(1)} goal`
+      if (args.action === 'blocked') title = 'Mark goal'
+      else if (args.action === 'night') title = 'Start night mode'
+      else if (args.action === 'handoff') title = 'Record night handoff'
+      let rawInput: unknown = args.goal_id
+      if (args.action === 'blocked' && hasText(args.blocked_reason)) {
+        rawInput = args.blocked_reason
+      } else if (args.action === 'edit' && hasText(args.objective)) {
+        rawInput = args.objective
+      } else if (args.action === 'edit' && hasRoundCap(args.max_goal_rounds)) {
+        rawInput = args.max_goal_rounds
+      }
+      return present(title, 'other', rawInput)
+    },
   }))
 }

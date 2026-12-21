@@ -4,13 +4,24 @@ import type { MessageSource } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { GoalId } from './types.ts'
-import { GOAL_CHANGE_VERSION } from './runtime.ts'
-import type { GoalBlockReason, GoalPhase, GoalRef, GoalSnapshot } from './types.ts'
+import { GOAL_CHANGE_VERSION, GOAL_NIGHT_VERSION } from './runtime.ts'
+import type {
+  GoalBlockReason,
+  GoalNightHandoff,
+  GoalNightPolicy,
+  GoalNightState,
+  GoalNightStopReason,
+  GoalPhase,
+  GoalRef,
+  GoalSnapshot,
+  NightRunId,
+} from './types.ts'
 import type {
   FoldedGoal,
   GoalChangeMeta,
   GoalClearChangeMeta,
   GoalMessageSource,
+  GoalNightChangeMeta,
   GoalOperation,
   GoalSnapshotChangeMeta,
 } from './domain.ts'
@@ -24,6 +35,8 @@ const SNAPSHOT_OPERATIONS: ReadonlySet<Exclude<GoalOperation, 'clear'>> = new Se
   'block',
 ])
 const PHASES: ReadonlySet<GoalPhase> = new Set(['active', 'paused', 'blocked', 'complete'])
+const NIGHT_SKIP_KINDS: ReadonlySet<string> = new Set(['decision', 'high-risk'])
+const NIGHT_STOP_REASONS: ReadonlySet<string> = new Set(['deadline', 'round-limit', 'token-limit', 'handoff'])
 
 /** Mutable accumulator kept private to the pure fold. */
 export interface GoalFoldState {
@@ -33,6 +46,7 @@ export interface GoalFoldState {
   updatedAt: number | undefined
   lastRef: GoalRef | undefined
   seenGoalIds: Set<GoalSnapshot['id']>
+  night: GoalNightState | undefined
 }
 
 /**
@@ -47,6 +61,7 @@ export function emptyGoalFoldState(): GoalFoldState {
     updatedAt: undefined,
     lastRef: undefined,
     seenGoalIds: new Set(),
+    night: undefined,
   }
 }
 
@@ -117,14 +132,146 @@ function decodeSnapshot(value: unknown): GoalSnapshot {
 }
 
 /** Decode and validate one ref. */
-function decodeRef(value: unknown): GoalRef {
+function decodeRef(value: unknown, label = 'goal clear tombstone'): GoalRef {
   if (!isRecord(value) || Object.keys(value).sort().join(',') !== 'id,revision') {
-    throw new Error('goal clear tombstone must have exactly id and revision fields')
+    throw new Error(`${label} must have exactly id and revision fields`)
   }
   if (typeof value['id'] !== 'string' || value['id'].length === 0) {
-    throw new Error('goal clear tombstone id must be a non-empty string')
+    throw new Error(`${label} id must be a non-empty string`)
   }
   return { id: brandString<GoalId>(value['id']), revision: positiveInteger(value['revision'], 'cleared.revision') }
+}
+
+/** Require one non-empty string already normalized by its writer. */
+function normalizedText(value: unknown, field: string): string {
+  if (typeof value !== 'string' || value.trim().length === 0 || value !== value.trim()) {
+    throw new Error(`goal night ${field} must be a non-empty normalized string`)
+  }
+  return value
+}
+
+/** Decode one list of non-empty normalized strings, allowing an empty list. */
+function normalizedTextList(value: unknown, field: string): string[] {
+  if (!Array.isArray(value)) throw new Error(`goal night ${field} must be an array of strings`)
+  return value.map((item: unknown, index) => normalizedText(item, `${field}[${index}]`))
+}
+
+/** Decode one night policy with exactly its declared keys. */
+function decodeNightPolicy(value: unknown): GoalNightPolicy {
+  if (!isRecord(value)) throw new Error('goal night policy must be a record')
+  const keys = Object.keys(value).sort().join(',')
+  if (keys !== 'deadlineAt,wrapUpReserveMs' && keys !== 'deadlineAt,maxTokens,wrapUpReserveMs') {
+    throw new Error('goal night policy must have exactly deadlineAt, wrapUpReserveMs, and optional maxTokens')
+  }
+  return {
+    deadlineAt: positiveInteger(value['deadlineAt'], 'night.policy.deadlineAt'),
+    wrapUpReserveMs: positiveInteger(value['wrapUpReserveMs'], 'night.policy.wrapUpReserveMs'),
+    ...value['maxTokens'] === undefined
+      ? {}
+      : { maxTokens: positiveInteger(value['maxTokens'], 'night.policy.maxTokens') },
+  }
+}
+
+/** Decode one skip payload. */
+function decodeNightSkip(value: unknown): { kind: 'decision' | 'high-risk'; subject: string; reason: string } {
+  if (!isRecord(value) || Object.keys(value).sort().join(',') !== 'kind,reason,subject') {
+    throw new Error('goal night skip must have exactly kind, subject, and reason fields')
+  }
+  if (typeof value['kind'] !== 'string' || !NIGHT_SKIP_KINDS.has(value['kind'])) {
+    throw new Error('goal night skip kind is invalid')
+  }
+  return {
+    kind: value['kind'] as 'decision' | 'high-risk',
+    subject: normalizedText(value['subject'], 'skip.subject'),
+    reason: normalizedText(value['reason'], 'skip.reason'),
+  }
+}
+
+/** Decode one complete handoff record including its resume position. */
+function decodeNightHandoff(value: unknown): GoalNightHandoff {
+  if (!isRecord(value)
+    || Object.keys(value).sort().join(',') !== 'completed,resumePosition,risks,unfinished') {
+    throw new Error('goal night handoff must have exactly completed, unfinished, risks, and resumePosition fields')
+  }
+  return {
+    completed: normalizedTextList(value['completed'], 'handoff.completed'),
+    unfinished: normalizedTextList(value['unfinished'], 'handoff.unfinished'),
+    risks: normalizedTextList(value['risks'], 'handoff.risks'),
+    resumePosition: normalizedText(value['resumePosition'], 'handoff.resumePosition'),
+  }
+}
+
+/**
+ * Decode a value that declares itself as a night-mode record. Unrelated values
+ * return `undefined`; malformed records fail replay loudly.
+ * @param value - candidate source change.
+ * @returns validated night record or `undefined` for another value kind.
+ */
+export function decodeGoalNightChange(value: unknown): GoalNightChangeMeta | undefined {
+  if (!isRecord(value) || value['kind'] !== 'goal/night') return undefined
+  if (value['version'] !== GOAL_NIGHT_VERSION) {
+    throw new Error(`unsupported goal night change version ${String(value['version'])}`)
+  }
+  const nightId = value['nightId']
+  if (typeof nightId !== 'string' || nightId.length === 0) {
+    throw new Error('goal night nightId must be a non-empty string')
+  }
+  const goal = decodeRef(value['goal'], 'goal night goal')
+  switch (value['operation']) {
+    case 'declare': {
+      const allowed = ['declaredAt', 'goal', 'kind', 'nightId', 'operation', 'policy', 'version']
+      if (Object.keys(value).sort().join(',') !== allowed.sort().join(',')) {
+        throw new Error(`goal night declare must have exactly ${allowed.sort().join(',')} fields`)
+      }
+      return {
+        kind: 'goal/night',
+        version: GOAL_NIGHT_VERSION,
+        operation: 'declare',
+        nightId: brandString<NightRunId>(nightId),
+        goal,
+        policy: decodeNightPolicy(value['policy']),
+        declaredAt: nonNegativeInteger(value['declaredAt'], 'declaredAt'),
+      } satisfies GoalNightChangeMeta
+    }
+    case 'skip': {
+      const allowed = ['at', 'goal', 'kind', 'nightId', 'operation', 'skip', 'version']
+      if (Object.keys(value).sort().join(',') !== allowed.sort().join(',')) {
+        throw new Error(`goal night skip must have exactly ${allowed.sort().join(',')} fields`)
+      }
+      return {
+        kind: 'goal/night',
+        version: GOAL_NIGHT_VERSION,
+        operation: 'skip',
+        nightId: brandString<NightRunId>(nightId),
+        goal,
+        skip: decodeNightSkip(value['skip']),
+        at: nonNegativeInteger(value['at'], 'at'),
+      } satisfies GoalNightChangeMeta
+    }
+    case 'handoff': {
+      const allowed = ['at', 'goal', 'handoff', 'kind', 'nightId', 'operation', 'reason', 'roundsStarted', 'tokensUsed', 'version']
+      if (Object.keys(value).sort().join(',') !== allowed.sort().join(',')) {
+        throw new Error(`goal night handoff must have exactly ${allowed.sort().join(',')} fields`)
+      }
+      if (typeof value['reason'] !== 'string' || !NIGHT_STOP_REASONS.has(value['reason'])) {
+        throw new Error('goal night handoff reason is invalid')
+      }
+      return {
+        kind: 'goal/night',
+        version: GOAL_NIGHT_VERSION,
+        operation: 'handoff',
+        nightId: brandString<NightRunId>(nightId),
+        goal,
+        reason: value['reason'] as GoalNightStopReason,
+        handoff: decodeNightHandoff(value['handoff']),
+        roundsStarted: nonNegativeInteger(value['roundsStarted'], 'roundsStarted'),
+        tokensUsed: nonNegativeInteger(value['tokensUsed'], 'tokensUsed'),
+        at: nonNegativeInteger(value['at'], 'at'),
+      } satisfies GoalNightChangeMeta
+    }
+    default:
+      throw new Error('goal night operation is invalid')
+  }
 }
 
 /**
@@ -254,6 +401,97 @@ function validateSnapshotTransition(
   }
 }
 
+/** Require the declared night run for the exact current goal revision. */
+function requireNight(state: GoalFoldState, nightId: NightRunId, current: GoalSnapshot): GoalNightState {
+  const night = state.night
+  if (night === undefined || night.goalId !== current.id) {
+    throw new Error('goal night record requires a declared night run for the current goal')
+  }
+  if (night.nightId !== nightId) {
+    throw new Error('goal night record nightId does not match the current night run')
+  }
+  return night
+}
+
+/** Validate and apply one decoded night-mode record to the current goal. */
+function applyGoalNightChange(state: GoalFoldState, change: GoalNightChangeMeta): void {
+  const current = state.goal
+  if (current === undefined) throw new Error(`goal night ${change.operation} requires a current goal`)
+  if (change.goal.id !== current.id || change.goal.revision !== current.revision) {
+    throw new Error(`goal night ${change.operation} must reference the current goal revision`)
+  }
+  switch (change.operation) {
+    case 'declare': {
+      if (current.phase !== 'active') throw new Error('goal night declare requires an active goal')
+      /* v8 ignore next -- a current goal established by this fold always has an updatedAt */
+      if (state.updatedAt === undefined) throw new Error('current goal fold lacks updatedAt')
+      if (change.declaredAt < state.updatedAt) {
+        throw new Error('goal night declare cannot precede the current goal update')
+      }
+      state.night = {
+        nightId: change.nightId,
+        goalId: current.id,
+        policy: change.policy,
+        declaredAt: change.declaredAt,
+        skips: [],
+        tokensUsed: 0,
+        lastAt: change.declaredAt,
+      }
+      return
+    }
+    case 'skip': {
+      const night = requireNight(state, change.nightId, current)
+      if (current.phase !== 'active') throw new Error('goal night skip requires an active goal')
+      if (night.handoff !== undefined) throw new Error('goal night skip cannot follow the run handoff')
+      if (change.at < night.lastAt) throw new Error('goal night skip timestamp cannot precede the previous night record')
+      state.night = {
+        ...night,
+        skips: [...night.skips, { at: change.at, kind: change.skip.kind, subject: change.skip.subject, reason: change.skip.reason }],
+        lastAt: change.at,
+      }
+      return
+    }
+    case 'handoff': {
+      const night = requireNight(state, change.nightId, current)
+      if (current.phase !== 'active') throw new Error('goal night handoff requires an active goal')
+      if (night.handoff !== undefined) throw new Error('goal night handoff already exists for this run')
+      if (change.at < night.lastAt) throw new Error('goal night handoff timestamp cannot precede the previous night record')
+      if (change.roundsStarted !== state.roundsStarted) {
+        throw new Error('goal night handoff roundsStarted must match the current goal rounds')
+      }
+      if (change.tokensUsed !== night.tokensUsed) {
+        throw new Error('goal night handoff tokensUsed must match the current night usage')
+      }
+      state.night = {
+        ...night,
+        handoff: {
+          completed: [...change.handoff.completed],
+          unfinished: [...change.handoff.unfinished],
+          risks: [...change.handoff.risks],
+          resumePosition: change.handoff.resumePosition,
+          reason: change.reason,
+          roundsStarted: change.roundsStarted,
+          tokensUsed: change.tokensUsed,
+          at: change.at,
+          goalRevision: current.revision,
+        },
+        lastAt: change.at,
+      }
+      return
+    }
+    /* v8 ignore start -- GoalNightOperation is closed and every member is handled above */
+    default:
+      change satisfies never
+      throw new Error('unknown goal night operation')
+    /* v8 ignore stop */
+  }
+}
+
+/** Sum disjoint provider-reported usage buckets. */
+function usageTokens(usage: NonNullable<SessionEvent<'assistant/message'>['data']['usage']>): number {
+  return usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0) + usage.outputTokens
+}
+
 /**
  * Return the revision identity carried by a snapshot or tombstone.
  * @param change - decoded goal mutation.
@@ -286,6 +524,7 @@ export function applyGoalChange(state: GoalFoldState, change: GoalChangeMeta): v
     state.createdAt = undefined
     state.updatedAt = undefined
     state.lastRef = ref
+    state.night = undefined
     return
   }
   if (change.operation === 'create') {
@@ -295,6 +534,7 @@ export function applyGoalChange(state: GoalFoldState, change: GoalChangeMeta): v
       throw new Error('goal create requires a fresh active revision-one goal with zero rounds')
     }
     state.seenGoalIds.add(change.goal.id)
+    state.night = undefined
   } else {
     const current = state.goal
     if (current === undefined) throw new Error(`goal ${change.operation} requires a current goal`)
@@ -318,6 +558,22 @@ export function applyGoalEvent(state: GoalFoldState, event: SessionEvent): void 
     /* v8 ignore next -- the event's declared payload always identifies itself as a goal change. */
     if (change === undefined) throw new Error(`goal change at session event ${event.seq} has an invalid kind`)
     applyGoalChange(state, change)
+    return
+  }
+  if (event.type === 'goal/night') {
+    const change = decodeGoalNightChange(event.data)
+    /* v8 ignore next -- the event's declared payload always identifies itself as a night record. */
+    if (change === undefined) throw new Error(`goal night at session event ${event.seq} has an invalid kind`)
+    applyGoalNightChange(state, change)
+    return
+  }
+  if (event.type === 'assistant/message') {
+    const night = state.night
+    if (night === undefined || night.handoff !== undefined || state.goal?.phase !== 'active') return
+    if (event.data.usage === undefined) return
+    const tokens = usageTokens(event.data.usage)
+    if (tokens <= 0) return
+    state.night = { ...night, tokensUsed: night.tokensUsed + tokens }
     return
   }
   if (event.type === 'user/message') {
@@ -347,5 +603,6 @@ export function foldGoal(events: readonly SessionEvent[]): FoldedGoal {
     ...state.createdAt === undefined ? {} : { createdAt: state.createdAt },
     ...state.updatedAt === undefined ? {} : { updatedAt: state.updatedAt },
     ...state.lastRef === undefined ? {} : { lastRef: { ...state.lastRef } },
+    ...state.night === undefined ? {} : { night: structuredClone(state.night) },
   }
 }

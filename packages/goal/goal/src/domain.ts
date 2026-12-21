@@ -8,7 +8,18 @@
  */
 
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { GoalId, GoalRef, GoalSnapshot, GoalView } from './types.ts'
+import type {
+  GoalId,
+  GoalNightHandoffInput,
+  GoalNightPolicy,
+  GoalNightState,
+  GoalNightSkipKind,
+  GoalNightStopReason,
+  GoalRef,
+  GoalSnapshot,
+  GoalView,
+  NightRunId,
+} from './types.ts'
 
 /** Goal state-changing verbs recorded in the durable source change. */
 export type GoalOperation =
@@ -43,6 +54,58 @@ export interface GoalClearChangeMeta {
 /** Durable change union carried by the goal domain's own session event. */
 export type GoalChangeMeta = GoalSnapshotChangeMeta | GoalClearChangeMeta
 
+/** Operation carried by one durable `goal/night` session event. */
+export type GoalNightOperation = 'declare' | 'skip' | 'handoff'
+
+/** One skipped-action payload carried by a `goal/night` record. */
+export interface GoalNightSkipPayload {
+  /** Whether a user decision or a high-risk approval request was skipped. */
+  readonly kind: GoalNightSkipKind
+  /** Short identity of the skipped question or action. */
+  readonly subject: string
+  /** Why the action was skipped. */
+  readonly reason: string
+}
+
+/** Declaration of one night-mode run for an exact current goal revision. */
+export interface GoalNightDeclareMeta {
+  readonly kind: 'goal/night'
+  readonly version: 1
+  readonly operation: 'declare'
+  readonly nightId: NightRunId
+  readonly goal: GoalRef
+  readonly policy: GoalNightPolicy
+  readonly declaredAt: number
+}
+
+/** Record of one action automatically skipped during a night run. */
+export interface GoalNightSkipMeta {
+  readonly kind: 'goal/night'
+  readonly version: 1
+  readonly operation: 'skip'
+  readonly nightId: NightRunId
+  readonly goal: GoalRef
+  readonly skip: GoalNightSkipPayload
+  readonly at: number
+}
+
+/** Morning handoff written when a night run stops. */
+export interface GoalNightHandoffMeta {
+  readonly kind: 'goal/night'
+  readonly version: 1
+  readonly operation: 'handoff'
+  readonly nightId: NightRunId
+  readonly goal: GoalRef
+  readonly reason: GoalNightStopReason
+  readonly handoff: GoalNightHandoffInput & { readonly resumePosition: string }
+  readonly roundsStarted: number
+  readonly tokensUsed: number
+  readonly at: number
+}
+
+/** Durable night-mode record union carried by the `goal/night` session event. */
+export type GoalNightChangeMeta = GoalNightDeclareMeta | GoalNightSkipMeta | GoalNightHandoffMeta
+
 /** Message attribution for admitted continuation rounds. */
 export interface GoalMessageSource {
   readonly kind: 'goal'
@@ -64,6 +127,11 @@ declare module '@deepseek-ai/dsh-session/types' {
      * Complete post-mutation goal state or clear tombstone.
      */
     'goal/change': GoalChangeMeta
+    /**
+     * Durable night-mode declaration, skipped-action record, or morning handoff.
+     * Requires the current goal's exact identity and the current night run id.
+     */
+    'goal/night': GoalNightChangeMeta
   }
 }
 
@@ -79,6 +147,8 @@ export interface FoldedGoal {
   readonly updatedAt?: number
   /** Latest mutation ref, including a clear tombstone. */
   readonly lastRef?: GoalRef
+  /** Current night-mode run state, absent before declaration and after clear or goal replacement. */
+  readonly night?: GoalNightState
 }
 
 /** Live notification after one durable goal mutation commits. */
@@ -101,6 +171,10 @@ export type GoalErrorCode =
   | 'GOAL_INVALID_EDIT'
   | 'GOAL_INVALID_TRANSITION'
   | 'GOAL_STATE_CORRUPT'
+  | 'GOAL_INVALID_NIGHT_POLICY'
+  | 'GOAL_INVALID_NIGHT_HANDOFF'
+  | 'GOAL_NIGHT_UNAVAILABLE'
+  | 'GOAL_NIGHT_STALE'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {

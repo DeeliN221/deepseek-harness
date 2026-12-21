@@ -16,6 +16,9 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 /** Identifies one goal across its durable revisions. */
 export type GoalId = Branded<'GoalId'>
 
+/** Identifies one declared night-mode run across its durable records. */
+export type NightRunId = Branded<'NightRunId'>
+
 /** Compare-and-set identity for one exact goal revision. */
 export interface GoalRef {
   /** Stable goal identity. */
@@ -24,10 +27,132 @@ export interface GoalRef {
   readonly revision: number
 }
 
+/**
+ * Night-mode limits attached to one goal. The goal's `maxGoalRounds` is the
+ * round budget; this policy adds the wall-clock deadline, the wrap-up reserve,
+ * and an optional cumulative token budget.
+ */
+export interface GoalNightPolicy {
+  /** Epoch milliseconds at which the night run stops and writes its handoff. */
+  readonly deadlineAt: number
+  /** Positive milliseconds before `deadlineAt` reserved for wrap-up instead of new work. */
+  readonly wrapUpReserveMs: number
+  /** Optional positive cumulative provider-reported token budget for the run. */
+  readonly maxTokens?: number
+}
+
+/** Classification of an action automatically skipped during a night run. */
+export type GoalNightSkipKind = 'decision' | 'high-risk'
+
+/** One action skipped instead of waiting for a human during a night run. */
+export interface GoalNightSkip {
+  /** Epoch milliseconds of the skip record. */
+  readonly at: number
+  /** Whether a user decision or a high-risk approval request was skipped. */
+  readonly kind: GoalNightSkipKind
+  /** Short identity of the skipped question or action. */
+  readonly subject: string
+  /** Why the action was skipped. */
+  readonly reason: string
+}
+
+/** Why a night run stopped and wrote its morning handoff. */
+export type GoalNightStopReason = 'deadline' | 'round-limit' | 'token-limit' | 'handoff'
+
+/** Model-supplied morning-handoff content; resume position is service-derived. */
+export interface GoalNightHandoffInput {
+  /** Concrete items completed before the stop. */
+  readonly completed: readonly string[]
+  /** Concrete items still unfinished at the stop. */
+  readonly unfinished: readonly string[]
+  /** Concrete risks or caveats for the next session. */
+  readonly risks: readonly string[]
+}
+
+/** Fixed morning-handoff content written when a night run stops. */
+export interface GoalNightHandoff extends GoalNightHandoffInput {
+  /** Concrete place to resume from: session, goal revision, and round. */
+  readonly resumePosition: string
+}
+
+/** Durable morning handoff with the facts of its stop. */
+export interface GoalNightHandoffRecord extends GoalNightHandoff {
+  /** Why the night run stopped. */
+  readonly reason: GoalNightStopReason
+  /** Admitted goal rounds at the stop. */
+  readonly roundsStarted: number
+  /** Provider-reported tokens used by the run at the stop. */
+  readonly tokensUsed: number
+  /** Epoch milliseconds of the handoff record. */
+  readonly at: number
+  /** Goal revision the handoff was recorded against before the stop paused the goal. */
+  readonly goalRevision: number
+}
+
+/** Durable night-mode run state derived from the session log. */
+export interface GoalNightState {
+  /** Run identity used to fence records from an earlier declaration. */
+  readonly nightId: NightRunId
+  /** Goal identity the run belongs to. */
+  readonly goalId: GoalId
+  /** Declared limits. */
+  readonly policy: GoalNightPolicy
+  /** Epoch milliseconds of the declaration. */
+  readonly declaredAt: number
+  /** Skipped actions recorded so far, in commit order. */
+  readonly skips: readonly GoalNightSkip[]
+  /** Provider-reported tokens counted since the declaration. */
+  readonly tokensUsed: number
+  /** Present once the run wrote its morning handoff. */
+  readonly handoff?: GoalNightHandoffRecord
+  /** Epoch milliseconds of the latest night record. */
+  readonly lastAt: number
+}
+
+/** Detached public night-mode view carried by {@link GoalView}. */
+export interface GoalNightView {
+  /** Run identity used to fence records from an earlier declaration. */
+  readonly nightId: NightRunId
+  /** Declared limits. */
+  readonly policy: GoalNightPolicy
+  /** Epoch milliseconds of the declaration. */
+  readonly declaredAt: number
+  /** Skipped actions recorded so far, in commit order. */
+  readonly skips: readonly GoalNightSkip[]
+  /** Provider-reported tokens counted since the declaration. */
+  readonly tokensUsed: number
+  /** Present once the run wrote its morning handoff. */
+  readonly handoff?: GoalNightHandoffRecord
+}
+
+/** Request recording one automatically skipped action for an exact night run. */
+export interface RecordGoalNightSkipRequest {
+  /** Exact night run identity from the current goal view. */
+  readonly nightId: NightRunId
+  /** Whether a user decision or a high-risk approval request was skipped. */
+  readonly kind: GoalNightSkipKind
+  /** Short identity of the skipped question or action. */
+  readonly subject: string
+  /** Why the action was skipped. */
+  readonly reason: string
+}
+
+/** Request stopping a night run, writing its morning handoff, and pausing the goal. */
+export interface EndGoalNightRequest {
+  /** Exact night run identity from the current goal view. */
+  readonly nightId: NightRunId
+  /** Why the night run is stopping. */
+  readonly reason: GoalNightStopReason
+  /** Model-supplied handoff content; omitted content falls back to a generated handoff. */
+  readonly handoff?: GoalNightHandoffInput
+}
+
 /** Input whose omitted round cap is resolved by the service configuration. */
 export interface CreateGoalRequest {
   readonly objective: string
   readonly maxGoalRounds?: number
+  /** Optional night-mode limits declared together with the new goal. */
+  readonly night?: GoalNightPolicy
 }
 
 /** Wire-safe acknowledgement of one created goal. */
@@ -96,6 +221,8 @@ export interface GoalView extends GoalSnapshot {
   readonly updatedAt: number
   /** Process-local continuation eligibility; never persisted. */
   readonly activation: GoalActivation
+  /** Current night-mode run state when declared, absent after a clear or replacement goal. */
+  readonly night?: GoalNightView
 }
 
 /**
@@ -121,6 +248,8 @@ export interface GoalProjectionState {
   readonly current: GoalProjection | null
   /** Goal identities already created in this Session, retained to reject reuse. */
   readonly seenGoalIds: GoalId[]
+  /** Current night-mode run state, or null before declaration and after clear. */
+  readonly night: GoalNightState | null
   /** First strict replay failure, or null while the durable stream is valid. */
   readonly failure: string | null
 }

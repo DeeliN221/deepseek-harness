@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-21-night-mode-goal.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-21-night-mode-goal.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-21-night-mode-goal:
+  en: 0c7c411910ed3a85
+  zh: 0d353cc26a23787e
+/2026-12-21-night-mode-goal/summary:
+  en: 0a52351bcb62a9ae
+  zh: bec1a59933496935
+/2026-12-21-night-mode-goal/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-21-night-mode-goal/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-21-night-mode-goal/compatibility:
+  en: 4f014678fa5d1edd
+  zh: d33012854563071c
+/2026-12-21-night-mode-goal/verification:
+  en: 9e2a01978bb5f53e
+  zh: ece7b05e3826fdd8
+/2026-12-21-night-mode-goal/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

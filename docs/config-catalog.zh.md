@@ -1097,6 +1097,16 @@ export interface CompactionPolicyConfig {
   /** Summary model; set together with `summarizationProvider`, or inherit the conversation target. */
   summarizationModel?: string
   /**
+   * Reasoning effort for the summarization request; an empty per-model value clears the
+   * inherited effort. Unsupported efforts fail before the request streams.
+   */
+  summarizationReasoningEffort?: string
+  /**
+   * Fast service-tier control for the summarization request; `false` requests the standard
+   * tier. Unsupported `true` fails before the request streams.
+   */
+  summarizationFast?: boolean
+  /**
    * Positive integer summary output cap. Per-model and global caps take precedence, in that order,
    * over explicit `headroomTokens` or the 65,536 default.
    */

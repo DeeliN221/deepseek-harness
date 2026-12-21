@@ -65,6 +65,8 @@ A goal moves through four durable phases — `active`, `paused`, `blocked`, `com
 | `block` | Records a stable blocker code and explanation |
 | `clear` | Removes the current goal; its history stays in the session log |
 
+A goal may also declare night mode: `create(..., { night })` or `declareNight(agent, ref, policy)` records a durable `goal/night` declaration with `deadlineAt`, `wrapUpReserveMs`, and an optional `maxTokens`, while the goal's `maxGoalRounds` is the round budget. `recordNightSkip` records one automatically skipped user decision or high-risk action against the current run id, and `endNight` writes the fixed-format morning handoff (`completed`, `unfinished`, `risks`, `resumePosition`) before pausing the goal. Night records require the exact current goal revision and run id: clearing or replacing the goal drops the night state, and a task whose revision or run id went stale is rejected. `GoalView.night` exposes the current run, its skips, token usage, and handoff; token usage counts provider-reported usage on committed `assistant/message` events while the run is open.
+
 Pause, completion, blocking, and clear all disarm continuation. Blocking is the one phase that keeps a policy-owned lower-kebab-case code and a free-form explanation, so provider limits, exhausted budgets, execution errors, and requests for human input share a single durable phase instead of multiplying lifecycle states. Resume accepts a stopped goal, or an active but disarmed one, only while the round cap has remaining capacity, and it clears any former blocker reason.
 
 ### What survives and what does not
@@ -112,7 +114,7 @@ This section explains how the service realizes the behavior above; the observabl
 
 ### Events and attribution
 
-`goal/changed` fires after the durable event commits, with listener failures contained; the payload carries the operation, the exact ref, and the fresh view (absent for a clear tombstone). `goal/activation-changed` forwards a process-local `armed`/`disarmed` edge with the exact current ref, or no goal after a clear, without changing durable state. Admitted continuation rounds are attributed through `GoalMessageSource { goalId, revision, round }` on the `user/message` event, which the strict fold validates as the next admitted round of the current goal.
+`goal/changed` fires after the durable event commits, with listener failures contained; the payload carries the operation, the exact ref, and the fresh view (absent for a clear tombstone). `goal/activation-changed` forwards a process-local `armed`/`disarmed` edge with the exact current ref, or no goal after a clear, without changing durable state. Admitted continuation rounds are attributed through `GoalMessageSource { goalId, revision, round }` on the `user/message` event, which the strict fold validates as the next admitted round of the current goal. A `goal/night` (version 1) record carries a night declaration, a skipped action, or a morning handoff; the strict fold validates each against the current goal revision and run id, and the host projection state version 7 retains the night state alongside the goal.
 
 </details>
 

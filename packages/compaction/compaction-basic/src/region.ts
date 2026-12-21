@@ -505,6 +505,8 @@ function commitCompactionBody(
     provider,
     model,
     maxTokens,
+    reasoningEffort,
+    fast,
     usage,
     checkpointMessage,
   } = summarized
@@ -524,6 +526,8 @@ function commitCompactionBody(
     provider,
     model,
     ...maxTokens === undefined ? {} : { maxTokens },
+    ...reasoningEffort === undefined ? {} : { reasoningEffort },
+    ...fast === undefined ? {} : { fast },
     ...usage === undefined ? {} : { usage },
   })
   session.append('user/message', checkpointMessage, {

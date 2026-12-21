@@ -17,7 +17,7 @@ import {
   resolveTargetPolicy,
 } from '@deepseek-ai/dsh-compaction-basic/src/config.ts'
 import type { CompactionResult } from '@deepseek-ai/dsh-compaction'
-import LlmRuntime, { createUserMessage, type ToolCallId, CONTEXT_WINDOW_EXCEEDED_CODE, createSystemMessage, createToolResultMessage, LlmAdapter , createMessage } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createUserMessage, type ToolCallId, CONTEXT_WINDOW_EXCEEDED_CODE, createSystemMessage, createToolResultMessage, LlmAdapter, LlmError, createMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type {
   ContentBlock,
@@ -579,6 +579,43 @@ describe('compact configuration and defaults', () => {
       })
   })
 
+  it('inherits, clears, and overrides summarization request controls', () => {
+    const config = resolveConfig({
+      summarizationProvider: 'default-provider',
+      summarizationModel: 'default-model',
+      summarizationReasoningEffort: 'high',
+      summarizationFast: true,
+      modelPolicies: [
+        { provider: 'inherit-provider', model: MODEL },
+        { provider: 'clear-provider', model: MODEL, summarizationReasoningEffort: '', summarizationFast: false },
+        { provider: 'replace-provider', model: MODEL, summarizationReasoningEffort: 'low', summarizationFast: true },
+      ],
+    })
+
+    expect(config).toMatchObject({ summarizationReasoningEffort: 'high', summarizationFast: true })
+    expect(resolveTargetPolicy(config, { provider: 'inherit-provider', model: MODEL }))
+      .toMatchObject({ summarizationReasoningEffort: 'high', summarizationFast: true })
+    const cleared = resolveTargetPolicy(config, { provider: 'clear-provider', model: MODEL })
+    expect(cleared).not.toHaveProperty('summarizationReasoningEffort')
+    expect(cleared.summarizationFast).toBe(false)
+    expect(resolveTargetPolicy(config, { provider: 'replace-provider', model: MODEL }))
+      .toMatchObject({ summarizationReasoningEffort: 'low', summarizationFast: true })
+  })
+
+  it('resolves an empty top-level summarization effort to absent', () => {
+    const config = resolveConfig({ summarizationReasoningEffort: '' })
+    expect(config).not.toHaveProperty('summarizationReasoningEffort')
+    expect(resolveTargetPolicy(config, { provider: MODEL, model: MODEL }))
+      .not.toHaveProperty('summarizationReasoningEffort')
+  })
+
+  it('keeps compaction specs free of omitted summarization controls', () => {
+    const policy = resolveTargetPolicy(resolveConfig({}), { provider: MODEL, model: MODEL })
+    const spec = resolveCompactSpec(policy, 272_000, 128_000)
+    expect(spec).not.toHaveProperty('summarizationReasoningEffort')
+    expect(spec).not.toHaveProperty('summarizationFast')
+  })
+
   it('validates common values and pressure-policy invariants', () => {
     const bad = [
       [{ maxTokens: 0 }, /maxTokens/],
@@ -595,6 +632,17 @@ describe('compact configuration and defaults', () => {
       [{ summarizationModel: MODEL }, /must be set together/],
       [{ summarizationProvider: '' }, /must be set together/],
       [{ summarizationModel: '' }, /must be set together/],
+      [{ summarizationReasoningEffort: 1 }, /summarizationReasoningEffort must be a string/],
+      [{ summarizationReasoningEffort: '   ' }, /summarizationReasoningEffort.*whitespace/],
+      [{ summarizationReasoningEffort: ' high ' }, /summarizationReasoningEffort.*whitespace/],
+      [{ summarizationFast: 'yes' }, /summarizationFast must be a boolean/],
+      [
+        { modelPolicies: [{ provider: MODEL, model: MODEL, summarizationReasoningEffort: 1 }] },
+        /summarizationReasoningEffort must be a string/,
+      ],
+      [{ modelPolicies: [{ provider: MODEL, model: MODEL, summarizationReasoningEffort: 'high ' }] }, /summarizationReasoningEffort.*whitespace/],
+      [{ modelPolicies: [{ provider: MODEL, model: MODEL, summarizationFast: 1 }] }, /summarizationFast must be a boolean/],
+      [{ modelPolicies: [{ provider: MODEL, model: MODEL, summarizationEffort: 'high' }] }, /unknown key "summarizationEffort"/],
       [{ thresholdRatio: 0 }, /number in \(0, 1\]/],
       [{ thresholdRatio: 1.1 }, /number in \(0, 1\]/],
       [{ retainRatio: 0.9 }, /retainRatio \(0.9\) must be less than the resolved thresholdRatio \(0.8\)/],
@@ -1531,12 +1579,24 @@ describe('compaction region transaction', () => {
 class ScriptedAdapter extends LlmAdapter {
   lastOptions: GenerateOptions | undefined
   usage: TokenUsage | undefined
+  reasoning: LlmResolvedModelInfo['reasoning']
+  fast: LlmResolvedModelInfo['fast']
 
   constructor(
     private readonly blocks: readonly ContentBlock[],
     private readonly finish: (StreamChunk & { type: 'finish' })['reason'] = { kind: 'stop' },
   ) {
     super()
+  }
+
+  override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+    return Promise.resolve({
+      provider,
+      id: model,
+      name: model,
+      ...this.reasoning === undefined ? {} : { reasoning: this.reasoning },
+      ...this.fast === undefined ? {} : { fast: this.fast },
+    })
   }
 
   override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -1674,6 +1734,114 @@ describe('default one-shot summarizer', () => {
     })
     const instruction = adapter.lastOptions?.messages.at(-1)?.content[0]
     expect(instruction?.type === 'text' ? instruction.text : '').toContain('CONTEXT CHECKPOINT COMPACTION')
+  })
+
+  it('omits summarization controls by default without resolving model capabilities', async () => {
+    const { adapter, compact, ctx } = await summarizerHarness([{ type: 'text', text: 'summary' }], undefined, MODEL, {
+      auto: false,
+      summarizationProvider: MODEL,
+      summarizationModel: MODEL,
+    })
+    const resolveModelInfo = vi.spyOn(ctx.llm, 'resolveModelInfo')
+    const output = await compact.runSummarize(
+      promptInput('transcript'),
+      agent(await conversation(ctx, 1), MODEL),
+      SIGNAL,
+    )
+
+    expect(resolveModelInfo).not.toHaveBeenCalled()
+    expect(adapter.lastOptions).not.toHaveProperty('reasoningEffort')
+    expect(adapter.lastOptions).not.toHaveProperty('fast')
+    expect(output).not.toHaveProperty('reasoningEffort')
+    expect(output).not.toHaveProperty('fast')
+  })
+
+  it('passes configured reasoning effort and fast control and records them durably', async () => {
+    const { adapter, compact, ctx } = await summarizerHarness([{ type: 'text', text: 'summary' }], undefined, MODEL, {
+      auto: false,
+      summarizationReasoningEffort: 'high',
+      summarizationFast: true,
+    })
+    adapter.reasoning = {
+      efforts: [
+        { id: brandString<ReasoningEffortId>('low'), name: 'Low' },
+        { id: brandString<ReasoningEffortId>('high'), name: 'High' },
+      ],
+    }
+    adapter.fast = {}
+    const session = await conversation(ctx, 3, 'large history '.repeat(500))
+    const nodes = [...session.surface.nodes]
+    const result = await compact.compactRegion(nodes[0]!, nodes[3]!, agent(session, MODEL), SIGNAL)
+
+    expect(result.shadowedSeqs).toEqual(nodes.slice(0, 4))
+    expect(adapter.lastOptions?.reasoningEffort).toBe('high')
+    expect(adapter.lastOptions?.fast).toBe(true)
+    const summaryEvent = session.snapshotEvents().findLast(event => event.type === 'compaction/summary')
+    expect(summaryEvent?.data).toMatchObject({
+      provider: MODEL,
+      model: MODEL,
+      llmStreamCall: true,
+      reasoningEffort: 'high',
+      fast: true,
+    })
+  })
+
+  it('rejects an unsupported reasoning effort before streaming', async () => {
+    const unsupported: Array<LlmResolvedModelInfo['reasoning']> = [
+      undefined,
+      { efforts: [{ id: brandString<ReasoningEffortId>('low'), name: 'Low' }] },
+    ]
+    for (const reasoning of unsupported) {
+      const { adapter, compact, ctx } = await summarizerHarness([{ type: 'text', text: 'summary' }], undefined, MODEL, {
+        auto: false,
+        summarizationReasoningEffort: 'high',
+      })
+      adapter.reasoning = reasoning
+      const error = await compact.runSummarize(
+        promptInput('transcript'),
+        agent(await conversation(ctx, 1), MODEL),
+        SIGNAL,
+      ).catch((caught: unknown) => caught)
+
+      expect(error).toBeInstanceOf(LlmError)
+      expect(error).toMatchObject({ code: 'UNSUPPORTED_REASONING_EFFORT' })
+      expect((error as Error).message)
+        .toContain(`provider "${MODEL}" model "${MODEL}" does not support reasoning effort "high"`)
+      expect(adapter.lastOptions).toBeUndefined()
+    }
+  })
+
+  it('rejects fast=true without a declared fast tier before streaming', async () => {
+    const { adapter, compact, ctx } = await summarizerHarness([{ type: 'text', text: 'summary' }], undefined, MODEL, {
+      auto: false,
+      summarizationFast: true,
+    })
+    const error = await compact.runSummarize(
+      promptInput('transcript'),
+      agent(await conversation(ctx, 1), MODEL),
+      SIGNAL,
+    ).catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(LlmError)
+    expect(error).toMatchObject({ code: 'UNSUPPORTED_FAST' })
+    expect((error as Error).message).toContain(`provider "${MODEL}" model "${MODEL}" does not support fast mode`)
+    expect(adapter.lastOptions).toBeUndefined()
+  })
+
+  it('passes fast=false on a route without a fast tier', async () => {
+    const { adapter, compact, ctx } = await summarizerHarness([{ type: 'text', text: 'summary' }], undefined, MODEL, {
+      auto: false,
+      summarizationFast: false,
+    })
+    const output = await compact.runSummarize(
+      promptInput('transcript'),
+      agent(await conversation(ctx, 1), MODEL),
+      SIGNAL,
+    )
+
+    expect(adapter.lastOptions?.fast).toBe(false)
+    expect(output).toMatchObject({ fast: false })
+    expect(output).not.toHaveProperty('reasoningEffort')
   })
 
   it('replays the conversation prefix and appends the instruction as the final message', async () => {

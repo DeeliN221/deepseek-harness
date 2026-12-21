@@ -58,6 +58,8 @@ With an exact live agent idle, an active armed goal, and remaining capacity, the
 
 A round starts only at whole-agent idle and, when the subagent service is loaded, only after the agent's progressing descendants settle; completion, pause, and blocking suppress continuation; a host-initiated pause also aborts the turn already running, while a model-initiated pause inside its own turn finishes normally. An edit only invalidates an in-flight round through the revision fence, and the driver continues the new revision. A turn ended by the model output limit is not a human stop: continuation stays armed and the next round starts, and only three consecutive truncations block the goal with the stable code `max-tokens`. The driver also stops on its own when a durability write fails, the agent is cancelled, the plugin unloads, or the round cap is exhausted — at the cap it records a blocker with the stable code `round-limit`. Cancellation never auto-restarts a round: a goal whose round was under way is paused at the next idle point, and a cancellation unrelated to a goal attempt only disarms continuation. Agent disposal, such as a graceful process shutdown or a reload of the plugin that owns the Agent, aborts the round with the `disposed` cause and only disarms continuation, so the goal stays active, as on plugin unload; user, parent, and hook cancellations still pause it. A round prompt still queued when the agent reaches idle is removed from the inbox, so later human input does not wait behind it; when the cancelled turn belonged to other work, continuation is disarmed rather than paused.
 
+A goal with night mode also stops at its declared `deadlineAt`, at its round budget (`maxGoalRounds`), or at its optional token budget. Before the deadline, the driver reserves `wrapUpReserveMs` for wrap-up: a round started inside that window carries the wrap-up instruction that asks the model to submit the morning handoff with `update_goal action handoff`; without one, the host writes a fallback handoff. Stopping a night run records the fixed morning handoff and pauses the goal. While a night run is open, approval requests are rejected and user questions receive skipped answers; both are recorded as durable `goal/night` skip records. Deadlines and budgets are enforced by timers even while a turn is running, so a running turn is cancelled when the night stop commits.
+
 ### After resume, fork, or unload
 
 The turn-end self-check stops when the model declares `done` or `blocked`, when a human message starts a new request, when a delegated subagent owns the session, when a goal exists on the agent, or when `turnGuardMaxRounds` is exhausted for that request; a user cancellation suppresses the next question. A self-check turn ends at its own `done` declaration — that tool result concludes the turn — so an explanation the user must see has to ride the same message as `turn_status`, while `continue` and `blocked` still spend the model's next step (a block needs its reason). A turn the Host disposed — a shutdown, or a reload of the plugin that owns the Agent — queues no question either: the next Host continues that request through its own restart recovery, and a question queued here would reach it as a second continuation of the same interruption. Its rounds never consume a goal's allowance.
@@ -66,7 +68,7 @@ A deterministic failure — a missing, malformed, or unreachable working directo
 
 `UNSUPPORTED_REASONING_EFFORT` and `UNKNOWN_MODEL` suppress further self-checks for the current human request while preserving the original turn error, task status, and selected model and effort. After correcting the selection or restoring the catalog, send a new human message to restore self-checks. Selection changes alone do not wake the agent, and automatic messages do not clear this suppression.
 
-Mounting the driver over an existing agent never arms a goal, and after session resume or fork an active goal stays disarmed until an explicit human-authorized resume — the driver never revives work on its own. Unloading the plugin cancels any in-flight round and ensures no later round starts.
+Mounting the driver over an existing agent never arms a goal, and after session resume or fork an active goal stays disarmed until an explicit human-authorized resume — the driver never revives work on its own. Unloading the plugin cancels any in-flight round and ensures no later round starts. A session-start edge, restart, or driver reload reconciles an open night goal instead: a recorded handoff that never reached its pause is paused, an expired or over-budget run writes its handoff and pauses, and a still-valid run is rearmed through `resume()`, which advances the revision and fences tasks from before the restart. A completed night handoff followed by a human resume leaves night mode ended; a new declaration allocates a fresh run id.
 
 -----
 
@@ -117,7 +119,7 @@ The driver consumes the goal state and defers policy to the goal tools; read the
 
 #### What the model sees
 
-Each admitted round is one retained user-role `<goal_round>` block naming the full objective and positive round number. Earlier human messages, goal-state snapshots, assistant output, and tool records remain in the same session history.
+Each admitted round is one retained user-role `<goal_round>` block naming the full objective and positive round number. Earlier human messages, goal-state snapshots, assistant output, and tool records remain in the same session history. A round of an open night run also names the deadline and token status; a round inside the wrap-up window adds the wrap-up and handoff instruction.
 
 #### Token effect
 
@@ -137,7 +139,7 @@ These limits define when the driver is a poor fit or needs special care. They ar
 - **No independent evaluator** — the model-facing goal policy decides when evidence is sufficient for completion and whether a blocker is semantically unchanged; evaluator-backed certification remains deferred.
 - **Same-session execution only** — this package deliberately does not spawn a fresh agent, fork a session prefix, or implement Ralph-style independent attempts; that workflow belongs to its own plugin layer.
 - **Accepted-queue unload race** — Cordis plugin unload is asynchronous. A goal prompt already accepted by the agent inbox can begin and consume its round before unload starts; teardown then cancels the request, disarms the goal, and awaits quiescence. No later round starts.
-- **Round cap, not resource budget** — token, currency, time, and provider quota policies remain independent. Their session events are not attributed to the goal message or mapped into goal blocker codes.
+- **Night-mode budgets, not a general resource policy** — ordinary goals limit rounds only; a declared night run adds its wall-clock deadline, wrap-up reserve, and optional token budget, after which the driver stops and writes the morning handoff. Currency, provider quota, and risk thresholds remain outside the goal domain.
 - **No abnormal auto-retry** — transient provider and persistence failures require a later human-authorized resume rather than an implicit retry policy.
 
 <a id="dev-note"></a>

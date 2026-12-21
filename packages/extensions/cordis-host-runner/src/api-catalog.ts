@@ -2695,6 +2695,23 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the tombstone ref whose revision is one past the cleared snapshot.',
       },
       {
+        signature: 'declareNight(agent: Agent, ref: GoalRef, policy: GoalNightPolicy): GoalView',
+        description: 'Declare or replace night-mode limits for the current active goal. A new declaration allocates a fresh run id, fencing records from an earlier run.',
+        parameters: [{ name: 'agent', description: 'owning live agent.' }, { name: 'ref', description: 'expected current revision.' }, { name: 'policy', description: 'deadline, wrap-up reserve, and optional token budget.' }],
+        returns: 'the updated live view carrying the night run.',
+      },
+      {
+        signature: 'recordNightSkip(agent: Agent, ref: GoalRef, request: RecordGoalNightSkipRequest): void',
+        description: 'Record one action automatically skipped during the current night run. Requires the exact current goal revision, the current run id, and armed automatic continuation, so a stale or shut-down task cannot write back.',
+        parameters: [{ name: 'agent', description: 'owning live agent.' }, { name: 'ref', description: 'expected current revision.' }, { name: 'request', description: 'run id and the skipped action\'s classification and reason.' }],
+      },
+      {
+        signature: 'endNight(agent: Agent, ref: GoalRef, request: EndGoalNightRequest): GoalView',
+        description: 'Stop the current night run by writing its morning handoff and pausing the goal. The handoff is committed before the pause so a crash between the two leaves a durable handoff that recovery completes by pausing the goal.',
+        parameters: [{ name: 'agent', description: 'owning live agent.' }, { name: 'ref', description: 'expected current revision.' }, { name: 'request', description: 'run id, stop reason, and optional model-supplied handoff content.' }],
+        returns: 'the paused view carrying the morning handoff.',
+      },
+      {
         signature: '@Remote(\'create\') remoteExportCreate(agent: Agent, request: CreateGoalRequest): CreateGoalResult',
         description: 'Create one Goal through the remote boundary.',
         parameters: [{ name: 'agent', description: 'exact live Agent resolved from the wire identity.' }, { name: 'request', description: 'objective and optional round cap.' }],
@@ -8706,7 +8723,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CreateGoalRequest',
-    declaration: 'export interface CreateGoalRequest {\n    readonly objective: string;\n    readonly maxGoalRounds?: number;\n}',
+    declaration: 'export interface CreateGoalRequest {\n    readonly objective: string;\n    readonly maxGoalRounds?: number;\n    readonly night?: GoalNightPolicy;\n}',
   },
   {
     name: 'CreateGoalResult',
@@ -9147,6 +9164,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'EncodedImageAttachment',
     declaration: 'export interface EncodedImageAttachment {\n    mediaType: ImageMediaType;\n    data: string;\n    name?: string;\n}',
+  },
+  {
+    name: 'EndGoalNightRequest',
+    declaration: 'export interface EndGoalNightRequest {\n    readonly nightId: NightRunId;\n    readonly reason: GoalNightStopReason;\n    readonly handoff?: GoalNightHandoffInput;\n}',
   },
   {
     name: 'EnteredWorktree',
@@ -9849,6 +9870,38 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type GoalId = Branded<\'GoalId\'>;',
   },
   {
+    name: 'GoalNightHandoff',
+    declaration: 'export interface GoalNightHandoff extends GoalNightHandoffInput {\n    readonly resumePosition: string;\n}',
+  },
+  {
+    name: 'GoalNightHandoffInput',
+    declaration: 'export interface GoalNightHandoffInput {\n    readonly completed: readonly string[];\n    readonly unfinished: readonly string[];\n    readonly risks: readonly string[];\n}',
+  },
+  {
+    name: 'GoalNightHandoffRecord',
+    declaration: 'export interface GoalNightHandoffRecord extends GoalNightHandoff {\n    readonly reason: GoalNightStopReason;\n    readonly roundsStarted: number;\n    readonly tokensUsed: number;\n    readonly at: number;\n    readonly goalRevision: number;\n}',
+  },
+  {
+    name: 'GoalNightPolicy',
+    declaration: 'export interface GoalNightPolicy {\n    readonly deadlineAt: number;\n    readonly wrapUpReserveMs: number;\n    readonly maxTokens?: number;\n}',
+  },
+  {
+    name: 'GoalNightSkip',
+    declaration: 'export interface GoalNightSkip {\n    readonly at: number;\n    readonly kind: GoalNightSkipKind;\n    readonly subject: string;\n    readonly reason: string;\n}',
+  },
+  {
+    name: 'GoalNightSkipKind',
+    declaration: 'export type GoalNightSkipKind = \'decision\' | \'high-risk\';',
+  },
+  {
+    name: 'GoalNightStopReason',
+    declaration: 'export type GoalNightStopReason = \'deadline\' | \'round-limit\' | \'token-limit\' | \'handoff\';',
+  },
+  {
+    name: 'GoalNightView',
+    declaration: 'export interface GoalNightView {\n    readonly nightId: NightRunId;\n    readonly policy: GoalNightPolicy;\n    readonly declaredAt: number;\n    readonly skips: readonly GoalNightSkip[];\n    readonly tokensUsed: number;\n    readonly handoff?: GoalNightHandoffRecord;\n}',
+  },
+  {
     name: 'GoalOperation',
     declaration: 'export type GoalOperation = \'create\' | \'edit\' | \'pause\' | \'resume\' | \'complete\' | \'block\' | \'clear\';',
   },
@@ -9866,7 +9919,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GoalView',
-    declaration: 'export interface GoalView extends GoalSnapshot {\n    readonly roundsStarted: number;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n    readonly activation: GoalActivation;\n}',
+    declaration: 'export interface GoalView extends GoalSnapshot {\n    readonly roundsStarted: number;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n    readonly activation: GoalActivation;\n    readonly night?: GoalNightView;\n}',
   },
   {
     name: 'GrantRecord',
@@ -11069,6 +11122,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type NativePrepare = Pick<z.infer<typeof Prepare>, \'pointer\'>;',
   },
   {
+    name: 'NightRunId',
+    declaration: 'export type NightRunId = Branded<\'NightRunId\'>;',
+  },
+  {
     name: 'NormalRetryPolicyConfig',
     declaration: 'export interface NormalRetryPolicyConfig {\n    mode: \'normal\';\n    maxRetries?: number;\n    retryableCodes?: string[];\n    backoff?: BackoffConfig;\n}',
   },
@@ -11719,6 +11776,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ReconnectShareRequest',
     declaration: 'export interface ReconnectShareRequest {\n    readonly shareId: string;\n}',
+  },
+  {
+    name: 'RecordGoalNightSkipRequest',
+    declaration: 'export interface RecordGoalNightSkipRequest {\n    readonly nightId: NightRunId;\n    readonly kind: GoalNightSkipKind;\n    readonly subject: string;\n    readonly reason: string;\n}',
   },
   {
     name: 'RecurringScheduleRecord',

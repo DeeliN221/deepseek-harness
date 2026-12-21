@@ -49,6 +49,10 @@ declare module '@deepseek-ai/dsh-session/types' {
       model: string
       /** The generation cap the summarize call sent, when one applied. */
       maxTokens?: number
+      /** Exact reasoning effort sent on the summarization request, when one was configured. */
+      reasoningEffort?: string
+      /** Exact fast service-tier control sent on the summarization request, when one was configured. */
+      fast?: boolean
       /** Provider-reported token usage for the summarization request, when emitted. */
       usage?: TokenUsage
     } & (

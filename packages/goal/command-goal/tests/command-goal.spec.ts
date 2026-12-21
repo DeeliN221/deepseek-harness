@@ -355,4 +355,33 @@ describe('/goal attachments', () => {
     expect(result.kind).toBe('error')
     expect(followup).not.toHaveBeenCalled()
   })
+
+
+  it('shows declared night state and the morning handoff', async () => {
+    const test = await harness()
+    const created = test.ctx.goals.create(test.agent, {
+      objective: 'overnight objective',
+      night: { deadlineAt: Date.now() + 60_000, wrapUpReserveMs: 10_000, maxTokens: 1000 },
+    })
+    const nightId = created.night?.nightId
+    if (nightId === undefined) throw new Error('expected night run')
+    test.ctx.goals.recordNightSkip(test.agent, ref(created), {
+      nightId, kind: 'decision', subject: 'branch choice', reason: 'night skip',
+    })
+    test.ctx.goals.endNight(test.agent, ref(created), {
+      nightId, reason: 'deadline',
+      handoff: { completed: ['shipped A'], unfinished: ['B pending'], risks: ['C unstable'] },
+    })
+    const result = await run(test)
+    expect(result.kind).toBe('success')
+    if (result.kind !== 'success') throw new Error('expected success')
+    expect(result.text).toContain('Night: deadline ')
+    expect(result.text).toContain('tokens 0/1000, skipped 1')
+    expect(result.text).toContain('Handoff (deadline, round 0, tokens 0):')
+    expect(result.text).toContain('Completed: shipped A')
+    expect(result.text).toContain('Unfinished: B pending')
+    expect(result.text).toContain('Risks: C unstable; 1 action(s) were skipped')
+    expect(result.text).toContain('Resume: session ')
+  })
+
 })

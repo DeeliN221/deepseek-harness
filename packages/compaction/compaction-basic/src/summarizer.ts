@@ -5,10 +5,11 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import { contentHasImage, BlockAssembler, LlmError } from '@deepseek-ai/dsh-llm'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type {
-  ContentBlock, FinishReason, GenerateOptions, Message, RequestMessage, TokenUsage, ToolSchema,
+  ContentBlock, FinishReason, GenerateOptions, Message, ReasoningEffortId, RequestMessage, TokenUsage, ToolSchema,
 } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 
@@ -16,6 +17,10 @@ interface SummaryConfig {
   readonly summarizationProvider: string
   readonly summarizationModel: string
   readonly maxTokens: number
+  /** Reasoning effort requested for the summarization call; empty or absent sends none. */
+  readonly summarizationReasoningEffort?: string
+  /** Fast service-tier control for the summarization call; absent sends none. */
+  readonly summarizationFast?: boolean
 }
 
 /** Exact provider/model pair that receives one summarization request. */
@@ -71,6 +76,10 @@ export type SummaryResult = {
   provider: string
   model: string
   maxTokens?: number
+  /** Reasoning effort sent on the summarization request, when one was configured. */
+  reasoningEffort?: string
+  /** Fast service-tier control sent on the summarization request, when one was configured. */
+  fast?: boolean
   /** Provider-reported usage for this summarization request. */
   usage?: TokenUsage
 } & (
@@ -118,6 +127,27 @@ export async function summarizeWithLlm(
     )
   }
 
+  const configuredEffort = config.summarizationReasoningEffort
+  const reasoningEffort = configuredEffort === undefined || configuredEffort.length === 0
+    ? undefined
+    : configuredEffort
+  const fast = config.summarizationFast
+  if (reasoningEffort !== undefined || fast !== undefined) {
+    const info = await ctx.llm.resolveModelInfo(target.provider, target.model, signal)
+    if (reasoningEffort !== undefined
+      && info.reasoning?.efforts.some(effort => effort.id === reasoningEffort) !== true) {
+      throw new LlmError(
+        `provider "${target.provider}" model "${target.model}" does not support reasoning effort "${reasoningEffort}"`,
+        'UNSUPPORTED_REASONING_EFFORT',
+      )
+    }
+    if (fast === true && info.fast === undefined) {
+      throw new LlmError(
+        `provider "${target.provider}" model "${target.model}" does not support fast mode`,
+        'UNSUPPORTED_FAST',
+      )
+    }
+  }
   const assembler = new BlockAssembler()
   const messages: RequestMessage[] = [
     ...input.messages,
@@ -135,6 +165,8 @@ export async function summarizeWithLlm(
     maxTokens: config.maxTokens,
     sessionId: agent.session.id,
     purpose: 'compaction',
+    ...reasoningEffort === undefined ? {} : { reasoningEffort: brandString<ReasoningEffortId>(reasoningEffort) },
+    ...fast === undefined ? {} : { fast },
     ...signal === undefined ? {} : { signal },
   }
   for await (const chunk of ctx.llm.stream(options)) assembler.push(chunk)
@@ -153,6 +185,8 @@ export async function summarizeWithLlm(
     provider: options.provider,
     model: options.model,
     maxTokens: config.maxTokens,
+    ...reasoningEffort === undefined ? {} : { reasoningEffort },
+    ...fast === undefined ? {} : { fast },
     ...(assembler.usage === undefined ? {} : { usage: assembler.usage }),
   }
 }

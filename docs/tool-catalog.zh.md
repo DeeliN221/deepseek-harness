@@ -1838,7 +1838,7 @@ glob 和 grep 是无条件可用的发现工具，通过 ctx.subprocess spawn �
 
 ### `create_goal`
 
-创建一个持久化目标，使当前会话跨自动延续 Round 持续工作。当直接人类请求是长期目标时使用，即使用户没有说「目标」；不要用于单轮工作。
+创建一个持久化目标，使当前会话跨自动延续 Round 持续工作。当直接人类请求是长期目标时使用，即使用户没有说「目标」；不要用于单轮工作。仅当直接人类明确要求夜间或无人值守运行时，才可使用夜间模式字段。
 
 ```json
 {
@@ -1851,6 +1851,18 @@ glob 和 grep 是无条件可用的发现工具，通过 ctx.subprocess spawn �
     "max_goal_rounds": {
       "type": "number",
       "description": "Optional positive safe-integer limit on automatic continuation rounds."
+    },
+    "night_deadline_at": {
+      "type": "string",
+      "description": "Optional ISO-8601 timestamp with a timezone offset or Z when the night run must stop. Requires night_wrap_up_reserve_minutes."
+    },
+    "night_wrap_up_reserve_minutes": {
+      "type": "number",
+      "description": "Minutes before night_deadline_at reserved for wrap-up instead of new work; required with night_deadline_at."
+    },
+    "night_max_tokens": {
+      "type": "number",
+      "description": "Optional positive cumulative token budget for the night run; the round budget is max_goal_rounds."
     }
   },
   "required": [
@@ -1892,13 +1904,15 @@ glob 和 grep 是无条件可用的发现工具，通过 ctx.subprocess spawn �
     },
     "action": {
       "type": "string",
-      "description": "edit, pause, and resume require a direct top-level human request. complete and blocked are also allowed during an automatic continuation of this goal; blocked is rejected before the configured minimum round count.",
+      "description": "edit, pause, resume, and night require a direct top-level human request. complete and blocked are also allowed during an automatic continuation of this goal; blocked is rejected before the configured minimum round count. handoff is allowed during the current goal round of an open night run and records the morning handoff before pausing the goal.",
       "enum": [
         "edit",
         "pause",
         "resume",
         "complete",
-        "blocked"
+        "blocked",
+        "night",
+        "handoff"
       ]
     },
     "objective": {
@@ -1912,6 +1926,39 @@ glob 和 grep 是无条件可用的发现工具，通过 ctx.subprocess spawn �
     "blocked_reason": {
       "type": "string",
       "description": "Required only with action blocked: the concrete condition that persisted across rounds and blocks progress."
+    },
+    "night_deadline_at": {
+      "type": "string",
+      "description": "Valid with action night: ISO-8601 timestamp with a timezone offset or Z when the night run must stop."
+    },
+    "night_wrap_up_reserve_minutes": {
+      "type": "number",
+      "description": "Valid with action night: minutes before night_deadline_at reserved for wrap-up instead of new work."
+    },
+    "night_max_tokens": {
+      "type": "number",
+      "description": "Valid with action night: optional positive cumulative token budget for the run."
+    },
+    "completed": {
+      "type": "array",
+      "description": "Required with action handoff: concrete items completed before the night stop.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "unfinished": {
+      "type": "array",
+      "description": "Required with action handoff: concrete items still unfinished at the night stop.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "risks": {
+      "type": "array",
+      "description": "Required with action handoff: concrete risks or caveats for the next session.",
+      "items": {
+        "type": "string"
+      }
     }
   },
   "required": [

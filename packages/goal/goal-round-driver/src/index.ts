@@ -8,12 +8,20 @@ import z from '@deepseek-ai/schemastery'
 import { FiberState } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
-import type { GoalMessageSource, GoalRef, GoalView } from '@deepseek-ai/dsh-goal'
+import type {
+  GoalMessageSource,
+  GoalNightStopReason,
+  GoalNightView,
+  GoalRef,
+  GoalView,
+} from '@deepseek-ai/dsh-goal'
 import { HarnessError, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, MessageId, MessageSource } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
+import type {} from '@deepseek-ai/dsh-user-approval/types'
+import type {} from '@deepseek-ai/dsh-user-questions/types'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { renderGoalRoundPrompt } from './prompt.ts'
 import {
@@ -56,6 +64,9 @@ export const inject = ['agents', 'goals', 'sessions', 'tools', 'systemPrompt']
 
 /** Consecutive truncated model outputs tolerated before a goal gives up. */
 const MAX_CONSECUTIVE_TRUNCATIONS = 3
+
+/** Platform timer bound; longer night boundaries reschedule when it fires. */
+const MAX_TIMER_DELAY_MS = 2_147_483_647
 
 /** Turn-end self-check policy; goal-round scheduling itself remains config-free. */
 export interface Config {
@@ -105,6 +116,24 @@ interface DriverState {
   guardSuppressed: boolean
   /** Turn-end self-check facts for the current human request. */
   readonly guard: TurnGuardState
+  /** Process-local timers for the current night run's wrap-up boundary and deadline. */
+  readonly nightTimers: NightTimers
+  /** Recent approval asks indexed by request id, retained until their decisions. */
+  readonly approvalAsks: Map<string, RecordedApprovalAsk>
+  /** Whether a session-start edge still needs night reconciliation before continuation. */
+  needsNightReconcile: boolean
+}
+
+/** Process-local night timer handles owned by one driver state. */
+interface NightTimers {
+  reserve: ReturnType<typeof setTimeout> | undefined
+  deadline: ReturnType<typeof setTimeout> | undefined
+}
+
+/** One recorded approval ask awaiting its decision. */
+interface RecordedApprovalAsk {
+  readonly toolName: string
+  readonly reason?: string
 }
 
 /** Whether a source identifies an automatic, positive-numbered goal round. */
@@ -160,6 +189,9 @@ export function apply(ctx: Context, config: Config = {}): void {
       truncated: 0,
       guardSuppressed: false,
       guard: createTurnGuardState(),
+      nightTimers: { reserve: undefined, deadline: undefined },
+      approvalAsks: new Map(),
+      needsNightReconcile: false,
     }
     states.set(agent, state)
     return state
@@ -193,6 +225,191 @@ export function apply(ctx: Context, config: Config = {}): void {
   /** Whether this exact agent is a delegated subagent rather than the session root. */
   function delegated(agent: Agent): boolean {
     return agent.session.header.origin === 'subagent'
+  }
+
+  /**
+   * The open night view for this exact armed active goal, if any. An active
+   * goal whose handoff is already recorded but whose pause has not yet
+   * committed is also open so recovery finishes the stop.
+   */
+  function openNight(goal: GoalView | undefined): GoalNightView | undefined {
+    if (goal === undefined || goal.phase !== 'active' || goal.activation !== 'armed') return undefined
+    const night = goal.night
+    if (night === undefined) return undefined
+    if (night.handoff !== undefined && goal.revision !== night.handoff.goalRevision) return undefined
+    return night
+  }
+
+  /** The first reached night limit, if any. */
+  function nightStopReason(goal: GoalView, night: GoalNightView, now: number): GoalNightStopReason | undefined {
+    if (now >= night.policy.deadlineAt) return 'deadline'
+    if (goal.roundsStarted >= goal.maxGoalRounds) return 'round-limit'
+    if (night.policy.maxTokens !== undefined && night.tokensUsed >= night.policy.maxTokens) return 'token-limit'
+    return undefined
+  }
+
+  /** Drop both scheduled night boundaries for one lifecycle. */
+  function clearNightTimers(state: DriverState): void {
+    if (state.nightTimers.reserve !== undefined) {
+      clearTimeout(state.nightTimers.reserve)
+      state.nightTimers.reserve = undefined
+    }
+    if (state.nightTimers.deadline !== undefined) {
+      clearTimeout(state.nightTimers.deadline)
+      state.nightTimers.deadline = undefined
+    }
+  }
+
+  /** End the current night run and record why, logging any stale-state failure. */
+  function endOpenNight(state: DriverState, goal: GoalView, night: GoalNightView, reason: GoalNightStopReason): void {
+    try {
+      ctx.goals.endNight(state.agent, goalRef(goal), { nightId: night.nightId, reason })
+    } catch (error: unknown) {
+      ctx.logger.warn(`goal-round-driver: could not end night run for agent "${state.agent.id}": ${renderThrown(error)}`)
+      disarm(state)
+    }
+  }
+
+  /** Pause an active goal whose recorded handoff stopped at an interrupted pause. */
+  function finishInterruptedNightStop(state: DriverState, goal: GoalView): void {
+    try {
+      ctx.goals.pause(state.agent, goalRef(goal))
+    } catch (error: unknown) {
+      ctx.logger.warn(`goal-round-driver: could not pause stopped night goal for agent "${state.agent.id}": ${renderThrown(error)}`)
+      disarm(state)
+    }
+  }
+
+  /** Schedule the wrap-up boundary and hard deadline for the current night run. */
+  function syncNightTimers(state: DriverState): void {
+    clearNightTimers(state)
+    if (state.stopping || ctx.fiber.state !== FiberState.ACTIVE) return
+    if (ctx.agents.get(state.agent.id) !== state.agent) return
+    let goal: GoalView | undefined
+    try {
+      goal = currentGoal(state)
+    } catch (error: unknown) {
+      ctx.logger.warn(`goal-round-driver: could not read goal for night timers on agent "${state.agent.id}": ${renderThrown(error)}`)
+      return
+    }
+    const night = openNight(goal)
+    if (night === undefined || night.handoff !== undefined) return
+    const now = Date.now()
+    const { deadlineAt, wrapUpReserveMs } = night.policy
+    const reserveAt = deadlineAt - wrapUpReserveMs
+    if (reserveAt > now) {
+      const timer = setTimeout(() => {
+        state.nightTimers.reserve = undefined
+        if (state.stopping) return
+        requestDrive(state)
+        syncNightTimers(state)
+      }, Math.min(reserveAt - now, MAX_TIMER_DELAY_MS))
+      timer.unref()
+      state.nightTimers.reserve = timer
+    }
+    const deadlineTimer = setTimeout(() => {
+      state.nightTimers.deadline = undefined
+      if (state.stopping) return
+      settleNight(state)
+    }, Math.min(Math.max(0, deadlineAt - now), MAX_TIMER_DELAY_MS))
+    deadlineTimer.unref()
+    state.nightTimers.deadline = deadlineTimer
+  }
+
+  /** Enforce a reached deadline or budget even while a turn is running. */
+  function settleNight(state: DriverState): void {
+    if (state.stopping) return
+    if (ctx.agents.get(state.agent.id) !== state.agent) return
+    let goal: GoalView | undefined
+    try {
+      goal = currentGoal(state)
+    } catch (error: unknown) {
+      ctx.logger.warn(`goal-round-driver: could not read goal while settling night run on agent "${state.agent.id}": ${renderThrown(error)}`)
+      return
+    }
+    if (goal !== undefined && goal.phase === 'active' && goal.night !== undefined) {
+      const night = goal.night
+      if (night.handoff !== undefined && goal.revision === night.handoff.goalRevision) {
+        finishInterruptedNightStop(state, goal)
+      } else if (openNight(goal) !== undefined) {
+        const reason = nightStopReason(goal, night, Date.now())
+        if (reason !== undefined) endOpenNight(state, goal, night, reason)
+      }
+    }
+    syncNightTimers(state)
+  }
+
+  /**
+   * Reconcile a session-start, restart, or driver-reload edge for the current
+   * goal: complete an interrupted stop, stop an expired run, or rearm a valid
+   * night run by resuming it so pre-restart tasks hold stale revisions.
+   */
+  function reconcileNight(state: DriverState): void {
+    if (state.stopping || !state.needsNightReconcile) return
+    if (ctx.fiber.state !== FiberState.ACTIVE) return
+    if (ctx.agents.get(state.agent.id) !== state.agent) return
+    if (state.agent.status !== 'idle') return
+    state.needsNightReconcile = false
+    let goal: GoalView | undefined
+    try {
+      goal = currentGoal(state)
+    } catch (error: unknown) {
+      ctx.logger.warn(`goal-round-driver: could not reconcile night run for agent "${state.agent.id}": ${renderThrown(error)}`)
+      return
+    }
+    if (goal === undefined || goal.phase !== 'active' || goal.night === undefined) {
+      syncNightTimers(state)
+      return
+    }
+    const night = goal.night
+    if (night.handoff !== undefined) {
+      if (goal.revision === night.handoff.goalRevision) finishInterruptedNightStop(state, goal)
+      syncNightTimers(state)
+      requestDrive(state)
+      return
+    }
+    const reason = nightStopReason(goal, night, Date.now())
+    if (reason !== undefined) {
+      endOpenNight(state, goal, night, reason)
+      syncNightTimers(state)
+      return
+    }
+    if (goal.activation === 'disarmed') {
+      try {
+        ctx.goals.resume(state.agent, goalRef(goal))
+      } catch (error: unknown) {
+        ctx.logger.warn(`goal-round-driver: could not rearm night goal for agent "${state.agent.id}": ${renderThrown(error)}`)
+        disarm(state)
+        return
+      }
+    }
+    syncNightTimers(state)
+    requestDrive(state)
+  }
+
+  /** Schedule the session-start night reconciliation for one lifecycle. */
+  function scheduleNightReconcile(state: DriverState): void {
+    state.needsNightReconcile = true
+    const waitActive = (): void => {
+      if (state.stopping || !state.needsNightReconcile) return
+      if (ctx.fiber.state !== FiberState.ACTIVE) {
+        const timer = setTimeout(waitActive, 0)
+        timer.unref()
+        return
+      }
+      reconcileNight(state)
+    }
+    queueMicrotask(() => {
+      if (state.stopping) return
+      if (ctx.fiber.state === FiberState.ACTIVE) reconcileNight(state)
+      else waitActive()
+    })
+  }
+
+  /** Read the first question's short identity for a skip record. */
+  function questionSubject(questions: readonly { readonly question: string }[]): string {
+    const first = questions[0]?.question ?? 'question'
+    return questions.length <= 1 ? first : `${first} (+${questions.length - 1} more)`
   }
 
   /** Queue one turn-end self-check prompt when a turn ends with work still open. */
@@ -346,6 +563,21 @@ export function apply(ctx: Context, config: Config = {}): void {
 
     const goal = currentGoal(state)
     if (!drivable(goal)) return
+    if (goal.night !== undefined) {
+      const night = goal.night
+      if (night.handoff !== undefined) {
+        if (goal.revision === night.handoff.goalRevision) {
+          finishInterruptedNightStop(state, goal)
+          return
+        }
+      } else {
+        const reason = nightStopReason(goal, night, Date.now())
+        if (reason !== undefined) {
+          endOpenNight(state, goal, night, reason)
+          return
+        }
+      }
+    }
     // A round started while descendants progress would only wait for them.
     // Every goal mutation requests a checkpoint, so passing the recheck
     // proves this goal view is still current.
@@ -353,6 +585,13 @@ export function apply(ctx: Context, config: Config = {}): void {
     if (subagents !== undefined) {
       await Promise.race([subagents.waitForTreeWork(agent), unloading.promise])
       if (!readyAfterCheckpoint(state)) return
+    }
+    if (goal.night !== undefined && goal.night.handoff === undefined) {
+      const reason = nightStopReason(goal, goal.night, Date.now())
+      if (reason !== undefined) {
+        endOpenNight(state, goal, goal.night, reason)
+        return
+      }
     }
     if (goal.roundsStarted >= goal.maxGoalRounds) {
       ctx.goals.block(agent, goalRef(goal), {
@@ -363,7 +602,11 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
 
     const round = goal.roundsStarted + 1
-    const content = renderGoalRoundPrompt(goal, round)
+    const night = goal.night
+    const nightContext = night !== undefined && night.handoff === undefined
+      ? { wrapUp: Date.now() >= night.policy.deadlineAt - night.policy.wrapUpReserveMs }
+      : undefined
+    const content = renderGoalRoundPrompt(goal, round, nightContext)
     const message = createUserMessage({
       content,
       source: { kind: 'goal', goalId: goal.id, revision: goal.revision, round },
@@ -437,15 +680,22 @@ export function apply(ctx: Context, config: Config = {}): void {
     ctx.on('agent/error', ({ agent }) => {
       const state = stateFor(agent)
       disarm(state)
+      clearNightTimers(state)
     })
 
-    ctx.on('agent/disposed', ({ agent }) => { states.delete(agent) })
+    ctx.on('agent/disposed', ({ agent }) => {
+      const state = states.get(agent)
+      if (state !== undefined) clearNightTimers(state)
+      states.delete(agent)
+    })
     ctx.on('agent/created', ({ agent }) => {
       const state = stateFor(agent)
       state.attempt = undefined
       state.competingQueued = false
       state.needsCheckpoint = false
       state.truncated = 0
+      state.approvalAsks.clear()
+      scheduleNightReconcile(state)
     })
     ctx.on('agent/status', ({ agent, status }) => {
       const state = stateFor(agent)
@@ -472,6 +722,8 @@ export function apply(ctx: Context, config: Config = {}): void {
             disarm(state)
           }
         }
+        reconcileNight(state)
+        syncNightTimers(state)
         requestDrive(state)
         maybeGuard(state)
       }
@@ -486,6 +738,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         && ctx.agents.currentInitiator() !== agent) {
         agent.cancel({ kind: 'user' }, { keepInbox: true })
       }
+      syncNightTimers(state)
       requestDrive(state)
     })
 
@@ -526,6 +779,50 @@ export function apply(ctx: Context, config: Config = {}): void {
       }
     })
 
+    // Night mode skips instead of stalling on human input: approval-required
+    // actions are rejected and user questions receive skipped answers. The
+    // audit/approval events and durable skip records keep both visible.
+    ctx.on('approval/request', (request, next) => {
+      const state = states.get(request.agent)
+      if (state === undefined || state.stopping) return next()
+      let goal: GoalView | undefined
+      try {
+        goal = currentGoal(state)
+      } catch {
+        return next()
+      }
+      if (openNight(goal) === undefined) return next()
+      return Promise.resolve('rejected')
+    }, { prepend: true })
+    ctx.on('user-questions/request', async (request, next) => {
+      const agent = request.agent
+      if (agent === undefined) return next()
+      const state = states.get(agent)
+      if (state === undefined || state.stopping) return next()
+      let goal: GoalView | undefined
+      try {
+        goal = currentGoal(state)
+      } catch {
+        return next()
+      }
+      if (goal === undefined) return next()
+      const open = openNight(goal)
+      if (open === undefined || open.handoff !== undefined) return next()
+      const subject = questionSubject(request.questions)
+      try {
+        ctx.goals.recordNightSkip(agent, goalRef(goal), {
+          nightId: open.nightId,
+          kind: 'decision',
+          subject,
+          reason: 'Night mode skips user decisions automatically.',
+        })
+      } catch (error: unknown) {
+        ctx.logger.warn(`goal-round-driver: could not record skipped question for agent "${agent.id}": ${renderThrown(error)}`)
+        return next()
+      }
+      return { answers: request.questions.map(question => ({ id: question.id, selected: [] })) }
+    }, { prepend: true })
+
     ctx.on('session/event', (session: Session, event: SessionEvent) => {
       const agent = ctx.agents.get(session.id)
       if (agent === undefined || agent.session !== session) return
@@ -536,6 +833,54 @@ export function apply(ctx: Context, config: Config = {}): void {
             state.attempt.phase = 'admitted'
           }
           return
+        case 'goal/night':
+          syncNightTimers(state)
+          requestDrive(state)
+          return
+        case 'approval/asked':
+          state.approvalAsks.set(event.data.id, {
+            toolName: event.data.toolName,
+            ...event.data.reason === undefined ? {} : { reason: event.data.reason },
+          })
+          return
+        case 'approval/decided': {
+          const asked = state.approvalAsks.get(event.data.id)
+          state.approvalAsks.delete(event.data.id)
+          if (asked === undefined
+            || (event.data.outcome !== 'rejected' && event.data.outcome !== 'unavailable')) return
+          const outcome = event.data.outcome
+          queueMicrotask(() => {
+            if (state.stopping) return
+            let goal: GoalView | undefined
+            try {
+              goal = currentGoal(state)
+            } catch {
+              return
+            }
+            if (goal === undefined) return
+            const open = openNight(goal)
+            if (open === undefined || open.handoff !== undefined) return
+            try {
+              ctx.goals.recordNightSkip(state.agent, goalRef(goal), {
+                nightId: open.nightId,
+                kind: 'high-risk',
+                subject: asked.toolName,
+                reason: `Approval outcome "${outcome}"${asked.reason === undefined ? '' : `: ${asked.reason}`}`,
+              })
+            } catch (error: unknown) {
+              ctx.logger.warn(`goal-round-driver: could not record skipped approval for agent "${state.agent.id}": ${renderThrown(error)}`)
+            }
+          })
+          return
+        }
+        case 'assistant/message': {
+          const goal = currentGoal(state)
+          if (goal?.night !== undefined && goal.night.handoff === undefined
+            && goal.night.policy.maxTokens !== undefined) {
+            queueMicrotask(() => { settleNight(state) })
+          }
+          return
+        }
         case 'turn/start':
           // A started turn proves real work for the current human request.
           if (!delegated(agent)) state.guard.dirty = true
@@ -697,6 +1042,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     for (const agent of ctx.agents.list()) {
       const state = stateFor(agent)
       disarm(state)
+      scheduleNightReconcile(state)
     }
 
     // Yielded after listener registration, so this close runs first and the
@@ -706,6 +1052,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       const waits: Promise<void>[] = []
       for (const state of states.values()) {
         state.stopping = true
+        clearNightTimers(state)
         disarm(state)
         const attempt = state.attempt
         if (attempt !== undefined) {

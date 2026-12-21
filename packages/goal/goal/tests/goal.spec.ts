@@ -3,7 +3,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { agentEvents } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
+import { createMessage, createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import { buildForkSeed, type SessionId, SessionLogOffset, type UserMessage } from '@deepseek-ai/dsh-session'
 import type { Session as SessionInterface } from '@deepseek-ai/dsh-session'
@@ -11,13 +11,14 @@ import SessionStore, { type Session } from '@deepseek-ai/dsh-session-store'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { GoalId } from '@deepseek-ai/dsh-goal/types'
+import type { GoalId, NightRunId } from '@deepseek-ai/dsh-goal/types'
 import GoalService, {
   GoalError,
   decodeGoalChange,
+  decodeGoalNightChange,
   foldGoal,
 } from '@deepseek-ai/dsh-goal'
-import type { GoalChangeMeta, GoalRef, GoalSnapshotChangeMeta } from '@deepseek-ai/dsh-goal'
+import type { GoalChangeMeta, GoalNightChangeMeta, GoalRef, GoalSnapshotChangeMeta } from '@deepseek-ai/dsh-goal'
 import {
   checkpointRowsOf, createDetachedSession, createLiveSession, createUnpublishedSession, MemorySessionDataService,
   unsupportedModel, createInboxStub,
@@ -882,5 +883,326 @@ describe('goal replay validation', () => {
       roundsStarted: 0,
       lastRef: { id: change.goal.id, revision: 2 },
     })
+  })
+})
+
+
+describe('goal night mode', () => {
+  const T = 1_700_000_000_000
+
+  /** Build the exact compare-and-set ref for one view. */
+  function refOf(goal: { id: GoalRef['id']; revision: number }): GoalRef {
+    return { id: goal.id, revision: goal.revision }
+  }
+
+  it('declares night limits with the goal and restores them from the log fold', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T)
+    try {
+      const { ctx, agent, session } = await harness()
+      const goal = ctx.goals.create(agent, {
+        objective: 'run overnight',
+        maxGoalRounds: 5,
+        night: { deadlineAt: T + 3_600_000, wrapUpReserveMs: 600_000, maxTokens: 1000 },
+      })
+      expect(goal.night?.nightId).toMatch(/^night-/)
+      expect(goal.night).toMatchObject({
+        policy: { deadlineAt: T + 3_600_000, wrapUpReserveMs: 600_000, maxTokens: 1000 },
+        declaredAt: T,
+        skips: [],
+        tokensUsed: 0,
+      })
+      expect(session.snapshotEvents().map(event => event.type)).toEqual(['goal/change', 'goal/night'])
+      const declareEvent = session.snapshotEvents()[1]
+      expect(declareEvent?.type).toBe('goal/night')
+      if (declareEvent?.type !== 'goal/night') throw new Error('expected night declaration')
+      const decoded = decodeGoalNightChange(declareEvent.data)
+      expect(decoded).toMatchObject({
+        operation: 'declare',
+        nightId: goal.night?.nightId,
+        goal: { id: goal.id, revision: 1 },
+      })
+      const folded = foldGoal(session.snapshotEvents())
+      expect(folded.night).toMatchObject({ nightId: goal.night?.nightId, tokensUsed: 0 })
+      expect(folded.night?.policy).toEqual({ deadlineAt: T + 3_600_000, wrapUpReserveMs: 600_000, maxTokens: 1000 })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('rejects invalid night policies before creating or changing a goal', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T)
+    try {
+      const { ctx, agent } = await harness()
+      const badPolicies = [
+        { deadlineAt: T, wrapUpReserveMs: 1 },
+        { deadlineAt: T + 1000, wrapUpReserveMs: 1000 },
+        { deadlineAt: T + 1000, wrapUpReserveMs: 0 },
+        { deadlineAt: T + 1000, wrapUpReserveMs: 500, maxTokens: 0 },
+        { deadlineAt: T + 1000, wrapUpReserveMs: 500, extra: true },
+      ]
+      for (const night of badPolicies) {
+        expect(() => ctx.goals.create(agent, { objective: 'bad', night }))
+          .toThrow(expect.objectContaining({ code: 'GOAL_INVALID_NIGHT_POLICY' }))
+      }
+      expect(ctx.goals.get(agent)).toBeUndefined()
+
+      const created = ctx.goals.create(agent, { objective: 'valid', night: { deadlineAt: T + 60_000, wrapUpReserveMs: 10_000 } })
+      expect(() => ctx.goals.declareNight(agent, refOf(created), { deadlineAt: T + 100, wrapUpReserveMs: 100 }))
+        .toThrow(expect.objectContaining({ code: 'GOAL_INVALID_NIGHT_POLICY' }))
+      const paused = ctx.goals.pause(agent, refOf(created))
+      expect(() => ctx.goals.declareNight(agent, refOf(paused), { deadlineAt: T + 60_000, wrapUpReserveMs: 10_000 }))
+        .toThrow(expect.objectContaining({ code: 'GOAL_INVALID_TRANSITION' }))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('records skipped decisions and high-risk actions against the exact open night run', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T)
+    try {
+      const { ctx, agent } = await harness()
+      const created = ctx.goals.create(agent, {
+        objective: 'skip safely',
+        night: { deadlineAt: T + 60_000, wrapUpReserveMs: 10_000 },
+      })
+      const nightId = created.night?.nightId
+      if (nightId === undefined) throw new Error('expected night run')
+      ctx.goals.recordNightSkip(agent, refOf(created), {
+        nightId, kind: 'decision', subject: 'Which branch?', reason: 'Night mode skips user decisions automatically.',
+      })
+      ctx.goals.recordNightSkip(agent, refOf(created), {
+        nightId, kind: 'high-risk', subject: 'bash', reason: 'Approval outcome "rejected"',
+      })
+      expect(ctx.goals.get(agent)?.night?.skips).toEqual([
+        { at: T, kind: 'decision', subject: 'Which branch?', reason: 'Night mode skips user decisions automatically.' },
+        { at: T, kind: 'high-risk', subject: 'bash', reason: 'Approval outcome "rejected"' },
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('counts provider-reported assistant tokens while the night run is open', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T)
+    try {
+      const { ctx, agent, session } = await harness()
+      ctx.goals.create(agent, {
+        objective: 'count tokens',
+        maxGoalRounds: 4,
+        night: { deadlineAt: T + 60_000, wrapUpReserveMs: 10_000, maxTokens: 100 },
+      })
+      const turn = nextTurn(session)
+      session.append('turn/start', { turn })
+      session.append('assistant/message', {
+        turn,
+        step: 1,
+        stream: [],
+        usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 3 },
+        message: createMessage({
+          role: 'assistant',
+          content: [{ type: 'text', text: 'progress' }],
+          source: { kind: 'model', provider: 'mock', model: 'mock' },
+        }),
+      }, { surfaceOp: 'append' })
+      session.append('turn/end', { turn, reason: { kind: 'completed' } })
+      expect(ctx.goals.get(agent)?.night?.tokensUsed).toBe(18)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('writes a fixed-format morning handoff, pauses the goal, and rejects later writes', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T)
+    try {
+      const { ctx, agent, session } = await harness()
+      const created = ctx.goals.create(agent, {
+        objective: 'hand off',
+        maxGoalRounds: 3,
+        night: { deadlineAt: T + 60_000, wrapUpReserveMs: 10_000 },
+      })
+      const nightId = created.night?.nightId
+      if (nightId === undefined) throw new Error('expected night run')
+      ctx.goals.recordNightSkip(agent, refOf(created), {
+        nightId, kind: 'decision', subject: 'Confirm?', reason: 'night skip',
+      })
+      const ended = ctx.goals.endNight(agent, refOf(created), {
+        nightId,
+        reason: 'deadline',
+        handoff: { completed: ['finished A'], unfinished: ['B left'], risks: ['unstable C'] },
+      })
+      expect(ended.phase).toBe('paused')
+      expect(ended.revision).toBe(created.revision + 1)
+      expect(ended.activation).toBe('disarmed')
+      expect(ended.night?.handoff).toMatchObject({
+        completed: ['finished A'],
+        unfinished: ['B left'],
+        risks: ['unstable C', '1 action(s) were skipped automatically during the night run; see the durable skip records.'],
+        reason: 'deadline',
+        roundsStarted: 0,
+        tokensUsed: 0,
+        goalRevision: created.revision,
+      })
+      expect(ended.night?.handoff?.resumePosition).toContain(`goal ${created.id} revision ${created.revision + 1}`)
+      expect(ended.night?.handoff?.resumePosition).toContain(`session ${agent.session.id}`)
+      const tail = session.snapshotEvents().slice(-2)
+      expect(tail.map(event => event.type)).toEqual(['goal/night', 'goal/change'])
+      const handoffEvent = tail[0]
+      if (handoffEvent?.type !== 'goal/night') throw new Error('expected handoff event')
+      expect(decodeGoalNightChange(handoffEvent.data)).toMatchObject({
+        operation: 'handoff',
+        reason: 'deadline',
+        handoff: { resumePosition: ended.night?.handoff?.resumePosition },
+      })
+      // Late write-back from the goal round that ran before the stop is stale.
+      expect(() => ctx.goals.endNight(agent, refOf(created), { nightId, reason: 'deadline' }))
+        .toThrow(expect.objectContaining({ code: 'GOAL_STALE_REVISION' }))
+      expect(() => {
+        ctx.goals.recordNightSkip(agent, refOf(created), {
+          nightId, kind: 'decision', subject: 'late', reason: 'late',
+        })
+      }).toThrow(expect.objectContaining({ code: 'GOAL_STALE_REVISION' }))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('generates a fallback handoff when no model content was submitted', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T)
+    try {
+      const { ctx, agent } = await harness()
+      const created = ctx.goals.create(agent, {
+        objective: 'fallback handoff',
+        night: { deadlineAt: T + 60_000, wrapUpReserveMs: 10_000 },
+      })
+      const nightId = created.night?.nightId
+      if (nightId === undefined) throw new Error('expected night run')
+      const ended = ctx.goals.endNight(agent, refOf(created), { nightId, reason: 'token-limit' })
+      const handoff = ended.night?.handoff
+      expect(handoff?.completed.length).toBeGreaterThan(0)
+      expect(handoff?.unfinished).toEqual(['Objective remains unfinished: fallback handoff'])
+      expect(handoff?.risks).toEqual(['Night run stopped with reason "token-limit" without a model-submitted handoff.'])
+      expect(handoff?.reason).toBe('token-limit')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('rejects stale run ids, stale revisions, and disarmed writes', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T)
+    try {
+      const { ctx, agent } = await harness()
+      const created = ctx.goals.create(agent, {
+        objective: 'fence writes',
+        night: { deadlineAt: T + 60_000, wrapUpReserveMs: 10_000 },
+      })
+      const firstNight = created.night?.nightId
+      if (firstNight === undefined) throw new Error('expected night run')
+      const edited = ctx.goals.edit(agent, refOf(created), { objective: 'fence writes harder' })
+      expect(() => {
+        ctx.goals.recordNightSkip(agent, refOf(created), {
+          nightId: firstNight, kind: 'decision', subject: 'old ref', reason: 'old ref',
+        })
+      }).toThrow(expect.objectContaining({ code: 'GOAL_STALE_REVISION' }))
+      expect(() => ctx.goals.endNight(agent, refOf(created), { nightId: firstNight, reason: 'handoff' }))
+        .toThrow(expect.objectContaining({ code: 'GOAL_STALE_REVISION' }))
+
+      const redeclared = ctx.goals.declareNight(agent, refOf(edited), {
+        deadlineAt: T + 120_000, wrapUpReserveMs: 20_000,
+      })
+      if (redeclared.night === undefined) throw new Error('expected redeclared night run')
+      const redeclaredNightId = redeclared.night.nightId
+      expect(redeclaredNightId).not.toBe(firstNight)
+      expect(() => {
+        ctx.goals.recordNightSkip(agent, refOf(redeclared), {
+          nightId: firstNight, kind: 'decision', subject: 'old run', reason: 'old run',
+        })
+      }).toThrow(expect.objectContaining({ code: 'GOAL_NIGHT_STALE' }))
+
+      ctx.goals.disarm(agent)
+      expect(() => {
+        ctx.goals.recordNightSkip(agent, refOf(redeclared), {
+          nightId: redeclaredNightId, kind: 'decision', subject: 'disarmed', reason: 'disarmed',
+        })
+      }).toThrow(expect.objectContaining({ code: 'GOAL_NIGHT_STALE' }))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('drops night state on clear and accepts a fresh declaration after resume', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T)
+    try {
+      const { ctx, agent } = await harness()
+      const created = ctx.goals.create(agent, {
+        objective: 'clear night',
+        night: { deadlineAt: T + 60_000, wrapUpReserveMs: 10_000 },
+      })
+      const nightId = created.night?.nightId
+      if (nightId === undefined) throw new Error('expected night run')
+      ctx.goals.clear(agent, refOf(created))
+      expect(ctx.goals.get(agent)).toBeUndefined()
+
+      const second = ctx.goals.create(agent, {
+        objective: 'resume after handoff',
+        maxGoalRounds: 3,
+        night: { deadlineAt: T + 60_000, wrapUpReserveMs: 10_000 },
+      })
+      const secondNight = second.night?.nightId
+      if (secondNight === undefined) throw new Error('expected second night run')
+      const ended = ctx.goals.endNight(agent, refOf(second), { nightId: secondNight, reason: 'handoff' })
+      const resumed = ctx.goals.resume(agent, refOf(ended))
+      expect(resumed.phase).toBe('active')
+      expect(resumed.activation).toBe('armed')
+      expect(resumed.night?.handoff?.reason).toBe('handoff')
+      expect(() => ctx.goals.endNight(agent, refOf(resumed), { nightId: secondNight, reason: 'handoff' }))
+        .toThrow(expect.objectContaining({ code: 'GOAL_NIGHT_STALE' }))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('rejects malformed night records and illegal night transitions during replay', async () => {
+    const base: GoalNightChangeMeta = {
+      kind: 'goal/night',
+      version: 1,
+      operation: 'declare',
+      nightId: brandString<NightRunId>('night-1'),
+      goal: { id: brandString<GoalId>('goal-x'), revision: 1 },
+      policy: { deadlineAt: 1000, wrapUpReserveMs: 100 },
+      declaredAt: 10,
+    }
+    expect(decodeGoalNightChange({ kind: 'other' })).toBeUndefined()
+    expect(() => decodeGoalNightChange({ ...base, version: 2 })).toThrow('version')
+    expect(() => decodeGoalNightChange({ ...base, operation: 'unknown' })).toThrow('operation')
+    expect(() => decodeGoalNightChange({ ...base, policy: { deadlineAt: 1000, wrapUpReserveMs: 0 } })).toThrow('wrapUpReserveMs')
+    expect(() => decodeGoalNightChange({ ...base, extra: true })).toThrow('exactly')
+    expect(() => decodeGoalNightChange({
+      ...base, operation: 'skip', skip: { kind: 'other', subject: 's', reason: 'r' }, at: 20,
+    })).toThrow('kind')
+
+    const session = await createUnpublishedSession(await memoryFixtureContext(), { id: brandString<SessionId>('night-fold') })
+    const goal = {
+      id: brandString<GoalId>('goal-x'), revision: 1, objective: 'fold', phase: 'active' as const, maxGoalRounds: 3,
+    }
+    const create: GoalChangeMeta = {
+      kind: 'goal/change', version: 1, operation: 'create', goal, roundsStarted: 0, createdAt: 10, updatedAt: 10,
+    }
+    session.append('goal/change', create)
+    session.append('goal/night', base)
+    // A skip with a mismatched revision is rejected.
+    session.append('goal/night', {
+      kind: 'goal/night', version: 1, operation: 'skip',
+      nightId: base.nightId, goal: { id: goal.id, revision: 2 },
+      skip: { kind: 'decision', subject: 's', reason: 'r' }, at: 20,
+    })
+    expect(() => foldGoal(session.snapshotEvents())).toThrow('current goal revision')
   })
 })
