@@ -55,6 +55,7 @@ export function SidebarRoot({
   usePanels,
   useSettingsSeats,
   useTeamSeats,
+  useWorkspacesSeats,
   useShortcuts,
   usePanelInfo,
   t,
@@ -142,16 +143,6 @@ export function SidebarRoot({
     return () => { observer.disconnect() }
   }, [])
   useModalLayer(column, drawer && !collapsed && !coveredBySettings, toggleSidebar)
-  useLayoutEffect(() => {
-    if (!collapsed) return
-    const controlled = sidebarFocus.current?.getAttribute('aria-controls')?.split(/\s+/) ?? []
-    const ownsMenuFocus = controlled.some(id => document.getElementById(id)?.contains(document.activeElement))
-    if (sidebarFocus.current !== document.activeElement && !ownsMenuFocus) return
-    const opener = drawer
-      ? column.current?.ownerDocument.querySelector<HTMLElement>('[data-sidebar-opener]')
-      : column.current?.querySelector<HTMLElement>('[data-sidebar-toggle]')
-    if (opener != null && !isBehindModal(opener)) focusWithoutRing(opener, { preventScroll: true })
-  }, [drawer, collapsed])
   const [pointerInside, setPointerInside] = useState(false)
   // Inside is decided by the column's BOX, not by DOM containment, for every
   // pointer move that reaches the column. ui-settings renders its
@@ -274,6 +265,7 @@ export function SidebarRoot({
   // survives a reload through localStorage.
   const VIEW_KEY = 'dsh-sidebar-view'
   const hasTeamSeat = useTeamSeats(occupied => occupied)
+  const hasWorkspacesSeat = useWorkspacesSeats(occupied => occupied)
   const [preferredView, setSidebarView] = useState<'workspace' | 'team'>(() => {
     try { return window.localStorage.getItem(VIEW_KEY) === 'team' ? 'team' : 'workspace' } catch { return 'workspace' }
   })
@@ -308,6 +300,27 @@ export function SidebarRoot({
     )
     : null
   const settingsInBrandMark = settingsTool !== null && wide
+  // Wide workspace view folds the logo row into the workspace header: the
+  // settings gear and panel tools move to its leading slot, the collapse
+  // toggle to its trailing slot. Other states keep the logo row.
+  const headerFolded = settingsInBrandMark && sidebarView === 'workspace' && hasWorkspacesSeat
+  useLayoutEffect(() => {
+    if (!collapsed) return
+    // The folded header's toggle unmounts when the rail settles; wait for the
+    // rail toggle to mount before moving focus to it.
+    if (wide && headerFolded && !drawer) return
+    const active = document.activeElement
+    const controlled = sidebarFocus.current?.getAttribute('aria-controls')?.split(/\s+/) ?? []
+    const ownsMenuFocus = controlled.some(id => document.getElementById(id)?.contains(active))
+    const lostWithFold = sidebarFocus.current instanceof Element
+      && !sidebarFocus.current.isConnected
+      && (active === null || active === document.body)
+    if (sidebarFocus.current !== active && !ownsMenuFocus && !lostWithFold) return
+    const opener = drawer
+      ? column.current?.ownerDocument.querySelector<HTMLElement>('[data-sidebar-opener]')
+      : column.current?.querySelector<HTMLElement>('[data-sidebar-toggle]')
+    if (opener != null && !isBehindModal(opener)) focusWithoutRing(opener, { preventScroll: true })
+  }, [drawer, collapsed, wide, headerFolded])
 
   // The scrollable strip behind the Plugins launcher: the remaining tools, plus
   // the settings gear while the logo row's brand seat is not carrying it (the
@@ -374,48 +387,54 @@ export function SidebarRoot({
       onPointerMove={trackPointer}
       onPointerLeave={() => { setPointerInside(false) }}
     >
+      {/* Keep the panel list slot mounted so lazy panel providers (Automation
+          tasks, Plugins, IM) materialize while the visible strip draws buttons
+          from metadata. */}
+      <span className="dshsn-panelProbe" hidden aria-hidden="true">
+        {renderFactorySlot('sidebar.panel.icon', { id: '', size: 16, active: false, probe: true })}
+      </span>
       {/* macOS hiddenInset titlebar: retain traffic-light clearance and the collapsed toggle. */}
       {darwinDesktop && <div className={css.topStrip} data-window-drag>{!wide && toggle}</div>}
-      {/* Logo row order: 设置（品牌位）→ 上下文洞察 → 工具行 → 折叠. 插件面板
-          不再常驻入口：设置页的「插件」条目会直接跳过去（pluginNavigation）。
-          The arrow-key walk spans the whole row (not just the strip) so the
-          resident lead button stays reachable from the keyboard. */}
-      <div
-        className={css.logoRow}
-        data-window-drag
-        onKeyDown={(event) => {
-          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-          const buttons = Array.from(
-            event.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-dshsn-panel]'),
-          )
-          const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
-          if (index < 0) return
-          const next = event.key === 'ArrowRight' ? index + 1 : index - 1
-          if (next < 0 || next >= buttons.length) return
-          event.preventDefault()
-          buttons[next]?.focus()
-        }}
-      >
-        {wide && (
+      {/* Expanded workspace view folds this row into the workspace section
+          header; the rail, team view and header-less compositions keep it. */}
+      {!headerFolded && (
+        <div
+          className={css.logoRow}
+          data-window-drag
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+            const buttons = Array.from(
+              event.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-dshsn-panel]'),
+            )
+            const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+            if (index < 0) return
+            const next = event.key === 'ArrowRight' ? index + 1 : index - 1
+            if (next < 0 || next >= buttons.length) return
+            event.preventDefault()
+            buttons[next]?.focus()
+          }}
+        >
+          {wide && (
           // 品牌位：设置齿轮顶替 DeepSeek 图标常驻在最左侧；设置座位缺席（没装
           // 设置插件，或访问快照不允许）时仍回退到品牌图标。
-          <span className={css.brand} aria-hidden={settingsInBrandMark ? undefined : true}>
-            <span className={css.brandIdentity}>
-              <span className={css.brandMark}>
-                {settingsInBrandMark
-                  ? settingsTool
-                  : renderSlot('sidebar.brand.mark', { size: 24 }, { fallback: <FishLogo size={24} /> })}
-              </span>
-              <span className={css.brandName}>
-                {renderSlot('sidebar.brand.name', {})}
+            <span className={css.brand} aria-hidden={settingsInBrandMark ? undefined : true}>
+              <span className={css.brandIdentity}>
+                <span className={css.brandMark}>
+                  {settingsInBrandMark
+                    ? settingsTool
+                    : renderSlot('sidebar.brand.mark', { size: 24 }, { fallback: <FishLogo size={24} /> })}
+                </span>
+                <span className={css.brandName}>
+                  {renderSlot('sidebar.brand.name', {})}
+                </span>
               </span>
             </span>
-          </span>
-        )}
-        {leadTools}
-        {toolsNav}
-        {(!darwinDesktop || wide) && toggle}
-      </div>
+          )}
+          {leadTools}
+          {toolsNav}
+          {(!darwinDesktop || wide) && toggle}
+        </div>
+      )}
 
       {/* Second row: 工作区 / Bot Team only. */}
       {hasTeamSeat && viewSwitch}

@@ -529,13 +529,27 @@ describe('WorkspaceBrowser', () => {
     }
   })
 
+  it('hosts the shell header controls in the wide header and drops them in the rail', () => {
+    const renderSlot: WorkspaceBrowserProps['renderSlot'] = (name, owner) => {
+      if (name === 'sidebar.workspaces.header.leading') return <span data-testid="shell-leading" />
+      if (name === 'sidebar.workspaces.header.trailing') return <span data-testid="shell-trailing" />
+      return renderDirectoryFlowOnly(name, owner)
+    }
+    const b = mount({ renderSlot })
+    expect(screen.getByTestId('shell-leading')).toBeTruthy()
+    expect(screen.getByTestId('shell-trailing')).toBeTruthy()
+    rerender(b, { wide: false })
+    expect(screen.queryByTestId('shell-leading')).toBeNull()
+    expect(screen.queryByTestId('shell-trailing')).toBeNull()
+  })
+
   it('renders the grouped tree by default and switches to the flat list via Group by', () => {
     const sessions = sessionState([summary('alpha-s', 2), summary('beta-s', 1)])
     const b = mount({
       useSessions: hook(sessions),
       useWorkspaces: hook(workspaceState([workspace('alpha', ['alpha-s']), workspace('beta', ['beta-s'])])),
     })
-    expect(screen.getByText('工作区')).toBeTruthy()
+    expect(screen.queryByText('工作区')).toBeNull()
     expect(screen.getByText('alpha')).toBeTruthy()
     // Sessions hidden while their group is folded.
     expect(screen.queryByText('alpha-s')).toBeNull()
@@ -550,9 +564,9 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByRole('menuitem', { name: '按工作区' }).querySelector('svg')).toBeTruthy()
     expect(screen.getByRole('menuitem', { name: '手动排序' }).querySelector('svg')).toBeTruthy()
     fireEvent.click(screen.getByRole('menuitem', { name: '单列表' }))
-    // Store-driven flip: title changes, rows flatten newest-first, headers gone.
+    // Store-driven flip: rows flatten newest-first and group headers disappear.
     expect(b.store.getSnapshot().groupBy).toBe('flat')
-    expect(screen.getByText('会话')).toBeTruthy()
+    expect(screen.queryByText('会话')).toBeNull()
     expect(screen.queryByText('alpha')).toBeNull()
     expect(screen.getByText('alpha-s')).toBeTruthy()
     expect(screen.getByText('beta-s')).toBeTruthy()
@@ -562,7 +576,7 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByRole('menuitem', { name: '手动排序' }).hasAttribute('disabled')).toBe(false)
     fireEvent.click(screen.getByRole('menuitem', { name: '按工作区' }))
     expect(b.store.getSnapshot().groupBy).toBe('workspace')
-    expect(screen.getByText('工作区')).toBeTruthy()
+    expect(screen.getByText('alpha')).toBeTruthy()
 
     // Escape closes the menu without picking.
     fireEvent.click(screen.getByRole('button', { name: '视图选项' }))

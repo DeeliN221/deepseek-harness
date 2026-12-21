@@ -5,12 +5,12 @@ import {
 } from '../src/client/panel-order.ts'
 
 describe('sidebar panel order', () => {
-  it('keeps the settings pages out of the logo row', () => {
+  it('keeps the settings pages out of the logo row and restores the native automation panel', () => {
     const { lead, rest } = splitToolPanels([
-      { id: 'dsh-task-center' }, { id: 'task-board' }, { id: 'dsh-context' }, { id: 'favorites' },
+      { id: 'dsh-task-center' }, { id: 'task-board' }, { id: 'schedules' }, { id: 'dsh-context' }, { id: 'favorites' },
     ])
     expect(lead).toEqual([])
-    expect(rest.map(panel => panel.id)).toEqual(['dsh-task-center', 'task-board'])
+    expect(rest.map(panel => panel.id)).toEqual(['dsh-task-center', 'task-board', 'schedules'])
   })
 
   it('drops every panel the logo row has no seat for', () => {
@@ -31,6 +31,7 @@ describe('sidebar panel order', () => {
   it('keeps the three groups disjoint and the settings gear out of all', () => {
     expect(LEAD_PANEL_IDS).toEqual([])
     expect(REST_PANEL_IDS.filter(id => SETTINGS_PANEL_IDS.includes(id))).toEqual([])
+    expect(REST_PANEL_IDS).toContain('schedules')
     expect(SETTINGS_PANEL_IDS).toEqual(['dsh-context', 'favorites'])
     expect([...LEAD_PANEL_IDS, ...REST_PANEL_IDS, ...SETTINGS_PANEL_IDS]).not.toContain('settings')
   })

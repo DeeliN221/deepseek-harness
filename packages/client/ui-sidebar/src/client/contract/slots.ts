@@ -20,10 +20,13 @@ import type { ProductEventMap } from '@deepseek-ai/dsh-client-product-analytics/
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotFactoryMap {
-    /** Reuse a registered panel icon in navigation rows and menus. */
+    /**
+     * Reuse a registered panel icon in navigation rows and menus. With `probe`,
+     * render the panel list outlet itself to materialize lazy providers.
+     */
     'sidebar.panel.icon': {
       scope: 'root'
-      props: SidebarPanelIconOwnerProps & { readonly id: string }
+      props: SidebarPanelIconOwnerProps & { readonly id: string; readonly probe?: boolean }
       children: { 'sidebar.panellist': { kind: 'list'; scope: 'root' } }
     }
     /** Render a panel's trailing content in its navigation row. */
@@ -90,6 +93,24 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       scope: 'root'
       owner: SidebarSectionOwnerProps
     }
+    /**
+     * Shell controls at the head of the wide workspace section header. Declared by
+     * the `sidebar.workspaces` occupant's registration (ui-workspace); ui-sidebar
+     * registers the settings gear and the panel tool strip here. The slot passes
+     * no owner props, and the component receives the standard sidebar hooks plus
+     * its registration's inject face. A registration replaces any earlier entry
+     * in this single seat; absence leaves the header without shell controls.
+     */
+    'sidebar.workspaces.header.leading': { kind: 'single'; scope: 'root'; owner: Record<never, never> }
+    /**
+     * Shell controls at the tail of the wide workspace section header. Declared by
+     * the `sidebar.workspaces` occupant's registration (ui-workspace); ui-sidebar
+     * registers the collapse toggle here. The slot passes no owner props, and the
+     * component receives the standard sidebar hooks plus its registration's inject
+     * face. A registration replaces any earlier entry in this single seat; absence
+     * leaves the header without a trailing shell control.
+     */
+    'sidebar.workspaces.header.trailing': { kind: 'single'; scope: 'root'; owner: Record<never, never> }
     /**
      * The settings seat at the sidebar foot. Declared by this package's
      * 'sidebar' entry; ui-settings registers its trigger row + modal panel.
@@ -282,6 +303,8 @@ export type SidebarRootInjected = {
     settingsSeats: ObservableSnapshot<boolean>
     /** Whether `sidebar.teams` has an occupant. */
     teamSeats: ObservableSnapshot<boolean>
+    /** Whether `sidebar.workspaces` has an occupant (the wide header seats the shell controls). */
+    workspacesSeats: ObservableSnapshot<boolean>
   }
 }
 

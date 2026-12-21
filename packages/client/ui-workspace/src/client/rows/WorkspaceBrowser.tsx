@@ -1,18 +1,19 @@
 /**
  * The workspace/session browsing region filling the sidebar shell's
- * `sidebar.workspaces` hole: section header (title + view options + add
- * workspace), search, the grouped tree or flat list, and the workspace
- * dialogs. Wide state renders the full browser; rail state renders the two
- * region icons (search / add workspace) as 36px controls on the shell's shared
- * rail entry path, each requesting expansion through the owner share. Adding
- * is the header button's one action, so it raises the directory flow with no
- * menu in between; the flow and its error dialog live in WorkspacePicker
- * (same package — direct composition, no slot between them). A Session row's
- * "..." menu and hover buttons are the `sidebar.workspaces.session.menu.item`
- * and `sidebar.workspaces.session.row.action` lists rendered through this
- * entry's `renderSlot`; the actions in them, this package's own included,
- * are slot entries with their own behavior, so this component threads no
- * action callbacks and hosts no action surface.
+ * `sidebar.workspaces` hole: section header (shell header controls + view
+ * options + add workspace), search, the grouped tree or flat list, and the
+ * workspace dialogs. Wide state renders the full browser; rail state renders
+ * the two region icons (search / add workspace) as 36px controls on the
+ * shell's shared rail entry path, each requesting expansion through the owner
+ * share. Adding is the header button's one action, so it raises the directory
+ * flow with no menu in between; the flow and its error dialog live in
+ * WorkspacePicker (same package — direct composition, no slot between them). A
+ * Session row's "..." menu and hover buttons are the
+ * `sidebar.workspaces.session.menu.item` and
+ * `sidebar.workspaces.session.row.action` lists rendered through this entry's
+ * `renderSlot`; the actions in them, this package's own included, are slot
+ * entries with their own behavior, so this component threads no action
+ * callbacks and hosts no action surface.
  */
 import {
   type ComponentProps, type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState,
@@ -1394,9 +1395,9 @@ export function WorkspaceBrowser({
     <div className={clsx(css.root, !wide && css.rail)}>
       <div className={clsx(css.sectionHeader, wide && searchSpacingMotionEnabled && css.searchSpacingMotion)} data-sidebar-workspace-header="">
         {wide && (
-          <span className={clsx(css.sectionLabel, css.wide, searchExpanded && css.sectionLabelHidden)}>
-            {groupBy === 'flat' ? t('section.sessions') : t('section.workspaces')}
-          </span>
+          <div className={clsx(css.headerLeading, css.wide, searchExpanded && css.headerLeadingHidden)}>
+            {renderSlot('sidebar.workspaces.header.leading', {})}
+          </div>
         )}
         {wide && (
           <div className={clsx(css.searchSlot, searchExpanded && css.searchSlotExpanded)}>
@@ -1491,6 +1492,11 @@ export function WorkspaceBrowser({
             </Tooltip>
           )}
         </div>
+        {wide && (
+          <div className={css.headerTrailing}>
+            {renderSlot('sidebar.workspaces.header.trailing', {})}
+          </div>
+        )}
         {/* Add flow + its error dialog (same package — direct composition). */}
         <WorkspacePickFlow
           t={t}

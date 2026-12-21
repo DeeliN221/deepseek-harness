@@ -542,6 +542,8 @@ export type WorkspaceBrowserProps =
   & PropsRenderFactories
   & PropsRenderSlots<
     | 'sidebar.workspaces.directoryFlow'
+    | 'sidebar.workspaces.header.leading'
+    | 'sidebar.workspaces.header.trailing'
     | 'sidebar.workspaces.session.row.action'
     | 'sidebar.session.row.trailing'
     | 'sidebar.session.row.leading'

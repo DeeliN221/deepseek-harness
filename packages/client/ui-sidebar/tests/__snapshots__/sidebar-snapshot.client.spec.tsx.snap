@@ -10,6 +10,23 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
     class="root collapsed railIn quietBars"
     style=""
   >
+    <span
+      aria-hidden="true"
+      class="dshsn-panelProbe"
+      hidden=""
+    >
+      <span
+        data-plugin=""
+        data-slot-factory="sidebar.panel.icon"
+        style="display: contents;"
+      >
+        <div
+          data-plugin=""
+          data-slot="sidebar.panellist"
+          style="display: contents;"
+        />
+      </span>
+    </span>
     <div
       class="logoRow"
       data-window-drag="true"
@@ -140,6 +157,23 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
     class="root quietBars"
     style="width: 300px;"
   >
+    <span
+      aria-hidden="true"
+      class="dshsn-panelProbe"
+      hidden=""
+    >
+      <span
+        data-plugin=""
+        data-slot-factory="sidebar.panel.icon"
+        style="display: contents;"
+      >
+        <div
+          data-plugin=""
+          data-slot="sidebar.panellist"
+          style="display: contents;"
+        />
+      </span>
+    </span>
     <div
       class="logoRow"
       data-window-drag="true"
@@ -283,6 +317,23 @@ exports[`sidebar shell snapshots > renders the collapsed rail after the crossfad
     class="root fading quietBars"
     style="width: 300px;"
   >
+    <span
+      aria-hidden="true"
+      class="dshsn-panelProbe"
+      hidden=""
+    >
+      <span
+        data-plugin=""
+        data-slot-factory="sidebar.panel.icon"
+        style="display: contents;"
+      >
+        <div
+          data-plugin=""
+          data-slot="sidebar.panellist"
+          style="display: contents;"
+        />
+      </span>
+    </span>
     <div
       class="logoRow"
       data-window-drag="true"
@@ -426,6 +477,23 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
     class="root quietBars"
     style="width: 300px;"
   >
+    <span
+      aria-hidden="true"
+      class="dshsn-panelProbe"
+      hidden=""
+    >
+      <span
+        data-plugin=""
+        data-slot-factory="sidebar.panel.icon"
+        style="display: contents;"
+      >
+        <div
+          data-plugin=""
+          data-slot="sidebar.panellist"
+          style="display: contents;"
+        />
+      </span>
+    </span>
     <div
       class="logoRow"
       data-window-drag="true"
@@ -569,6 +637,23 @@ exports[`sidebar shell snapshots > renders the expanded column in the default lo
     class="root quietBars"
     style="width: 300px;"
   >
+    <span
+      aria-hidden="true"
+      class="dshsn-panelProbe"
+      hidden=""
+    >
+      <span
+        data-plugin=""
+        data-slot-factory="sidebar.panel.icon"
+        style="display: contents;"
+      >
+        <div
+          data-plugin=""
+          data-slot="sidebar.panellist"
+          style="display: contents;"
+        />
+      </span>
+    </span>
     <div
       class="logoRow"
       data-window-drag="true"

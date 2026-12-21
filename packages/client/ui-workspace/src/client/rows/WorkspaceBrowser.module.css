@@ -61,8 +61,9 @@
   min-width: 200px;
 }
 
-/* Section header: title, an inline search control, and the two trailing
-   actions. Expanding search collapses the action cluster and takes its room. */
+/* Section header: shell controls at the head, an inline search control, the
+   two trailing actions and the shell toggle at the tail. Expanding search
+   collapses the leading seat and the action cluster and takes their room. */
 .sectionHeader {
   flex: none;
   display: flex;
@@ -90,32 +91,35 @@
   padding-right: 1px;
 }
 
-.sectionLabel {
-  position: relative;
-  left: -1px;
-  flex: none;
-  max-width: 45%;
+/* Shell controls travel through this slot: the settings gear, panel tools and
+   the collapse toggle, which replace the removed section title. */
+.headerLeading {
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
   overflow: hidden;
-  white-space: nowrap;
-  line-height: 20px;
   opacity: 1;
   visibility: visible;
   transition:
     max-width 180ms var(--ds-ease-in-out),
-    margin-right 180ms var(--ds-ease-in-out),
     opacity 120ms var(--ds-ease-in-out),
-    transform 180ms var(--ds-ease-in-out),
     visibility 0s linear;
 }
 
-.sectionLabelHidden {
+.headerLeadingHidden {
   max-width: 0;
-  margin-right: -4px;
   opacity: 0;
-  transform: translateX(-4px);
   visibility: hidden;
-  transition-delay: 0s, 0s, 0s, 0s, 180ms;
+  pointer-events: none;
+  transition-delay: 0s, 0s, 180ms;
+}
+
+.headerTrailing {
+  flex: none;
+  display: flex;
+  align-items: center;
 }
 
 .searchSlot {
@@ -132,11 +136,6 @@
     padding-left 180ms var(--ds-ease-in-out);
 }
 
-/* Shell-owned control(s) at the head of the action cluster — today the
-   settings gear. It takes over the row's free space from .searchSlot's own
-   auto margin so it lands directly beside the search control instead of
-   floating between the label and the actions; the two auto margins are never
-   live together, and expanding search still grows the slot past both. */
 .searchSlotExpanded {
   max-width: 100%;
   padding-left: 0;
@@ -198,8 +197,8 @@
   gap: 0;
 }
 
-.sectionHeader .wide.sectionLabelHidden {
-  margin-right: 0;
+.root:not(.rail) .sectionHeader:has(.searchExpanded) .headerTrailing {
+  margin-left: 4px;
 }
 
 .searchExpanded {
@@ -645,7 +644,7 @@
 
   .root:not(.rail) .sectionHeader.searchSpacingMotion,
   .search,
-  .sectionLabel,
+  .headerLeading,
   .searchSlot,
   .searchInput,
   .headerActions {

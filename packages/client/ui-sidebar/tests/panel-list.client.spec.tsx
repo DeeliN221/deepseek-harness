@@ -236,17 +236,27 @@ async function mountFooterAction(runtime: SlotTestRuntime) {
  * @returns the mounted registration, disposable as one unit.
  */
 async function mountSection(runtime: SlotTestRuntime) {
-  function Section({ wide }: PropsRuntime<'sidebar.workspaces'>) {
+  function Section({ wide, renderSlot }: PropsRuntime<'sidebar.workspaces'>
+    & PropsRenderSlots<'sidebar.workspaces.header.leading' | 'sidebar.workspaces.header.trailing'>) {
     return (
       <div data-testid="workspaces" data-wide={wide}>
-        <header data-testid="section-header" />
+        <header data-testid="section-header">
+          {wide && renderSlot('sidebar.workspaces.header.leading', {})}
+          {wide && renderSlot('sidebar.workspaces.header.trailing', {})}
+        </header>
       </div>
     )
   }
   return runtime.mount({
     inject: ['slots'],
     apply(ctx: Context) {
-      ctx.slots.inject('sidebar.workspaces', () => ctx.slots.register({ name: 'sidebar.workspaces' }, Section))
+      ctx.slots.inject('sidebar.workspaces', () => ctx.slots.register({
+        name: 'sidebar.workspaces',
+        children: {
+          'sidebar.workspaces.header.leading': { kind: 'single', scope: 'root' },
+          'sidebar.workspaces.header.trailing': { kind: 'single', scope: 'root' },
+        },
+      }, Section))
     },
   })
 }
@@ -426,19 +436,22 @@ describe('sidebar logo row layout', () => {
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
   })
 
-  it('keeps the settings gear in the brand seat while the browsing region is mounted', async () => {
+  it('hosts the settings gear and collapse toggle in the workspace header while the browsing region is mounted', async () => {
     const { runtime, view } = await bench()
+    const onSettings = vi.fn()
     await mountSection(runtime)
-    await mountSeats(runtime)
+    await mountSeats(runtime, { settings: onSettings })
 
-    // The gear replaces the brand icon at the head of the row and stays there:
-    // the browsing region's own section header carries no shell control.
+    // The expanded workspace view folds the logo row into its section header.
     await waitFor(() => {
-      expect(within(logoRow(view)).getByRole('button', { name: 'Settings' })).toBeTruthy()
+      expect(within(view.getByTestId('section-header')).getByRole('button', { name: 'Settings' })).toBeTruthy()
+      expect(within(view.getByTestId('section-header')).getByRole('button', { name: 'Collapse sidebar' })).toBeTruthy()
     })
-    expect(launcherOrder(view)[0]).toBe('settings')
+    expect(view.container.querySelector('[data-window-drag]')).toBeNull()
     expect(within(strip(view)).queryByRole('button', { name: 'Settings' })).toBeNull()
-    // The parked seat keeps its own trigger: the row button only proxies it.
+    // The parked seat keeps its own trigger: the header button only proxies it.
+    fireEvent.click(within(view.getByTestId('section-header')).getByRole('button', { name: 'Settings' }))
+    expect(onSettings).toHaveBeenCalledOnce()
     expect(view.container.querySelector('[data-slot="sidebar.settings"]')).not.toBeNull()
   })
 

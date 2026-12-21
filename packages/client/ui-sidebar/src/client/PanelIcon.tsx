@@ -18,10 +18,14 @@ const ANIMATED_GLYPHS: Readonly<Record<string, NavGlyphName>> = {
 
 /**
  * Render the icon registered for one panel at the caller's size and selection state.
- * @param props - Panel identity, icon presentation, and the authorized child renderer.
- * @returns The matching panel icon.
+ * With `probe`, render the panel list outlet instead: that first-need outlet is
+ * what materializes lazy panel providers while the shell draws launchers from
+ * metadata.
+ * @param props - Panel identity, icon presentation, probe flag, and the authorized child renderer.
+ * @returns The matching panel icon, or the panel list outlet for a probe.
  */
-export function PanelIcon({ id, size, active, renderSlot }: FactoryComponentPropsOf<'sidebar.panel.icon'>) {
+export function PanelIcon({ id, size, active, probe, renderSlot }: FactoryComponentPropsOf<'sidebar.panel.icon'>) {
+  if (probe === true) return renderSlot('sidebar.panellist', { size, active })
   const glyph = ANIMATED_GLYPHS[id]
   if (glyph !== undefined) return <NavGlyph name={glyph} size={size} panelId={id} />
   return renderSlot('sidebar.panellist', { size, active }, { only: id })

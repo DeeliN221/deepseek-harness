@@ -117,6 +117,38 @@
   display: none;
 }
 
+/* Shell controls hosted by the workspace header when the wide sidebar folds
+ * its logo row into that row: settings gear and panel tools at the head, the
+ * collapse toggle at the tail. */
+.dshsn-headerLeading {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dshsn-headerLeading .dshsn-toolsWrap {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dshsn-headerLeading .dshsn-tools {
+  min-width: 0;
+}
+
+.dshsn-headerLeading .dshsn-tools:empty {
+  display: none;
+}
+
+.dshsn-headerLeading .dshsn-icon:focus-visible {
+  outline-offset: -2px;
+}
+
+.dshsn-panelProbe {
+  display: none;
+}
+
 /* 折叠成 56px rail 时作为 logo 行下方的纵向列；入口多于一屏时纵向滚动。 */
 .dshsn-tools[data-wide="false"] {
   flex: 0 1 auto;

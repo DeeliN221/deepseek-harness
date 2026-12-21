@@ -20,6 +20,7 @@ import {
   type SettingsPagesInjected,
 } from './SettingsPagesSection.tsx'
 import { HeaderLeadingControls } from './HeaderLeadingControls.tsx'
+import { WorkspaceHeaderLeading, WorkspaceHeaderTrailing } from './WorkspaceHeaderControls.tsx'
 // Plain (non-module) stylesheet: stable `.dshsn-*` hooks for the logo-row tools,
 // the settings gear seat and the 工作区 / Bot Team tabs.
 import './sidebar-nav.css'
@@ -130,6 +131,7 @@ export function apply(ctx: ClientContext): void {
   })
   const settingsSeats = seatOccupancy('sidebar.settings')
   const teamSeats = seatOccupancy('sidebar.teams')
+  const workspacesSeats = seatOccupancy('sidebar.workspaces')
   const entryActions = {
     getSnapshot: () => ctx.slots.entriesOfSlot('sidebar.panellist.actions').length > 0,
     subscribe: (listener: () => void) => ctx.slots.subscribe('sidebar.panellist.actions', listener),
@@ -150,6 +152,7 @@ export function apply(ctx: ClientContext): void {
       entryActions,
       settingsSeats,
       teamSeats,
+      workspacesSeats,
     },
   })
   ctx.slots.inject('sidebar', function* () {
@@ -178,6 +181,19 @@ export function apply(ctx: ClientContext): void {
       inject: injectProps,
     }, SidebarRoot)
   })
+  // The wide workspace header hosts the shell controls, so the expanded
+  // sidebar drops its separate logo row. These entries arrive with the
+  // workspaces occupant's declaration of the two header slots.
+  ctx.slots.inject('sidebar.workspaces.header.leading', () => ctx.slots.register({
+    name: 'sidebar.workspaces.header.leading',
+    locale: NS,
+    inject: injectProps,
+  }, WorkspaceHeaderLeading))
+  ctx.slots.inject('sidebar.workspaces.header.trailing', () => ctx.slots.register({
+    name: 'sidebar.workspaces.header.trailing',
+    locale: NS,
+    inject: injectProps,
+  }, WorkspaceHeaderTrailing))
   // macOS desktop hides the collapsed sidebar entirely, so the open/New
   // Session controls move into the frame's window-chrome seat beside the
   // traffic lights; the occupant reuses the shell's injected actions, and
