@@ -21,7 +21,7 @@ function registeredProvider(
   policy: ModelSelectionPolicy,
   providerId: string,
 ): LlmProviderInfo {
-  const providers = llm.listProviders()
+  const providers = llm.listProviders().filter(provider => !provider.id.startsWith('acp:'))
   const provider = providers.find(candidate => candidate.id === providerId)
   if (provider !== undefined) return provider
   const available = providers
@@ -36,15 +36,27 @@ function modelLine(provider: string, model: { id: string; name: string; descript
   return `${provider}/${model.id} — ${model.name}${model.description === undefined ? '' : `: ${model.description}`}`
 }
 
-/** Read the requested provider, allowed models, or exact-model efforts. */
-async function listSubagentModels(
+/**
+ * Read authorized model metadata through the live provider catalogs.
+ * @param ctx - host settings and provider registries.
+ * @param request - optional exact provider and model.
+ * @param exec - calling agent and cancellation signal.
+ * @param nativeOnly - restrict host discovery to explicitly authorized native routes.
+ * @returns the requested providers, models or exact-model efforts.
+ */
+export async function listSubagentModels(
   ctx: Context,
   request: ListSubagentModelsRequest,
-  exec: ToolRunContext,
+  exec: Pick<ToolRunContext, 'agent' | 'signal'>,
+  nativeOnly = false,
 ): Promise<string> {
   if (exec.agent === undefined) throw new ToolContextUnavailableError('list_subagent_models requires a calling agent')
   const routes = ctx.get('subagentModelSelection')?.allowedRoutes()
-  let policy = routes === undefined ? undefined : { routes }
+  exec.signal.throwIfAborted()
+  if (nativeOnly && routes === undefined) throw new SubagentError('native model selection is disabled', 'MODEL_ROUTE_NOT_ALLOWED')
+  const authorized = nativeOnly ? routes?.filter(route => !route.provider.startsWith('acp:')
+    && !ctx.subagents.getProvider(route.provider)?.capabilities.modelSelection) : routes
+  let policy = authorized === undefined ? undefined : { routes: authorized }
   const selectionEnabled = policy !== undefined
   if (policy === undefined) {
     const { provider, model } = parentAgentOptionsForDelegation(exec.agent)
@@ -62,8 +74,15 @@ async function listSubagentModels(
     throw new ToolArgsError(['`model` requires `provider`'])
   }
   if (request.provider === undefined) {
-    const providers = llm.listProviders()
+    const providers = llm.listProviders().filter(provider => !provider.id.startsWith('acp:'))
       .filter(provider => policy.routes.some(route => route.provider === provider.id))
+    if (selectionEnabled && !nativeOnly) {
+      for (const id of new Set(policy.routes.map(route => route.provider))) {
+        if (ctx.subagents.getProvider(id)?.capabilities.modelSelection && !providers.some(provider => provider.id === id)) {
+          providers.push({ id, name: id })
+        }
+      }
+    }
     return providers.length === 0
       ? '(no LLM providers)'
       : providers.map(provider => `${provider.id} — ${provider.name}`).join('\n')
@@ -72,6 +91,22 @@ async function listSubagentModels(
   const [firstRoute] = allowedRoutes
   if (firstRoute === undefined) {
     throw new SubagentError(`LLM provider "${request.provider}" is not allowed by the current subagent model selection setting`, 'MODEL_ROUTE_NOT_ALLOWED')
+  }
+  const external = selectionEnabled && !nativeOnly ? ctx.subagents.getProvider(request.provider) : undefined
+  if (external?.capabilities.modelSelection && external.listModels && external.resolveModel) {
+    signal.throwIfAborted()
+    if (request.model !== undefined) {
+      if (!allowedRoutes.some(route => route.model === request.model)) {
+        throw new SubagentError('the selected external model is not authorized', 'MODEL_ROUTE_NOT_ALLOWED')
+      }
+      await external.resolveModel(request.model, signal)
+      signal.throwIfAborted()
+      return `${external.name}/${request.model}\nReasoning efforts:\n(no advertised reasoning efforts)`
+    }
+    const models = (await external.listModels(signal)).filter(model => allowedRoutes.some(route => route.model === model.id))
+    signal.throwIfAborted()
+    return models.map(model => modelLine(external.name, { ...model, name: model.name ?? model.id })).join('\n')
+      || `(no advertised models for ${external.name})`
   }
   const provider = registeredProvider(llm, policy, request.provider)
   if (request.model === undefined) {
@@ -87,6 +122,7 @@ async function listSubagentModels(
     throw new SubagentError(`child LLM route "${provider.id}/${request.model}" is not allowed by the current subagent model selection setting`, 'MODEL_ROUTE_NOT_ALLOWED')
   }
   const model = await llm.resolveModelInfo(provider.id, request.model, signal)
+  signal.throwIfAborted()
   const efforts = model.reasoning?.efforts.map(effort => (
     `${effort.id}${model.reasoning?.defaultEffort === effort.id ? ' (default)' : ''} — ${effort.name}`
     + (effort.description === undefined ? '' : `: ${effort.description}`)

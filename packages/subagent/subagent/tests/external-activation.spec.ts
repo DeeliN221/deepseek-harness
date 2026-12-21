@@ -12,6 +12,8 @@ import { TestSessionQuery } from './test-session-query.ts'
 import type { SubagentStartRequest, SubagentCapabilities, SubagentResult, SubagentRun } from '../src/types.ts'
 import { externalTestParent } from './external-activation-helpers.ts'
 import { subagentManager } from './manager-internals.ts'
+import { subagentCatalogProjectionDefinition } from '../src/catalog.ts'
+import type { SubagentCatalogEntry } from '../src/projection-types.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 
@@ -56,6 +58,39 @@ const completed: SubagentResult = {
 }
 
 describe('external subagent activations', () => {
+  it('projects running only for the current live external epoch and persists its terminal result', async () => {
+    const backend = execution()
+    const fixture = await setup(async () => backend.run)
+    const observedStatuses: Array<'running' | 'succeeded' | 'failed' | 'cancelled' | undefined> = []
+    const unsubscribe = fixture.ctx.sessionProjections.onChanged((session, key, value) => {
+      if (session !== fixture.parent.session || key !== 'subagentCatalog') return
+      const entry = subagentCatalogProjectionDefinition.wire.viewSchema.parse(value)[0]
+      if (entry?.mode === 'external') observedStatuses.push(entry.externalStatus)
+    })
+    const activation = await fixture.start('parent')
+    expect(observedStatuses).toContain('running')
+    expect(fixture.records()).toMatchObject([{ id: activation.childId, mode: 'external', externalStatus: 'running' }])
+    backend.result.resolve(completed)
+    backend.cleanup.resolve(undefined)
+    await expect(activation.result).resolves.toEqual(completed)
+    expect(fixture.records()).toMatchObject([{ id: activation.childId, mode: 'external', externalStatus: 'succeeded' }])
+    expect(observedStatuses).toContain('succeeded')
+    unsubscribe()
+  })
+
+  it.each([
+    ['error', 'failed'],
+    ['aborted', 'cancelled'],
+  ] as const)('projects external %s as %s', async (stopReason, expectedStatus) => {
+    const backend = execution()
+    const fixture = await setup(async () => backend.run)
+    const activation = await fixture.start('parent')
+    backend.result.resolve({ output: [], stopReason })
+    backend.cleanup.resolve(undefined)
+    await expect(activation.result).resolves.toMatchObject({ stopReason })
+    expect(fixture.records()).toMatchObject([{ id: activation.childId, externalStatus: expectedStatus }])
+  })
+
   it('keeps startup cancellation attached until unpublished resources finish cleanup', async () => {
     const entered = Promise.withResolvers<AbortSignal>()
     const cancelled = Promise.withResolvers<undefined>()
@@ -350,13 +385,13 @@ describe('external subagent activations', () => {
   })
 })
 
-it('records external membership at creation without publishing settlement updates', async () => {
+it('publishes compact external membership and lifecycle projection updates', async () => {
   const backend = execution()
   const fixture = await setup(async () => backend.run)
-  const snapshots: unknown[] = []
+  const snapshots: SubagentCatalogEntry[][] = []
   fixture.ctx.sessionProjections.getProjections(fixture.parent.session)
-  const unsubscribe = fixture.ctx.sessionProjections.onChanged((_s, key) => {
-    if (key === 'subagentCatalog') snapshots.push(fixture.records())
+  const unsubscribe = fixture.ctx.sessionProjections.onChanged((_session, key, value) => {
+    if (key === 'subagentCatalog') snapshots.push(subagentCatalogProjectionDefinition.wire.viewSchema.parse(value))
   })
   try {
     const activation = await fixture.start('parent')
@@ -369,7 +404,9 @@ it('records external membership at creation without publishing settlement update
     await expect(activation.result).resolves.toEqual(result)
     await activation.dispose()
     expect(await listChildren(fixture.ctx, fixture.parent.id)).toMatchObject([expected])
-    expect(snapshots).toHaveLength(1)
+    expect(snapshots).toHaveLength(3)
+    expect(snapshots.map(([entry]) => entry?.mode === 'external' ? entry.externalStatus : undefined))
+      .toEqual([undefined, 'running', 'succeeded'])
     expect(JSON.stringify(snapshots).length).toBeLessThan(1_000)
   } finally {
     unsubscribe()

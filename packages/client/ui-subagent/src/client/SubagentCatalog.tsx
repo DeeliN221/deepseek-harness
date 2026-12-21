@@ -16,10 +16,13 @@ import type { NS } from './locales.ts'
 import type {} from '@deepseek-ai/dsh-token-meter/client'
 import css from './SubagentCatalog.module.css'
 
+/** Lifecycle shown for one catalog entry in the tree and flat activities. */
+export type SubagentCatalogActivity = 'running' | 'inactive' | 'done' | 'failed' | 'canceled'
+
 /** One Session's direct subagents with their live activity. */
 export type SubagentCatalogSnapshot = Omit<SessionProjectionSnapshot, 'values' | 'state'> & {
   state: 'idle' | 'loading' | 'ready' | 'migration-required' | 'error'
-  entries: (SessionProjectionMap['subagentCatalog'][number] & { activity: 'running' | 'inactive' })[]
+  entries: (SessionProjectionMap['subagentCatalog'][number] & { activity: SubagentCatalogActivity })[]
 }
 
 /** Catalogs of every Session whose projections the Client holds. */
@@ -78,10 +81,16 @@ function tokenTotal(
       + usage.cacheReadTokens + usage.cacheWriteTokens
 }
 
+/** Unreachable guard for closed lifecycle unions. */
+/* v8 ignore next 3 -- closed union backstop */
+function assertNever(value: never): never {
+  throw new Error(`unhandled subagent activity: ${JSON.stringify(value)}`)
+}
+
 /** Exact whole-second active-turn duration for one catalog row. */
 function activityDuration(
   summary: SessionSummary | undefined,
-  activity: 'running' | 'inactive',
+  activity: SubagentCatalogActivity,
   now: number,
 ): number | undefined {
   if (summary === undefined) return undefined
@@ -196,9 +205,25 @@ function lastTurnCompleted(summary: SessionSummary | undefined): boolean {
   return summary?.projectionValues?.subagentTiming?.lastTurnCompleted === true
 }
 
-/** Only a local child's last closed, normally completed turn receives the completed marker. */
-function completedEntry(entry: SubagentCatalogSnapshot['entries'][number], summary: SessionSummary | undefined): boolean {
-  return entry.mode !== 'external' && entry.activity === 'inactive' && lastTurnCompleted(summary)
+/** Resolve one catalog entry's lifecycle from local activity or its external lifecycle fact. */
+function catalogActivity(
+  entry: SessionProjectionMap['subagentCatalog'][number],
+  summaries: SessionListState['byId'],
+  statuses: SessionStatusSnapshot,
+): SubagentCatalogActivity {
+  if (entry.mode === 'external') {
+    switch (entry.externalStatus) {
+      case 'running': return 'running'
+      case 'succeeded': return 'done'
+      case 'failed': return 'failed'
+      case 'cancelled': return 'canceled'
+      case undefined: return 'inactive'
+      /* v8 ignore next -- closed external lifecycle union */
+      default: return assertNever(entry.externalStatus)
+    }
+  }
+  if (isRunning(summaries, statuses, entry.id)) return 'running'
+  return lastTurnCompleted(summaries[entry.id]) ? 'done' : 'inactive'
 }
 
 /**
@@ -231,17 +256,23 @@ export function describeCatalogEntry(
   }
 }
 
+/** Localized labels for known lifecycle states; unknown external records omit a label. */
+const ACTIVITY_LABEL_KEYS: Record<Exclude<SubagentCatalogActivity, 'inactive'>,
+  'activity.running' | 'activity.completed' | 'activity.failed' | 'activity.cancelled'> = {
+  running: 'activity.running',
+  done: 'activity.completed',
+  failed: 'activity.failed',
+  canceled: 'activity.cancelled',
+}
+
 /** Resolve the localized activity label for a subagent row. */
 function entryActivityLabel(
+  activity: SubagentCatalogActivity,
   external: boolean,
-  running: boolean,
-  completed: boolean,
   t: TranslateNS<typeof NS>,
 ): string | undefined {
-  if (external) return undefined
-  if (running) return t('activity.running')
-  if (completed) return t('activity.completed')
-  return t('activity.inactive')
+  if (activity === 'inactive') return external ? undefined : t('activity.inactive')
+  return t(ACTIVITY_LABEL_KEYS[activity])
 }
 
 /** Render one catalog level and recurse only through explicitly expanded rows. */
@@ -250,7 +281,7 @@ function CatalogRows({
   openChild, openChildAside, refreshProjection, toggleBranch, closeCatalog, t,
 }: CatalogRowsProps & { t: TranslateNS<typeof NS> }) {
   const [now, setNow] = useState(() => Date.now())
-  const running = catalog.entries.some(entry => entry.activity === 'running')
+  const running = catalog.entries.some(entry => entry.mode !== 'external' && entry.activity === 'running')
   useEffect(() => {
     if (!running) return
     const timer = setInterval(() => { setNow(Date.now()) }, 1_000)
@@ -289,17 +320,12 @@ function CatalogRows({
         const isExpanded = canExpand && expanded.has(entry.id)
         const summary = summaries[entry.id]
         const { primaryLabel, secondaryLabel, modeLabel: mode } = describeCatalogEntry(entry, summary, t)
-        const completed = completedEntry(entry, summary)
-        const activity = entryActivityLabel(external, entry.activity === 'running', completed, t)
+        const activity = entryActivityLabel(entry.activity, external, t)
         const secondary = [secondaryLabel, mode, activity]
           .filter(value => value !== undefined)
           .join(' · ')
         const totalTokens = tokenTotal(summary?.projectionValues?.tokenUsage)
-        const durationMs = activityDuration(
-          summary,
-          entry.activity,
-          now,
-        )
+        const durationMs = external ? undefined : activityDuration(summary, entry.activity, now)
         const tokenMetric = totalTokens === undefined
           ? undefined
           : t('tokens.total', { value: formatTokens(totalTokens, t) })
@@ -312,7 +338,12 @@ function CatalogRows({
         const metrics = [tokenMetric, durationMetric?.exact]
           .filter(value => value !== undefined)
           .join(' · ')
-        const dotState = entry.activity === 'running' ? 'ongoing' : completed ? 'done' : 'idle'
+        let dotState: 'ongoing' | 'done' | 'error' | 'warning' | 'idle'
+        if (entry.activity === 'running') dotState = 'ongoing'
+        else if (entry.activity === 'done') dotState = 'done'
+        else if (entry.activity === 'failed') dotState = 'error'
+        else if (entry.activity === 'canceled') dotState = 'warning'
+        else dotState = 'idle'
 
         const open = (): void => {
           if (external) return
@@ -377,7 +408,9 @@ function CatalogRows({
                 <span className={`${css.label} ${isCurrent ? css.currentLabel : ''}`}>{primaryLabel}</span>
                 <span className={css.secondaryLabel}>
                   {secondaryLabel !== primaryLabel && secondaryLabel}
-                  <span className={entry.activity === 'running' ? css.running : undefined}>{activity ?? mode}</span>
+                  <span className={entry.activity === 'running' ? css.running : undefined}>
+                    {external && activity !== undefined ? `${mode} · ${activity}` : activity ?? mode}
+                  </span>
                 </span>
               </span>
               {metrics !== '' && (
@@ -475,7 +508,7 @@ function isRunning(summaries: SessionListState['byId'], statuses: SessionStatusS
  * via `From:` in hover details.
  * @param list - Session summaries and projections for the activity rows.
  * @param statuses - live Session statuses.
- * @param sessionId - Session whose subagent descendants are listed; external tasks are included as static `inactive` items.
+ * @param sessionId - Session whose descendants include external tasks with projected status.
  * @param options - click handler resolver and translator for hover details.
  * @returns one flat activity per reachable descendant subagent, in pre-order catalog traversal.
  */
@@ -500,21 +533,19 @@ export function subagentActivities(
       visited.add(entry.id)
       const external = entry.mode === 'external'
       const summary = summaries[entry.id]
-      const running = !external && isRunning(summaries, statuses, entry.id)
+      const activity = catalogActivity(entry, summaries, statuses)
+      const running = activity === 'running'
       const timing = external ? undefined : summary?.projectionValues?.subagentTiming
-      let status: SessionPanelActivityItem['status'] = 'inactive'
-      let time: number
+      let time: number | null
       if (running) {
-        status = 'running'
-        time = timing?.active?.since ?? entry.createdAt
-      } else if (!external && summary !== undefined && lastTurnCompleted(summary)) {
-        status = 'done'
-        time = timing?.lastTurnEndedAt ?? summary.updatedAt
+        time = external ? null : timing?.active?.since ?? entry.createdAt
+      } else if (!external && activity === 'done') {
+        time = timing?.lastTurnEndedAt ?? summary?.updatedAt ?? entry.createdAt
       } else {
-        time = timing?.lastTurnEndedAt ?? Math.max(summary?.updatedAt ?? 0, entry.createdAt)
+        time = external ? null : timing?.lastTurnEndedAt ?? Math.max(summary?.updatedAt ?? 0, entry.createdAt)
       }
       const { primaryLabel, secondaryLabel, modeLabel } = describeCatalogEntry(entry, summary, t)
-      const activityLabel = entryActivityLabel(external, running, status === 'done', t)
+      const activityLabel = entryActivityLabel(activity, external, t)
       let stoppedDurationMs: number | undefined
       if (!running && timing !== undefined) {
         stoppedDurationMs = timing.active === undefined
@@ -536,7 +567,7 @@ export function subagentActivities(
       items.push({
         id: entry.id,
         subtitle: subtitle || undefined,
-        status,
+        status: activity,
         text: primaryLabel,
         time,
         action: external
@@ -584,7 +615,7 @@ export function deriveCatalogs(
       error: snapshot.error,
       entries: (projected ?? []).map(entry => ({
         ...entry,
-        activity: isRunning(summaries, statuses, entry.id) ? 'running' as const : 'inactive' as const,
+        activity: catalogActivity(entry, summaries, statuses),
       })),
     } satisfies SubagentCatalogSnapshot]
   }))

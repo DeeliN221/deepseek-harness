@@ -59,6 +59,9 @@ import type {
   SubagentCapacity,
   SubagentActivation,
   SubagentActivationSpec,
+  AuthorizedSubagentModelQuery,
+  AuthorizedSubagentStartRequest,
+  AuthorizedSubagentStarter,
   SubagentInterruptAuthority,
   SubagentMemberNames,
   SubagentProvider,
@@ -75,7 +78,8 @@ import SubagentManager from './manager.ts'
 import { listDescendants as listSubagentDescendants, resolveAgentPath } from './list-children.ts'
 import type { SubagentDescendantListEntry } from './list-children.ts'
 import { subagentIdentityProjectionDefinition, subagentTimingProjectionDefinition } from './projection.ts'
-import { subagentCatalogProjectionDefinition } from './catalog.ts'
+import { externalCatalogRunId, subagentCatalogProjectionDefinition } from './catalog.ts'
+import type { SubagentCatalogState } from './catalog.ts'
 import { ROOT_AGENT_NAME } from './names.ts'
 
 export type {} from './catalog.ts'
@@ -85,6 +89,10 @@ export { AssistantOutputFold, finalAssistantOutput } from './assistant-output.ts
 export { SubagentRunId } from './types.ts'
 export { ROOT_AGENT_NAME } from './names.ts'
 export type {
+  AuthorizedSubagentModelQuery,
+  AuthorizedSubagentStartRequest,
+  AuthorizedSubagentStarter,
+  SubagentModelInfo,
   SubagentCapabilities,
   SubagentCapacity,
   SubagentActivation,
@@ -201,6 +209,7 @@ export class SubagentRuntime extends TypertRemoteService {
   })
   static inject = ['workingDirectory', 'sessionProjections']
   private providers = new Map<string, SubagentProvider>()
+  private authorizedStarters = new Map<string, Set<AuthorizedSubagentStarter>>()
   private manager: SubagentManager | undefined
   /**
    * The contained lifecycle-edge publisher. Built here because scoped dispatch
@@ -216,20 +225,36 @@ export class SubagentRuntime extends TypertRemoteService {
 
   protected async [Service.init](): Promise<void> {
     const ctx = this.ctx
-    const catalogProjection = await ctx.sessionProjections.register(subagentCatalogProjectionDefinition)
+    let manager: SubagentManager | undefined
+    const catalogDefinition = {
+      ...subagentCatalogProjectionDefinition,
+      wire: {
+        ...subagentCatalogProjectionDefinition.wire,
+        view: (state: SubagentCatalogState) => subagentCatalogProjectionDefinition.wire.view(state).map((entry) => {
+          if (entry.mode !== 'external') return entry
+          const runId = externalCatalogRunId(state, entry.id)
+          return runId !== undefined && manager?.externalRunIdOf(state.parentId, entry.id) === runId
+            ? { ...entry, externalStatus: 'running' as const }
+            : entry
+        }),
+      },
+    }
+    const catalogProjection = await ctx.sessionProjections.register(catalogDefinition)
     await ctx.sessionProjections.register(subagentTimingProjectionDefinition)
     const identityProjection = await ctx.sessionProjections.register(subagentIdentityProjectionDefinition)
     if (ctx.fiber.uid === null) return
     ctx.inject(['agents'], (childCtx: Context) => {
-      const manager = new SubagentManager(childCtx, {
+      const activationManager = new SubagentManager(childCtx, {
         identityOf: session => identityProjection.stateOf(session).identity,
-        catalogOf: session => subagentCatalogProjectionDefinition.wire.view(catalogProjection.stateOf(session)),
+        catalogOf: session => catalogDefinition.wire.view(catalogProjection.stateOf(session)),
         emitLifecycle: this.emitLifecycle,
       }, () => this.maxActiveSubagents)
-      this.manager = manager
+      manager = activationManager
+      this.manager = activationManager
       childCtx.effect(() => () => {
         /* v8 ignore else -- one injected binding owns the slot until its fiber disposes. */
-        if (this.manager === manager) this.manager = undefined
+        if (this.manager === activationManager) this.manager = undefined
+        if (manager === activationManager) manager = undefined
       }, 'subagents.managerBinding()')
     })
   }
@@ -599,6 +624,54 @@ export class SubagentRuntime extends TypertRemoteService {
   }
 
   /**
+   * Register a restricted model-selection starter. The callback owns policy validation and
+   * must dispatch through `startActivation`; disposal removes only this exact callback.
+   * @param name - stable policy name selected by trusted host integrations.
+   * @param starter - policy-owned request validator and activation creator.
+   * @returns an idempotent disposer.
+   */
+  registerAuthorizedStarter(name: string, starter: AuthorizedSubagentStarter): () => void {
+    const starters = this.authorizedStarters.get(name) ?? new Set<AuthorizedSubagentStarter>()
+    starters.add(starter)
+    this.authorizedStarters.set(name, starters)
+    return () => {
+      if (starters.delete(starter) && starters.size === 0) this.authorizedStarters.delete(name)
+    }
+  }
+
+  /**
+   * Start an activation through one registered authorization policy.
+   * @param name - policy name registered by the owner of the subagent selection settings.
+   * @param request - exact model route and task to authorize.
+   * @returns the policy-created activation.
+   * @throws {SubagentError} `NO_PROVIDER` when the policy is unavailable.
+   */
+  async startAuthorizedActivation(name: string, request: AuthorizedSubagentStartRequest): Promise<SubagentActivation> {
+    return this.authorizedStarter(name, request.parent).start(request)
+  }
+
+  /**
+   * Discover native routes through the same parent policy as authorized activation.
+   * @param name - policy registered by the delegation tool.
+   * @param query - parent, cancellation signal and optional exact route.
+   * @returns authorized providers, models or one model's reasoning efforts.
+   */
+  async listAuthorizedModels(name: string, query: AuthorizedSubagentModelQuery): Promise<string> {
+    return this.authorizedStarter(name, query.parent).listModels(query)
+  }
+
+  private authorizedStarter(name: string, parent: AuthorizedSubagentStartRequest['parent']): AuthorizedSubagentStarter {
+    if (this.ctx.get('agents')?.get(parent.id) !== parent) {
+      throw new SubagentError('subagent authorization requires the exact live parent agent', 'UNAUTHORIZED')
+    }
+    const matches = Array.from(this.authorizedStarters.get(name) ?? []).filter(policy => policy.accepts(parent))
+    if (matches.length > 1) throw new SubagentError(`ambiguous subagent policy "${name}"`, 'UNAUTHORIZED')
+    const [starter] = matches
+    if (starter === undefined) throw new SubagentError(`no authorized subagent starter registered for "${name}"`, 'NO_PROVIDER')
+    return starter
+  }
+
+  /**
    * Register a provider under its name. Registration is effect-scoped and HMR
    * safe; removing a provider blocks new starts but does not revoke runs that
    * were already returned to their holders. A provider that neither declares
@@ -609,6 +682,9 @@ export class SubagentRuntime extends TypertRemoteService {
    */
   registerProvider(provider: SubagentProvider): () => void {
     const name = provider.name
+    if (provider.capabilities.modelSelection && (provider.continuable || !provider.listModels || !provider.resolveModel)) {
+      throw new SubagentError(`provider "${name}" requires an external model catalog and resolver`, 'UNSUPPORTED_CAPABILITY')
+    }
     if (provider.start === undefined && provider.continuable !== true) {
       throw new SubagentError(`subagent provider "${name}" must declare continuable or implement start`, 'UNSUPPORTED_CAPABILITY')
     }
@@ -676,6 +752,7 @@ export class SubagentRuntime extends TypertRemoteService {
       { when: request.agentOptions !== undefined, cap: 'agentOptions' },
       { when: request.outputSchema !== undefined, cap: 'outputSchema' },
       { when: request.maxDepth !== undefined, cap: 'depthLimit' },
+      { when: request.model !== undefined, cap: 'modelSelection' },
     ]
     for (const { when, cap } of needs) {
       if (when && !provider.capabilities[cap]) {

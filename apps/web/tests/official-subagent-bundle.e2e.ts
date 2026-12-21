@@ -93,7 +93,7 @@ describe.skipIf(MODE === 'record')('web snapshot: Official native subagent bundl
         DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1',
         HTTP_PROXY: '', HTTPS_PROXY: '', ALL_PROXY: '', NO_PROXY: '127.0.0.1,localhost',
       },
-    } }]))
+    } }, { id: 'goal-round-driver', config: { turnGuardEnabled: false } }]))
     scaffold = await launchWebScaffold({
       developerTools: true, profile: { packages: [{ dir: PACKAGE }] },
       // The recorded program is an async function body.
@@ -136,7 +136,7 @@ describe.skipIf(MODE === 'record')('web snapshot: Official native subagent bundl
     const settled = scaffold.whenTurnSettled(120_000)
     const input = page.locator('[data-composer-input]').first()
     await input.fill(prompts[0]!)
-    await input.press('Enter')
+    await page.getByRole('button', { name: 'Send message', exact: true }).click()
     const sessionId = await settled
     const agent = scaffold.ctx.agents.get(sessionId)
     if (agent === undefined) throw new Error('Native delegation Session has no live Agent')

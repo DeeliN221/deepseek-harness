@@ -14,6 +14,8 @@ import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
 import {
   catalogNames,
   establishExternalCatalogChild,
+  externalCatalogRunId,
+  recordExternalCatalogLifecycle,
   subagentCatalogProjectionDefinition,
 } from '../src/catalog.ts'
 import type { SubagentCatalogState } from '../src/catalog.ts'
@@ -235,6 +237,30 @@ describe('subagent catalog projection', () => {
 
 
 describe('external catalog membership', () => {
+  it('retains run-scoped running facts for live matching and exposes terminal outcomes', () => {
+    const externalId = brandString<SessionId>('external')
+    const catalog = {
+      type: 'subagent/catalog',
+      seq: SessionSeq(0),
+      time: 0,
+      data: { version: 3, childId: externalId, childCreatedAt: 1, mode: 'external', name: 'reviewer' },
+    } satisfies SessionEvent<'subagent/catalog'>
+    const running = {
+      type: 'subagent/external-status', seq: SessionSeq(1), time: 0,
+      data: { childId: externalId, runId: 'epoch-1', status: 'running' },
+    } satisfies SessionEvent<'subagent/external-status'>
+    const succeeded = {
+      type: 'subagent/external-status', seq: SessionSeq(2), time: 1,
+      data: { childId: externalId, runId: 'epoch-1', status: 'succeeded' },
+    } satisfies SessionEvent<'subagent/external-status'>
+    const runningState = fold([catalog, running])
+    expect(externalCatalogRunId(runningState, externalId)).toBe('epoch-1')
+    const runningView = subagentCatalogProjectionDefinition.wire.view(runningState)
+    expect(runningView[0]).not.toHaveProperty('externalStatus')
+    expect(subagentCatalogProjectionDefinition.wire.view(fold([catalog, running, succeeded]))[0])
+      .toMatchObject({ externalStatus: 'succeeded' })
+    expect(externalCatalogRunId(fold([catalog, running, succeeded]), externalId)).toBeUndefined()
+  })
   it('restores external leaves alongside local and unknown children', () => {
     const entry: SessionEvent<'subagent/catalog'> = {
       type: 'subagent/catalog', seq: SessionSeq(0), time: 0,
@@ -255,6 +281,69 @@ describe('external catalog membership', () => {
     const view = subagentCatalogProjectionDefinition.wire.view(restored)
     expect(subagentCatalogProjectionDefinition.wire.viewSchema.parse(view)).toEqual(view)
     expect(subagentCatalogProjectionDefinition.wire.viewSchema.safeParse([{ id: 'external', createdAt: 1, mode: 'external', external: true }]).success).toBe(false)
+  })
+})
+
+describe('external lifecycle projection', () => {
+  it.each([
+    ['completed', 'succeeded'],
+    ['failed', 'failed'],
+    ['cancelled', 'cancelled'],
+  ] as const)('keeps a durable %s outcome and only exposes live run identity while unfinished', (reason, status) => {
+    const childId = brandString<SessionId>('external-run')
+    const runId = 'runtime-epoch-1'
+    const catalog: SessionEvent<'subagent/catalog'> = {
+      type: 'subagent/catalog', seq: SessionSeq(0), time: 1,
+      data: { version: 3, childId, childCreatedAt: 1, mode: 'external', name: 'worker' },
+    }
+    const start: SessionEvent<'subagent/external-status'> = {
+      type: 'subagent/external-status', seq: SessionSeq(1), time: 2,
+      data: { childId, runId, status: 'running' },
+    }
+    const runningState = fold([catalog, start])
+    expect(subagentCatalogProjectionDefinition.wire.view(runningState)[0]).toMatchObject({
+      id: childId, mode: 'external',
+    })
+    expect(subagentCatalogProjectionDefinition.wire.view(runningState)[0]).not.toHaveProperty('externalStatus')
+    expect(externalCatalogRunId(runningState, childId)).toBe(runId)
+    expect(JSON.stringify(runningState)).not.toContain('private output')
+
+    const terminal: SessionEvent<'subagent/external-status'> = {
+      type: 'subagent/external-status', seq: SessionSeq(2), time: 3,
+      data: { childId, runId, status },
+    }
+    const terminalState = subagentCatalogProjectionDefinition.stateSchema.parse(
+      JSON.parse(JSON.stringify(fold([catalog, start, terminal]))),
+    )
+    expect(subagentCatalogProjectionDefinition.wire.view(terminalState)[0]).toMatchObject({
+      id: childId, mode: 'external', externalStatus: status,
+    })
+    expect(externalCatalogRunId(terminalState, childId)).toBeUndefined()
+    expect(subagentCatalogProjectionDefinition.wire.viewSchema.parse(
+      subagentCatalogProjectionDefinition.wire.view(terminalState),
+    )).toEqual(subagentCatalogProjectionDefinition.wire.view(terminalState))
+    expect(reason).toBeTruthy()
+  })
+
+  it('writes start and terminal lifecycle facts without persisting execution output', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(MemorySessionDataService)
+      const parent = await createLiveSession(ctx, { id: header.id })
+      const childId = brandString<SessionId>('external')
+      recordExternalCatalogLifecycle(parent, childId, 'run-1', 'running')
+      recordExternalCatalogLifecycle(parent, childId, 'run-1', 'succeeded')
+      expect(parent.snapshotEvents().map(event => event.type)).toEqual([
+        'subagent/external-status', 'subagent/external-status',
+      ])
+      expect(parent.snapshotEvents().map(event => event.data)).toEqual([
+        { childId, runId: 'run-1', status: 'running' },
+        { childId, runId: 'run-1', status: 'succeeded' },
+      ])
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 })
 
@@ -280,8 +369,8 @@ describe('named catalog membership', () => {
         { type: 'subagent/catalog', seq: SessionSeq(4), time: 0,
           data: { version: 3, childId: brandString<SessionId>('auditor'), childCreatedAt: 5, mode: 'external', name: 'auditor' } },
       ]
-      const checkpoint = { subagentCatalog: { ver: 6, seq: SessionSeq(2), val: {
-        inheritedEventCount: 0, head: { values: historical.map(event => event.data) },
+      const checkpoint = { subagentCatalog: { ver: 8, seq: SessionSeq(2), val: {
+        parentId: header.id, inheritedEventCount: 0, head: { values: historical.map(event => event.data) },
       } } }
       // The row sits at the end of the historical log: its state is viewed as stored, nothing folds.
       expect(restoreCheckpoint(ctx, checkpoint, restoreLog(historical)).snapshot.values.subagentCatalog).toEqual([
@@ -295,7 +384,7 @@ describe('named catalog membership', () => {
       expect(apply.mock.calls.map(([, event]) => event)).toEqual(suffix)
       const full = restoreCheckpoint(ctx, {}, restoreLog([...historical, ...suffix]))
       expect(restored).toEqual(full)
-      expect(restored.checkpoint['subagentCatalog']!.ver).toBe(6)
+      expect(restored.checkpoint['subagentCatalog']!.ver).toBe(8)
       expect(restored.snapshot.values.subagentCatalog?.map(entry => 'name' in entry ? entry.name : undefined))
         .toEqual([undefined, undefined, undefined, 'reviewer', 'auditor'])
     } finally {

@@ -73,6 +73,44 @@ export interface SubagentActivation {
   dispose(): Promise<void>
 }
 
+/** Native child request admitted by a registered model-selection policy. */
+export interface AuthorizedSubagentStartRequest {
+  /** Registered local execution backend. */
+  readonly provider: string
+  /** Exact child LLM route. */
+  readonly model: Readonly<{ provider: string; model: string }>
+  /** Live parent Agent whose Session owns this child. */
+  readonly parent: Agent
+  /** Initial model-visible task. */
+  readonly prompt: ContentBlock[]
+  /** Cancellation for startup and the published activation. */
+  readonly signal: AbortSignal
+  /** Short display label. */
+  readonly label: string
+}
+
+/** Scoped model discovery for a host that can only start native children. */
+export interface AuthorizedSubagentModelQuery {
+  /** Parent whose current delegation policy authorizes the query. */
+  readonly parent: Agent
+  /** Cancellation for catalog and exact-model reads. */
+  readonly signal: AbortSignal
+  /** Omit to list authorized providers. */
+  readonly provider?: string
+  /** Exact model within the named provider. */
+  readonly model?: string
+}
+
+/** Model-selection policy callback registered by the owning delegation tool. */
+export interface AuthorizedSubagentStarter {
+  /** Match the parent’s current tool registration across preset scopes. */
+  accepts(parent: Agent): boolean
+  /** Read only routes this policy can dispatch through native spawn. */
+  listModels(query: AuthorizedSubagentModelQuery): Promise<string>
+  /** Validate the selected route and create one caller-owned activation. */
+  start(request: AuthorizedSubagentStartRequest): Promise<SubagentActivation>
+}
+
 /** Model-facing names of one live tree member and its direct creator. */
 export interface SubagentMemberNames {
   /** `lead` for the root, the slash-separated path for a named descendant, otherwise the Session id. */
@@ -143,6 +181,18 @@ export interface SubagentCapabilities {
   readonly agentPreset: boolean
   readonly outputSchema: boolean
   readonly depthLimit: boolean
+  /** Supports exact provider-owned model ids supplied as `model`. */
+  readonly modelSelection?: boolean
+}
+
+/** One model exposed by a provider-owned model catalog. */
+export interface SubagentModelInfo {
+  /** Exact model id accepted by the provider. */
+  readonly id: string
+  /** Optional display name. */
+  readonly name?: string
+  /** Optional model summary. */
+  readonly description?: string
 }
 
 /**
@@ -196,6 +246,8 @@ export interface SubagentStartRequest {
    * start otherwise.
    */
   readonly maxDepth?: number
+  /** Exact provider-owned model id. Requires `modelSelection` and is not a `ctx.llm` route. */
+  readonly model?: string
 }
 
 /** Provider-facing request with an absolute directory selected before startup. */
@@ -310,6 +362,10 @@ export interface SubagentProvider {
    * is detached immutable data and requires `agentOptions` support.
    */
   readonly agentRouteDefaults?: Readonly<{ provider: string; model: string }>
+  /** Read exact provider-owned models for this live registration. */
+  listModels?(signal?: AbortSignal): Promise<readonly SubagentModelInfo[]>
+  /** Confirm that an exact provider-owned model remains executable. */
+  resolveModel?(model: string, signal?: AbortSignal): Promise<void>
   /**
    * Run children as local continuable Agents. The continuation manager owns identity
    * reservation, history selection from {@link SubagentProvider.inheritsParentContext},

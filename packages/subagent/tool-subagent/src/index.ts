@@ -17,11 +17,13 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import {
   assertSubagentMaxDepth,
   delegationDepthOf,
+  resolveChildDepth,
   parentAgentOptionsForDelegation,
   SubagentError,
 } from '@deepseek-ai/dsh-subagent'
 import type { SubagentProvider } from '@deepseek-ai/dsh-subagent'
 import {
+  assertAllowedModelSelection,
   delegationModelRequest,
   hasConfiguredLlmSelection,
   hasDelegationModelRequest,
@@ -29,7 +31,7 @@ import {
   requestedAgentOptions,
 } from './model-selection.ts'
 import type { AllowedModelRoute, DelegationModelRequest } from './model-selection.ts'
-import { registerListSubagentModels } from './list-models.ts'
+import { listSubagentModels, registerListSubagentModels } from './list-models.ts'
 import { SubagentPresetSelection, type PresetSelectionConfig, type PresetSelectionRequest } from './preset-selection.ts'
 // Retains the released Session event declaration in emitted declarations.
 import './model-selection-state.ts'
@@ -166,6 +168,11 @@ export function apply(ctx: Context, config: Config): void {
 
   const modelSelectionEnabled = config.modelSelection === true
 
+  const selectionPolicy = () => {
+    const routes = ctx.get('subagentModelSelection')?.allowedRoutes()
+    return routes === undefined ? undefined : { routes }
+  }
+
   const assertSubagentProviderConfiguration = (subagentProvider: SubagentProvider): void => {
     presets.assertProvider(subagentProvider)
     if (ctx.subagents.resolveMaxDepth(config.maxDepth) !== undefined && !subagentProvider.capabilities.depthLimit) {
@@ -295,10 +302,7 @@ export function apply(ctx: Context, config: Config): void {
         const agentPreset = presets.resolve(args as PresetSelectionRequest)
         const modelRequest = delegationModelRequest(args as DelegationModelRequest)
         const settingsRoute = hasDelegationModelRequest(modelRequest) ? undefined : settingsDefaultRoute(subagentProvider)
-        const routes = modelSelectionEnabled && hasDelegationModelRequest(modelRequest)
-          ? ctx.get('subagentModelSelection')?.allowedRoutes()
-          : undefined
-        const modelSelectionPolicy = routes === undefined ? undefined : { routes }
+        const modelSelectionPolicy = modelSelectionEnabled && hasDelegationModelRequest(modelRequest) ? selectionPolicy() : undefined
         const parentOptions = parentAgentOptionsForDelegation(parent)
         const requiresRoutePreflight = hasDelegationModelRequest(modelRequest)
           || hasConfiguredLlmSelection(config.agentOptions)
@@ -316,6 +320,37 @@ export function apply(ctx: Context, config: Config): void {
           modelSelectionPolicy,
           parentOptions,
         )
+        const route = settingsRoute ?? modelRequest
+        const external = route.provider === undefined ? undefined : ctx.subagents.getProvider(route.provider)
+        if (external?.capabilities.modelSelection && external.resolveModel && route.model !== undefined) {
+          const exact = { provider: external.name, model: route.model }
+          if (subagentProvider.inheritsParentContext || agentPreset !== undefined || modelRequest.reasoning_effort !== undefined) {
+            throw new SubagentError('external models require an authorized independent task without preset or effort overrides', 'MODEL_ROUTE_NOT_ALLOWED')
+          }
+          const authorize = () => {
+            const current = selectionPolicy()
+            if (!current) throw new SubagentError('external model selection is disabled', 'MODEL_ROUTE_NOT_ALLOWED')
+            assertAllowedModelSelection(current, parentOptions, exact)
+            resolveChildDepth(parent, ctx.subagents.resolveMaxDepth(config.maxDepth))
+          }
+          exec.signal.throwIfAborted()
+          authorize()
+          await external.resolveModel(exact.model, exec.signal)
+          exec.signal.throwIfAborted()
+          if (ctx.subagents.getProvider(external.name) !== external || mounted?.definition !== definition) {
+            throw new SubagentError('subagent provider changed during model resolution', 'PROVIDER_CHANGED')
+          }
+          authorize()
+          const started = await ctx.subagents.startActivation({
+            provider: external.name, model: exact.model, parent, label: `${args.description} (${exact.model})`,
+            ...args.name === undefined ? {} : { name: args.name },
+            prompt: [{ type: 'text', text: args.prompt }], signal: exec.signal, delivery: 'parent',
+          })
+          return { kind: 'activation' as const, name: started.name }
+        }
+        if ((requestedChildAgentOptions?.provider ?? parentOptions.provider)?.startsWith('acp:')) {
+          throw new SubagentError('select a registered external subagent model explicitly', 'NO_PROVIDER')
+        }
         if (subagentProvider.continuable !== true && requiresRoutePreflight) {
           const llm = ctx.get('llm')
           if (llm === undefined) {
@@ -361,6 +396,43 @@ export function apply(ctx: Context, config: Config): void {
     const disposeTool = ctx.effect(() => ctx.tools.register(definition))
     // oxlint-disable-next-line typescript/no-misused-promises -- Tool and guidance disposal are synchronous.
     mounted = { subagentProvider, definition, disposeTool }
+  }
+
+  if (config.provider === 'spawn') {
+    ctx.effect(() => ctx.subagents.registerAuthorizedStarter(toolName, {
+      accepts: parent => mounted !== undefined && ctx.tools.get(toolName, parent) === mounted.definition,
+      async listModels({ parent, signal, ...request }) {
+        if (!modelSelectionEnabled || !config.modelDiscovery || !ctx.tools.get('list_subagent_models', parent)
+          || !mounted?.subagentProvider.continuable || mounted.subagentProvider.inheritsParentContext || delegationDepthOf(parent) !== 0) {
+          throw new SubagentError('native child model discovery is unavailable for this agent', 'UNAUTHORIZED')
+        }
+        resolveChildDepth(parent, ctx.subagents.resolveMaxDepth(config.maxDepth))
+        return listSubagentModels(ctx, request, { agent: parent, signal }, true)
+      },
+      async start({ parent, provider, model, prompt, signal, label }) {
+        signal.throwIfAborted()
+        const backend = mounted?.subagentProvider
+        if (provider !== config.provider || !backend?.continuable || backend.inheritsParentContext || delegationDepthOf(parent) !== 0) {
+          throw new SubagentError('only a root agent may request an independent native child', 'UNAUTHORIZED')
+        }
+        const policy = selectionPolicy()
+        if (!policy || model.provider.startsWith('acp:')
+          || ctx.subagents.getProvider(model.provider)?.capabilities.modelSelection) {
+          throw new SubagentError('select an authorized native model', 'MODEL_ROUTE_NOT_ALLOWED')
+        }
+        const agentOptions = requestedAgentOptions(
+          config.agentOptions, model, modelSelectionEnabled, policy, parentAgentOptionsForDelegation(parent),
+        )
+        const maxDepth = ctx.subagents.resolveMaxDepth(config.maxDepth)
+        const agentPreset = presets.resolve({})
+        return ctx.subagents.startActivation({
+          provider, parent, prompt, signal, label, delivery: 'caller',
+          ...agentOptions === undefined ? {} : { agentOptions },
+          ...agentPreset === undefined ? {} : { agentPreset },
+          ...maxDepth === undefined ? {} : { maxDepth },
+        })
+      },
+    }))
   }
 
   // Register listeners before checking presence so no synchronous change is missed.

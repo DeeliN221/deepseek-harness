@@ -82,6 +82,7 @@
 | `event:step/start` | event | `4513e088d43e6c68425be30451b9f961cc264fe7318ca62681c41d4d78615986` | [`{ type: "step/start" }`](#persistence-type-sha256-4513e088d43e6c68425be30451b9f961cc264fe7318ca62681c41d4d78615986) |
 | `event:subagent/catalog` | event | `d49164d37eab0f0f70fa787c65d887abbea869c010ccb103d717fab3519c3a41` | [`{ type: "subagent/catalog" }`](#persistence-type-sha256-d49164d37eab0f0f70fa787c65d887abbea869c010ccb103d717fab3519c3a41) |
 | `event:subagent/descriptor` | event | `b79ada42962cad0190a9d465805260567621fa3a4abd757eb31e6016b52d5ab5` | [`{ type: "subagent/descriptor" }`](#persistence-type-sha256-b79ada42962cad0190a9d465805260567621fa3a4abd757eb31e6016b52d5ab5) |
+| `event:subagent/external-status` | event | `c534c9947eefb82d8a063c5c9d432ed7f1e580064db1cdf783783e0f5a64141f` | [`{ type: "subagent/external-status" }`](#persistence-type-sha256-c534c9947eefb82d8a063c5c9d432ed7f1e580064db1cdf783783e0f5a64141f) |
 | `event:subagent/model-selection-policy` | event | `a6567ccb2e530606b775371eb4fa31468d72084339968e8b0440a516a23b39dc` | [`{ type: "subagent/model-selection-policy" }`](#persistence-type-sha256-a6567ccb2e530606b775371eb4fa31468d72084339968e8b0440a516a23b39dc) |
 | `event:system/message` | event | `ed3b0ee800e0ef9ab6ddd10cb18ac8ea2e866f624e599a5201ff7ddc74780c5d` | [`{ type: "system/message" }`](#persistence-type-sha256-ed3b0ee800e0ef9ab6ddd10cb18ac8ea2e866f624e599a5201ff7ddc74780c5d) |
 | `event:team/member` | event | `4fb59762612c3e3ac3a3bd4f84c9c148d3c3893bd422ba2b201cc039fabd49bc` | [`{ type: "team/member" }`](#persistence-type-sha256-4fb59762612c3e3ac3a3bd4f84c9c148d3c3893bd422ba2b201cc039fabd49bc) |
@@ -1218,6 +1219,24 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 ```
 
 来源：[`packages/subagent/subagent/src/descriptor.ts`](../packages/subagent/subagent/src/descriptor.ts)
+
+<a id="subagentexternal-status--log-only"></a>
+
+#### `subagent/external-status` — log-only
+
+```ts persistence-catalog
+/**
+ * One start or terminal outcome for a parent-delivered external execution.
+ * @param data - child, activation epoch, and required running or terminal status.
+ */
+'subagent/external-status': {
+  readonly childId: SessionId
+  readonly runId: string
+  readonly status: 'running' | 'succeeded' | 'failed' | 'cancelled'
+}
+```
+
+来源：[`packages/subagent/subagent/src/catalog.ts`](../packages/subagent/subagent/src/catalog.ts)
 
 <a id="subagentmodel-selection-policy--log-only"></a>
 
@@ -3316,6 +3335,14 @@ SHA-256: `5ebce1317eacd2c148456627a09668e927ee15c204f0643f5ea76b46b54a2647`
 
 `"subagent/descriptor"`
 
+<a id="persistence-type-sha256-ea20c076a28583f525cf636f4444efb0cf6617ce137c8d33dc75b42d1faefe60"></a>
+
+### `"subagent/external-status"`
+
+SHA-256: `ea20c076a28583f525cf636f4444efb0cf6617ce137c8d33dc75b42d1faefe60`
+
+`"subagent/external-status"`
+
 <a id="persistence-type-sha256-0a8a062bc9c3c0d97fd97742262f2ea53dd32297f834e81114870d38ac3dc6da"></a>
 
 ### `"subagent/model-selection-policy"`
@@ -3323,6 +3350,14 @@ SHA-256: `5ebce1317eacd2c148456627a09668e927ee15c204f0643f5ea76b46b54a2647`
 SHA-256: `0a8a062bc9c3c0d97fd97742262f2ea53dd32297f834e81114870d38ac3dc6da`
 
 `"subagent/model-selection-policy"`
+
+<a id="persistence-type-sha256-fd76feed4d7a307fc89fe24260cefa8f0918a558e58d2b589f0041d4d64954e2"></a>
+
+### `"succeeded"`
+
+SHA-256: `fd76feed4d7a307fc89fe24260cefa8f0918a558e58d2b589f0041d4d64954e2`
+
+`"succeeded"`
 
 <a id="persistence-type-sha256-511801b0a6470d98566e8385d3dffddb2b67f79fcf73ed6056f46c3cc0a245a7"></a>
 
@@ -7090,6 +7125,19 @@ SHA-256: `84373e98c9e24bdd09b5408b8f994df99c52bd3af28d3dec32bb5bd35fd82e8b`
 - `"subagent"`
 - `"task"`
 
+<a id="persistence-type-sha256-e437874c124a7477a1c2a7043543024322506c8242e463203c9cd3e24cc3a2ba"></a>
+
+### `union (4 variants)`
+
+SHA-256: `e437874c124a7477a1c2a7043543024322506c8242e463203c9cd3e24cc3a2ba`
+
+以下类型之一：
+
+- `"cancelled"`
+- `"failed"`
+- `"running"`
+- `"succeeded"`
+
 <a id="persistence-type-sha256-866f7b2dbdc5b421eab3e629312d1c839b75c259633b4b43b50d23bac44d92a0"></a>
 
 ### `union (5 variants)`
@@ -7454,6 +7502,20 @@ SHA-256: `cbbe8377ee744964537dbafd83607219e58ba79a13f6db0d0645c7ad3d5e8a09`
 | `label` | 可选 | `string` |
 | `mode` | 必需 | `"external"` |
 | `version` | 必需 | `2` |
+
+<a id="persistence-type-sha256-97a804b83e677e824c2c260d94beb7bbb9494b0f8cdabe37f4771201345d8f80"></a>
+
+### `{ childId, runId, status }`
+
+SHA-256: `97a804b83e677e824c2c260d94beb7bbb9494b0f8cdabe37f4771201345d8f80`
+
+来源：[`packages/subagent/subagent/src/catalog.ts`](../packages/subagent/subagent/src/catalog.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `childId` | 必需 | `string` |
+| `runId` | 必需 | `string` |
+| `status` | 必需 | [`union (4 variants)`](#persistence-type-sha256-e437874c124a7477a1c2a7043543024322506c8242e463203c9cd3e24cc3a2ba) |
 
 <a id="persistence-type-sha256-b8ed92a5ca59733f046ea3506d64c35c64044b6a084fd51daee4c6c72727d39f"></a>
 
@@ -11170,6 +11232,22 @@ SHA-256: `b79ada42962cad0190a9d465805260567621fa3a4abd757eb31e6016b52d5ab5`
 | `seq` | 必需 | `number` |
 | `time` | 必需 | `number` |
 | `type` | 必需 | `"subagent/descriptor"` |
+
+<a id="persistence-type-sha256-c534c9947eefb82d8a063c5c9d432ed7f1e580064db1cdf783783e0f5a64141f"></a>
+
+<a id="persistence-type-eventsubagentexternal-status"></a>
+
+### `{ type: "subagent/external-status" }`
+
+SHA-256: `c534c9947eefb82d8a063c5c9d432ed7f1e580064db1cdf783783e0f5a64141f`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `data` | 必需 | [`{ childId, runId, status }`](#persistence-type-sha256-97a804b83e677e824c2c260d94beb7bbb9494b0f8cdabe37f4771201345d8f80) |
+| `ignorable` | 可选 | `true` |
+| `seq` | 必需 | `number` |
+| `time` | 必需 | `number` |
+| `type` | 必需 | `"subagent/external-status"` |
 
 <a id="persistence-type-sha256-a6567ccb2e530606b775371eb4fa31468d72084339968e8b0440a516a23b39dc"></a>
 

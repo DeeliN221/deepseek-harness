@@ -108,6 +108,53 @@ function call(ctx: Context, args: unknown, signal = testToolSignal) {
 }
 
 describe('list_subagent_models', () => {
+  it('limits host discovery to permitted native models in the parent scope', async () => {
+    const ctx = await setup({ provider: 'spawn', withModelSelection: true })
+    ctx.subagents.registerProvider({
+      name: 'spawn', continuable: true, inheritsParentContext: false,
+      capabilities: { agentOptions: true, agentPreset: true, depthLimit: true, outputSchema: true },
+    })
+    const adapter = new CatalogAdapter()
+    ctx.llm.registerAdapter(['alpha', 'acp:demo', 'secret'], adapter)
+    const policy = vi.spyOn(ctx.subagentModelSelection, 'allowedRoutes').mockReturnValue([
+      { provider: 'alpha', model: 'fast' }, { provider: 'acp:demo', model: 'plain' },
+    ])
+    const query = { parent: modelSelectionSetupAgent(ctx), signal: testToolSignal }
+    const list = (args: { provider?: string; model?: string }) => ctx.subagents.listAuthorizedModels('subagent', { ...query, ...args })
+    expect(await list({})).toBe('alpha — ALPHA API')
+    expect(await list({ provider: 'alpha' })).toBe('alpha/fast — Fast: Focused work.')
+    expect(await list({ provider: 'alpha', model: 'fast' })).toContain('high (default)')
+    await expect(list({ provider: 'acp:demo' })).rejects.toMatchObject({ code: 'MODEL_ROUTE_NOT_ALLOWED' })
+    await expect(list({ provider: 'alpha', model: 'plain' })).rejects.toMatchObject({ code: 'MODEL_ROUTE_NOT_ALLOWED' })
+    policy.mockReturnValue(undefined)
+    await expect(list({})).rejects.toMatchObject({ code: 'MODEL_ROUTE_NOT_ALLOWED' })
+  })
+
+  it('filters external catalogs and rejects unauthorized ids before resolution', async () => {
+    const ctx = await setupListTool([{ provider: 'acp:demo', model: 'fast' }])
+    const metadata = new CatalogAdapter()
+    ctx.llm.registerAdapter(['acp:demo'], metadata)
+    const nativeResolve = vi.spyOn(metadata, 'resolveModel')
+    const resolveModel = vi.fn(async () => {})
+    const unregister = ctx.subagents.registerProvider({
+      name: 'acp:demo', inheritsParentContext: false,
+      capabilities: { agentOptions: false, agentPreset: false, depthLimit: false, outputSchema: false, modelSelection: true },
+      listModels: async () => [{ id: 'fast' }, { id: 'other' }], resolveModel,
+      start: async () => { throw new Error('unexpected start') },
+    })
+    const route = { provider: 'acp:demo' }
+    expect(text(await call(ctx, {}))).toContain('acp:demo')
+    expect(text(await call(ctx, route))).toBe('acp:demo/fast — fast')
+    expect((await call(ctx, { ...route, model: 'other' })).isError).toBe(true)
+    expect(resolveModel).not.toHaveBeenCalled()
+    expect(text(await call(ctx, { ...route, model: 'fast' }))).toContain('no advertised reasoning efforts')
+    expect(resolveModel).toHaveBeenCalledWith('fast', expect.any(AbortSignal))
+    unregister()
+    expect(text(await call(ctx, {}))).not.toContain('acp:demo')
+    expect((await call(ctx, { ...route, model: 'fast' })).isError).toBe(true)
+    expect(nativeResolve).not.toHaveBeenCalled()
+  })
+
   it('defaults discovery off independently of model selection', async () => {
     const ctx = await setup({ provider: 'mock', modelSelection: true })
     expect(ctx.tools.get('list_subagent_models')).toBeUndefined()

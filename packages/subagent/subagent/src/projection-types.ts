@@ -21,6 +21,8 @@ export type KnownSubagentCatalogFields =
     readonly label?: string
     /** Name unique among the parent's children; absent on historical entries. */
     readonly name?: string
+    /** Latest durable lifecycle outcome; absent when no end fact was recorded. */
+    readonly externalStatus?: 'running' | 'succeeded' | 'failed' | 'cancelled'
   }
   | {
     /** A resumable conversation. */

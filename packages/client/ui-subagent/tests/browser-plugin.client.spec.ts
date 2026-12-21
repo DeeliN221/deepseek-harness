@@ -185,8 +185,12 @@ describe('apply', () => {
           { id: sid('c1'), mode: 'one-shot', createdAt: 1, label: 'Worker 1' },
           { id: sid('c3'), mode: 'continuable', createdAt: 2, name: 'scout' },
           { id: sid('c6'), mode: 'unknown', createdAt: 3 },
-          // External tasks are left out of activities.
-          { id: sid('external'), mode: 'external', createdAt: 4 },
+          { id: sid('external-running'), mode: 'external', createdAt: 4, externalStatus: 'running' },
+          { id: sid('external-done'), mode: 'external', createdAt: 5, externalStatus: 'succeeded' },
+          { id: sid('external-failed'), mode: 'external', createdAt: 6, externalStatus: 'failed' },
+          { id: sid('external-canceled'), mode: 'external', createdAt: 7, externalStatus: 'cancelled' },
+          // Historical external records without lifecycle facts remain unknown.
+          { id: sid('external-unknown'), mode: 'external', createdAt: 8 },
         ],
       },
     } as never
@@ -198,9 +202,23 @@ describe('apply', () => {
       { id: 'c1', status: 'running', text: 'Worker 1' },
       { id: 'c3', status: 'inactive', text: 'scout' },
       { id: 'c6', status: 'done', text: 'c6' },
-      { id: 'external', status: 'inactive', text: 'external' },
+      { id: 'external-running', status: 'running', text: 'external-running' },
+      { id: 'external-done', status: 'done', text: 'external-done' },
+      { id: 'external-failed', status: 'failed', text: 'external-failed' },
+      { id: 'external-canceled', status: 'canceled', text: 'external-canceled' },
+      { id: 'external-unknown', status: 'inactive', text: 'external-unknown' },
     ])
-    expect(initial[3]!.action).toBeUndefined()
+    for (const item of initial.slice(3)) {
+      expect(item.action).toBeUndefined()
+      expect(item.time).toBeNull()
+    }
+    expect(initial.slice(3).map(item => item.details?.statusText)).toEqual([
+      'running · External task',
+      'completed · External task',
+      'failed · External task',
+      'canceled · External task',
+      'External task',
+    ])
     expect(initial[2]!.details?.usage).toEqual({ tokens: 1_500, durationMs: 4_000 })
     // Clicking an activity opens that child session in the workspace.
     if (initial[0]!.action?.kind === 'goto') initial[0]!.action.onClick()
@@ -216,7 +234,11 @@ describe('apply', () => {
       { id: 'c1', status: 'inactive' },
       { id: 'c3', status: 'running' },
       { id: 'c6', status: 'done' },
-      { id: 'external', status: 'inactive' },
+      { id: 'external-running', status: 'running' },
+      { id: 'external-done', status: 'done' },
+      { id: 'external-failed', status: 'failed' },
+      { id: 'external-canceled', status: 'canceled' },
+      { id: 'external-unknown', status: 'inactive' },
     ])
     // The snapshot follows Session-list changes too.
     face.projections[sid('parent')] = { state: 'ready', error: null, values: {} } as never

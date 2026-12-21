@@ -5581,6 +5581,25 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['{RemoteError} validation, authorization, availability, cancellation, or subagent/model-selection-unconfirmed when the durable outcome is unknown.'],
       },
       {
+        signature: 'registerAuthorizedStarter(name: string, starter: AuthorizedSubagentStarter): () => void',
+        description: 'Register a restricted model-selection starter. The callback owns policy validation and must dispatch through `startActivation`; disposal removes only this exact callback.',
+        parameters: [{ name: 'name', description: 'stable policy name selected by trusted host integrations.' }, { name: 'starter', description: 'policy-owned request validator and activation creator.' }],
+        returns: 'an idempotent disposer.',
+      },
+      {
+        signature: 'async startAuthorizedActivation(name: string, request: AuthorizedSubagentStartRequest): Promise<SubagentActivation>',
+        description: 'Start an activation through one registered authorization policy.',
+        parameters: [{ name: 'name', description: 'policy name registered by the owner of the subagent selection settings.' }, { name: 'request', description: 'exact model route and task to authorize.' }],
+        returns: 'the policy-created activation.',
+        throws: ['{SubagentError} `NO_PROVIDER` when the policy is unavailable.'],
+      },
+      {
+        signature: 'async listAuthorizedModels(name: string, query: AuthorizedSubagentModelQuery): Promise<string>',
+        description: 'Discover native routes through the same parent policy as authorized activation.',
+        parameters: [{ name: 'name', description: 'policy registered by the delegation tool.' }, { name: 'query', description: 'parent, cancellation signal and optional exact route.' }],
+        returns: 'authorized providers, models or one model\'s reasoning efforts.',
+      },
+      {
         signature: 'registerProvider(provider: SubagentProvider): () => void',
         description: 'Register a provider under its name. Registration is effect-scoped and HMR safe; removing a provider blocks new starts but does not revoke runs that were already returned to their holders. A provider that neither declares `continuable` nor implements `start` is rejected with UNSUPPORTED_CAPABILITY before registration.',
         parameters: [{ name: 'provider', description: 'the trusted provider implementation.' }],
@@ -8122,6 +8141,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type AuthorizationStatus = \'authorized\' | \'cancelled\';',
   },
   {
+    name: 'AuthorizedSubagentModelQuery',
+    declaration: 'export interface AuthorizedSubagentModelQuery {\n    readonly parent: Agent;\n    readonly signal: AbortSignal;\n    readonly provider?: string;\n    readonly model?: string;\n}',
+  },
+  {
+    name: 'AuthorizedSubagentStarter',
+    declaration: 'export interface AuthorizedSubagentStarter {\n    accepts(parent: Agent): boolean;\n    listModels(query: AuthorizedSubagentModelQuery): Promise<string>;\n    start(request: AuthorizedSubagentStartRequest): Promise<SubagentActivation>;\n}',
+  },
+  {
+    name: 'AuthorizedSubagentStartRequest',
+    declaration: 'export interface AuthorizedSubagentStartRequest {\n    readonly provider: string;\n    readonly model: Readonly<{\n        provider: string;\n        model: string;\n    }>;\n    readonly parent: Agent;\n    readonly prompt: ContentBlock[];\n    readonly signal: AbortSignal;\n    readonly label: string;\n}',
+  },
+  {
     name: 'AutomationCandidate',
     declaration: 'export interface AutomationCandidate {\n    readonly text: string;\n}',
   },
@@ -10575,7 +10606,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnownSubagentCatalogFields',
-    declaration: 'export type KnownSubagentCatalogFields = {\n    readonly mode: \'one-shot\';\n    readonly label?: string;\n} | {\n    readonly mode: \'external\';\n    readonly label?: string;\n    readonly name?: string;\n} | {\n    readonly mode: \'continuable\';\n    readonly label: string;\n    readonly name?: string;\n};',
+    declaration: 'export type KnownSubagentCatalogFields = {\n    readonly mode: \'one-shot\';\n    readonly label?: string;\n} | {\n    readonly mode: \'external\';\n    readonly label?: string;\n    readonly name?: string;\n    readonly externalStatus?: \'running\' | \'succeeded\' | \'failed\' | \'cancelled\';\n} | {\n    readonly mode: \'continuable\';\n    readonly label: string;\n    readonly name?: string;\n};',
   },
   {
     name: 'KvFacet',
@@ -13399,7 +13430,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentCapabilities',
-    declaration: 'export interface SubagentCapabilities {\n    readonly agentOptions: boolean;\n    readonly agentPreset: boolean;\n    readonly outputSchema: boolean;\n    readonly depthLimit: boolean;\n}',
+    declaration: 'export interface SubagentCapabilities {\n    readonly agentOptions: boolean;\n    readonly agentPreset: boolean;\n    readonly outputSchema: boolean;\n    readonly depthLimit: boolean;\n    readonly modelSelection?: boolean;\n}',
   },
   {
     name: 'SubagentCapacity',
@@ -13434,6 +13465,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SubagentMemberNames {\n    readonly self: string;\n    readonly parent?: string;\n}',
   },
   {
+    name: 'SubagentModelInfo',
+    declaration: 'export interface SubagentModelInfo {\n    readonly id: string;\n    readonly name?: string;\n    readonly description?: string;\n}',
+  },
+  {
     name: 'SubagentPromptReceipt',
     declaration: 'export interface SubagentPromptReceipt {\n    readonly messageId: MessageId;\n}',
   },
@@ -13447,7 +13482,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentProvider',
-    declaration: 'export interface SubagentProvider {\n    readonly name: string;\n    readonly capabilities: SubagentCapabilities;\n    readonly inheritsParentContext: boolean;\n    readonly agentRouteDefaults?: Readonly<{\n        provider: string;\n        model: string;\n    }>;\n    readonly continuable?: true;\n    start?(request: ResolvedSubagentStartRequest): Promise<SubagentRun>;\n}',
+    declaration: 'export interface SubagentProvider {\n    readonly name: string;\n    readonly capabilities: SubagentCapabilities;\n    readonly inheritsParentContext: boolean;\n    readonly agentRouteDefaults?: Readonly<{\n        provider: string;\n        model: string;\n    }>;\n    listModels?(signal?: AbortSignal): Promise<readonly SubagentModelInfo[]>;\n    resolveModel?(model: string, signal?: AbortSignal): Promise<void>;\n    readonly continuable?: true;\n    start?(request: ResolvedSubagentStartRequest): Promise<SubagentRun>;\n}',
   },
   {
     name: 'SubagentResult',
@@ -13487,7 +13522,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentStartRequest',
-    declaration: 'export interface SubagentStartRequest {\n    readonly cwd?: string;\n    readonly agentPreset?: string;\n    readonly label?: string;\n    readonly prompt: ContentBlock[];\n    readonly parent: Agent;\n    readonly signal: AbortSignal;\n    readonly agentOptions?: AgentOptions;\n    readonly outputSchema?: ObjectJsonSchema;\n    readonly maxDepth?: number;\n}',
+    declaration: 'export interface SubagentStartRequest {\n    readonly cwd?: string;\n    readonly agentPreset?: string;\n    readonly label?: string;\n    readonly prompt: ContentBlock[];\n    readonly parent: Agent;\n    readonly signal: AbortSignal;\n    readonly agentOptions?: AgentOptions;\n    readonly outputSchema?: ObjectJsonSchema;\n    readonly maxDepth?: number;\n    readonly model?: string;\n}',
   },
   {
     name: 'SubagentStopReason',

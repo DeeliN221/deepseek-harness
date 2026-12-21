@@ -50,13 +50,27 @@ declare module '@deepseek-ai/dsh-session/types' {
      * @param data - versioned parent-owned catalog entry.
      */
     'subagent/catalog': SubagentCatalogEvent
+    /**
+     * One start or terminal outcome for a parent-delivered external execution.
+     * @param data - child, activation epoch, and required running or terminal status.
+     */
+    'subagent/external-status': {
+      readonly childId: SessionId
+      readonly runId: string
+      readonly status: 'running' | 'succeeded' | 'failed' | 'cancelled'
+    }
   }
 }
 
 /** Host fold state for one parent catalog. */
 export interface SubagentCatalogState {
+  readonly parentId: SessionId
   readonly inheritedEventCount: SessionLogOffset
   readonly head?: ChunkedList<SubagentCatalogEvent> | undefined
+  readonly externalLifecycle?: Record<string, {
+    readonly runId: string
+    readonly status: 'running' | 'succeeded' | 'failed' | 'cancelled'
+  }> | undefined
 }
 
 const sessionIdSchema = z.string() as unknown as z.ZodType<SessionId>
@@ -87,6 +101,7 @@ const eventDataSchema = z.union([
   namedContinuableCatalogSchema,
   namedExternalCatalogSchema,
 ]) as z.ZodType<SubagentCatalogEvent>
+const externalStatusSchema = z.enum(['running', 'succeeded', 'failed', 'cancelled'])
 const viewSchema = z.array(z.union([
   oneShotCatalogSchema.omit({ version: true, childId: true, childCreatedAt: true }).extend({
     id: sessionIdSchema,
@@ -96,6 +111,7 @@ const viewSchema = z.array(z.union([
     id: sessionIdSchema,
     createdAt: externalCatalogSchema.shape.childCreatedAt,
     name: nameSchema.optional(),
+    externalStatus: externalStatusSchema.optional(),
   }),
   continuableCatalogSchema.omit({ version: true, childId: true, childCreatedAt: true }).extend({
     id: sessionIdSchema,
@@ -107,9 +123,20 @@ const viewSchema = z.array(z.union([
     createdAt: unknownCatalogSchema.shape.childCreatedAt,
   }),
 ])) as z.ZodType<SubagentCatalogEntry[]>
+const externalLifecycleSchema = z.object({
+  childId: sessionIdSchema,
+  runId: z.string().min(1),
+  status: z.enum(['running', 'succeeded', 'failed', 'cancelled']),
+}).strict()
+const externalLifecycleStateSchema = z.record(z.string(), z.object({
+  runId: z.string().min(1),
+  status: z.enum(['running', 'succeeded', 'failed', 'cancelled']),
+}).strict())
 const stateSchema: z.ZodType<SubagentCatalogState> = z.object({
+  parentId: sessionIdSchema,
   inheritedEventCount: z.number().int().nonnegative() as unknown as z.ZodType<SessionLogOffset>,
   head: chunkedListSchema(eventDataSchema).optional(),
+  externalLifecycle: externalLifecycleStateSchema.optional(),
 }).strict()
 
 /**
@@ -121,21 +148,56 @@ function subagentCatalogEntries(state: SubagentCatalogState): SubagentCatalogEnt
   const entries: SubagentCatalogEntry[] = []
   for (const data of iterateChunkedList(state.head)) {
     const { version: _version, childId, childCreatedAt, ...descriptor } = data
-    entries.push({ id: childId, createdAt: childCreatedAt, ...descriptor })
+    const lifecycle = state.externalLifecycle?.[childId]
+    entries.push({
+      id: childId,
+      createdAt: childCreatedAt,
+      ...descriptor,
+      ...(descriptor.mode === 'external' && lifecycle?.status !== undefined && lifecycle.status !== 'running'
+        ? { externalStatus: lifecycle.status }
+        : {}),
+    })
   }
   return entries
 }
 
-/** Parent-owned catalog; version-6 checkpoints retain unnamed facts, and invalid own facts reject restoration. */
+/**
+ * Return the run identifier for the latest running fact of an external child.
+ * @param state - parent catalog and lifecycle projection state.
+ * @param childId - external child to inspect.
+ * @returns the latest running run id, or undefined when no run is running.
+ */
+export function externalCatalogRunId(state: SubagentCatalogState, childId: SessionId): string | undefined {
+  const lifecycle = state.externalLifecycle?.[childId]
+  return lifecycle?.status === 'running' ? lifecycle.runId : undefined
+}
+
+/** Parent-owned catalog and external lifecycle; invalid own facts reject restoration. */
 export const subagentCatalogProjectionDefinition = {
   key: 'subagentCatalog',
   stateSchema,
-  init: (_header: SessionHeader, inheritedEventCount: SessionLogOffset) => ({ inheritedEventCount }),
+  init: (header: SessionHeader, inheritedEventCount: SessionLogOffset) => ({ parentId: header.id, inheritedEventCount }),
   apply: (state, event: SessionEvent) => {
-    if (event.type !== 'subagent/catalog' || event.seq < state.inheritedEventCount) return state
-    return { ...state, head: appendChunkedList(state.head, eventDataSchema.parse(event.data)) }
+    if (event.seq < state.inheritedEventCount) return state
+    if (event.type === 'subagent/catalog') {
+      return { ...state, head: appendChunkedList(state.head, eventDataSchema.parse(event.data)) }
+    }
+    if (event.type !== 'subagent/external-status') return state
+    const data = externalLifecycleSchema.parse(event.data)
+    const previous = state.externalLifecycle?.[data.childId]
+    if (previous?.runId === data.runId && previous.status === data.status) return state
+    return {
+      ...state,
+      externalLifecycle: {
+        ...state.externalLifecycle,
+        [data.childId]: {
+          runId: data.runId,
+          status: data.status,
+        },
+      },
+    }
   },
-  stateVersion: 6,
+  stateVersion: 8,
   wire: { viewSchema, view: subagentCatalogEntries },
 } satisfies ProjectionDefinition<'subagentCatalog', SubagentCatalogState>
 
@@ -178,6 +240,22 @@ export function establishExternalCatalogChild(parent: Session, childId: SessionI
     label,
     name,
   })
+}
+
+/**
+ * Append one external lifecycle fact to its durable parent.
+ * @param parent - direct parent Session receiving the lifecycle fact.
+ * @param childId - identity returned by the external provider.
+ * @param runId - unique identity of this activation epoch.
+ * @param status - live or terminal status of the external execution.
+ */
+export function recordExternalCatalogLifecycle(
+  parent: Session,
+  childId: SessionId,
+  runId: string,
+  status: 'running' | 'succeeded' | 'failed' | 'cancelled',
+): void {
+  parent.append('subagent/external-status', { childId, runId, status })
 }
 
 /**

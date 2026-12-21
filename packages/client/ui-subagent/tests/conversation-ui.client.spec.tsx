@@ -1304,16 +1304,34 @@ describe('CatalogTree', () => {
 
 
 
-  it('shows external membership without an execution status or child Session navigation', () => {
+  it('shows projected external lifecycle in the tree without enabling navigation', () => {
     const input = props(catalog({ entries: [
-      { id: CHILD, mode: 'external', label: 'External review', activity: 'inactive' },
+      { id: CHILD, mode: 'external', label: 'Running task', externalStatus: 'running', activity: 'inactive' },
+      { id: 'external-done' as SessionId, mode: 'external', label: 'Done task', externalStatus: 'succeeded', activity: 'inactive' },
+      { id: 'external-failed' as SessionId, mode: 'external', label: 'Failed task', externalStatus: 'failed', activity: 'inactive' },
+      { id: 'external-canceled' as SessionId, mode: 'external', label: 'Canceled task', externalStatus: 'cancelled', activity: 'inactive' },
+      { id: 'external-old' as SessionId, mode: 'external', label: 'Old task', activity: 'inactive' },
     ] }))
     render(<HeaderCatalog {...input} />)
-    const row = screen.getByRole('treeitem', { name: /External review.*外部任务/ })
-    expect(row.getAttribute('aria-disabled')).toBe('true')
-    expect(row.hasAttribute('aria-expanded')).toBe(false)
-    expect(row.getAttribute('aria-label')).not.toMatch(/已完成|未运行|结果待定/)
-    fireEvent.click(row)
+    const running = screen.getByRole('treeitem', { name: /Running task.*外部任务.*正在运行/ })
+    const done = screen.getByRole('treeitem', { name: /Done task.*外部任务.*已完成/ })
+    const failed = screen.getByRole('treeitem', { name: /Failed task.*外部任务.*执行失败/ })
+    const canceled = screen.getByRole('treeitem', { name: /Canceled task.*外部任务.*已取消/ })
+    const old = screen.getByRole('treeitem', { name: /Old task.*外部任务/ })
+    expect(within(running).getByText(/外部任务 · 正在运行/)).toBeTruthy()
+    expect(running.querySelector('[data-state="ongoing"]')).toBeTruthy()
+    expect(within(done).getByText(/外部任务 · 已完成/)).toBeTruthy()
+    expect(done.querySelector('[data-state="done"]')).toBeTruthy()
+    expect(within(failed).getByText(/外部任务 · 执行失败/)).toBeTruthy()
+    expect(failed.querySelector('[data-state="error"]')).toBeTruthy()
+    expect(within(canceled).getByText(/外部任务 · 已取消/)).toBeTruthy()
+    expect(canceled.querySelector('[data-state="warning"]')).toBeTruthy()
+    expect(old.getAttribute('aria-label')).not.toMatch(/已完成|未运行|执行失败|已取消/)
+    for (const row of [running, done, failed, canceled, old]) {
+      expect(row.getAttribute('aria-disabled')).toBe('true')
+      expect(row.hasAttribute('aria-expanded')).toBe(false)
+      fireEvent.click(row)
+    }
     expect(input.openChild).not.toHaveBeenCalled()
     expect(input.openChildAside).not.toHaveBeenCalled()
   })
@@ -1423,7 +1441,7 @@ describe('CatalogTree', () => {
       [idleId, 'inactive', 'Paused', 30],
       [interruptedId, 'inactive', 'Interrupted', 3_400],
       ['missing', 'inactive', 'missing', 35],
-      [extId, 'inactive', 'External', 40],
+      [extId, 'inactive', 'External', null],
     ])
     expect(rows[0]!.subtitle).toBe('running · builder')
     expect(rows[5]!.action).toBeUndefined()

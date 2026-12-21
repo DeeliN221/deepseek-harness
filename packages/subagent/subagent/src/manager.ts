@@ -31,7 +31,9 @@ import {
 import { installSubagentArchiveAdmission } from './archive-admission.ts'
 import { foldSubagentDescriptor, snapshotSubagentDescriptor } from './descriptor.ts'
 import type { SubagentDescriptorData } from './descriptor.ts'
-import { catalogNames, establishCatalogChild, establishExternalCatalogChild } from './catalog.ts'
+import {
+  catalogNames, establishCatalogChild, establishExternalCatalogChild, recordExternalCatalogLifecycle,
+} from './catalog.ts'
 import { SubagentError } from './error.ts'
 import { requireInitialModel, restorationOptions } from './model-selection.ts'
 import type { LifecycleEmitter } from './lifecycle.ts'
@@ -145,6 +147,8 @@ function failureMessage(error: unknown): string {
 export class SubagentManager {
   /** Child session id → its live Activation. Process-local, never durable. */
   private readonly resident = new Map<SessionId, Activation>()
+  /** Parent Sessions of admitted external catalog entries, retained through teardown. */
+  private readonly externalCatalogParents = new WeakMap<Activation, Session>()
   /** Root identities retain their pool across child settlement without retaining dead roots. */
   private readonly rootPools = new WeakMap<Agent, ActivationPool>()
   /** Materializations admitted before drain, tracked through publication or rollback. */
@@ -494,6 +498,8 @@ export class SubagentManager {
         signal.throwIfAborted()
         if (reservation !== undefined) {
           establishExternalCatalogChild(parent.session, activation.childId, spec.label, reservation.name)
+          this.externalCatalogParents.set(activation, parent.session)
+          recordExternalCatalogLifecycle(parent.session, activation.childId, activation.runId, 'running')
         }
         this.accept(activation)
         return this.receipt(activation)
@@ -518,6 +524,20 @@ export class SubagentManager {
     signal.throwIfAborted()
     return cwd
   }
+
+  /**
+   * Return the current cataloged external epoch for one exact parent and child.
+   * @param parentSessionId - durable parent Session identifier.
+   * @param childId - external child's Session identifier.
+   * @returns the current run id, or undefined when no matching external child is resident.
+   */
+  externalRunIdOf(parentSessionId: SessionId, childId: SessionId): string | undefined {
+    const activation = this.resident.get(childId)
+    if (activation?.kind !== 'external'
+      || this.externalCatalogParents.get(activation)?.id !== parentSessionId) return undefined
+    return activation.runId
+  }
+
 
   /**
    * Claim an independent background Agent for its factory owner.
@@ -1331,6 +1351,17 @@ export class SubagentManager {
     this.resident.delete(childId)
     activation.releaseSlot()
     const terminal: SubagentResult = failure === undefined ? result : { output: [], stopReason: 'error' }
+    const externalParent = activation.kind === 'external' ? this.externalCatalogParents.get(activation) : undefined
+    if (externalParent !== undefined) {
+      const status = terminal.stopReason === 'completed'
+        ? 'succeeded'
+        : terminal.stopReason === 'aborted' ? 'cancelled' : 'failed'
+      try {
+        recordExternalCatalogLifecycle(externalParent, activation.childId, activation.runId, status)
+      } catch (error: unknown) {
+        this.ctx.logger.warn(`subagent "${activation.childId}" external lifecycle publication failed: ${failureMessage(error)}`)
+      }
+    }
     this.notifySettlement(activation, result)
     // The sole end publication follows resource release and parent notification,
     // before result delivery.

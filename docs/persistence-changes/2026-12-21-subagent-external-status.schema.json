@@ -1,0 +1,20 @@
+{
+  "formatVersion": 2,
+  "roots": [
+    {"key":"event:subagent/external-status","kind":"event","event":"subagent/external-status","surface":false,"digest":"c534c9947eefb82d8a063c5c9d432ed7f1e580064db1cdf783783e0f5a64141f"}
+  ],
+  "types": [],
+  "nodes": {
+    "0657d3ca5ac4e7bf": {"kind":"primitive","type":"number"},
+    "2142e391b9ccb60d": {"kind":"literal","value":"cancelled"},
+    "4cd48f3e5108bd6e": {"kind":"primitive","type":"string"},
+    "97a804b83e677e82": {"kind":"object","properties":[{"name":"childId","type":"4cd48f3e5108bd6e","optional":false},{"name":"runId","type":"4cd48f3e5108bd6e","optional":false},{"name":"status","type":"e437874c124a7477","optional":false}],"indices":[]},
+    "b57a2889408de36e": {"kind":"literal","value":"failed"},
+    "c534c9947eefb82d": {"kind":"object","properties":[{"name":"data","type":"97a804b83e677e82","optional":false},{"name":"ignorable","type":"dacf3d5f3e4ff619","optional":true},{"name":"seq","type":"0657d3ca5ac4e7bf","optional":false},{"name":"time","type":"0657d3ca5ac4e7bf","optional":false},{"name":"type","type":"ea20c076a28583f5","optional":false}],"indices":[]},
+    "c6e4fa548c431804": {"kind":"literal","value":"running"},
+    "dacf3d5f3e4ff619": {"kind":"literal","value":true},
+    "e437874c124a7477": {"kind":"union","types":["2142e391b9ccb60d","b57a2889408de36e","c6e4fa548c431804","fd76feed4d7a307f"]},
+    "ea20c076a28583f5": {"kind":"literal","value":"subagent/external-status"},
+    "fd76feed4d7a307f": {"kind":"literal","value":"succeeded"}
+  }
+}
