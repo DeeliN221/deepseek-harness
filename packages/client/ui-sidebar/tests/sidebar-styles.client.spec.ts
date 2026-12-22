@@ -243,6 +243,38 @@ describe('SidebarRoot.module.css', () => {
     expect(collapsed?.get('top')).toBe('5px')
   })
 
+  it('centres the icon-only launcher glyphs and keeps one 4px gap across the top row', () => {
+    const trailing = declarations(':global(.dshsn-icon) .panelTrailing')
+    expect(trailing?.get('position')).toBe('absolute')
+    expect(trailing?.get('margin-left')).toBe('0')
+    expect(declarations('.dshsn-icon', navCss)?.get('position')).toBe('relative')
+    expect(declarations('.dshsn-tools', navCss)?.get('gap')).toBe('4px')
+    expect(declarations('.dshsn-lead', navCss)?.get('gap')).toBe('4px')
+    expect(declarations('.dshsn-headerLeading', navCss)?.get('gap')).toBe('4px')
+    const withoutComments = navCss.replace(/\/\*[\s\S]*?\*\//g, ' ')
+    expect(withoutComments).not.toMatch(/\.dshsn-(?:tools|lead)\s*\{[^}]*gap:\s*2px/)
+  })
+
+  it('matches the launcher trailing seat after CSS Modules scoping', () => {
+    const hashed = transform({ filename: 'SidebarRoot.module.css', code: Buffer.from(css), cssModules: { pattern: '[hash]_[local]' } }).code.toString()
+    expect(hashed).not.toMatch(/\.\w+_dshsn-icon/)
+    expect(hashed).toMatch(/\.dshsn-icon\s+\.\w+_panelTrailing\s*\{[^}]*margin-left:\s*0/)
+  })
+
+  it('applies launcher hover paint only on hover-capable pointers', () => {
+    const withoutComments = navCss.replace(/\/\*[\s\S]*?\*\//g, ' ')
+    const hover = /@media \(hover: hover\) \{([\s\S]*?)\n\}/.exec(withoutComments)?.[1] ?? ''
+    expect(hover).toContain('.dshsn-icon:hover')
+    expect(withoutComments.replace(hover, '')).not.toContain('.dshsn-icon:hover')
+  })
+
+  it('shrinks the toggle with the shell launchers on the narrowest coarse row', () => {
+    const narrow = /@media \(width <= 340px\) and \(pointer: coarse\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+    expect(narrow).toContain('.iconButton')
+    expect(narrow.replace(/\s+/g, ' ')).toContain('.iconButton { width: 26px; height: 26px; }')
+    expect(declarations('.collapsed .iconButton')?.get('width')).toBe('36px')
+  })
+
   it('collapses the segmented view switch and the resident lead group into the rail', () => {
     // AppFrame publishes the flag on its frame element, not on `<html>`.
     expect(navCss).not.toMatch(/html\[data-sidebar-collapsed/)

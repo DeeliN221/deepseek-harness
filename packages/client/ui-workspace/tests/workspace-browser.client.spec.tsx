@@ -217,6 +217,9 @@ describe('WorkspaceBrowser', () => {
     const requestSearch = vi.fn()
     mount({ requestSearch })
     const button = screen.getByRole('button', { name: '搜索会话' })
+    // The header magnifier draws at the same 16px box as every other top-row icon.
+    expect(button.querySelector('svg')?.getAttribute('width')).toBe('16')
+    expect(button.querySelector('svg')?.getAttribute('height')).toBe('16')
     fireEvent.click(button)
     expect(requestSearch).toHaveBeenCalledOnce()
     expect(button.getAttribute('aria-expanded')).toBe('false')

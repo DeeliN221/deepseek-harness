@@ -227,6 +227,20 @@
   color: inherit;
 }
 
+/* The shell's top-row launchers shrink together at ≤340px coarse viewports;
+   these header controls follow so every button in the row keeps one size. */
+@media (width <= 340px) and (pointer: coarse) {
+  .searchSlot {
+    max-width: 26px;
+  }
+
+  .iconButton,
+  .searchButton {
+    width: 26px;
+    height: 26px;
+  }
+}
+
 .searchExpanded .searchButton {
   width: 28px;
   height: 32px;

@@ -164,6 +164,7 @@
 }
 
 .dshsn-icon {
+  position: relative;
   display: inline-flex;
   flex: none;
   -webkit-app-region: no-drag;
@@ -179,9 +180,11 @@
   cursor: pointer;
 }
 
-.dshsn-icon:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
-  color: var(--dsw-alias-label-primary);
+@media (hover: hover) {
+  .dshsn-icon:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
 }
 
 .dshsn-icon[aria-current="page"] {
@@ -278,12 +281,9 @@
   height: 36px;
 }
 
-/* 触摸设备：30px 目标 + 紧凑间距，保证 280px 抽屉里 6 个入口与折叠按钮同排。 */
+/* 触摸设备：整行按钮保持 28px，相邻间距与右侧控制一致（4px），
+ * 边距只在超窄屏再收一档。 */
 @media (pointer: coarse) {
-  .dshsn-tools {
-    gap: 2px;
-  }
-
   .dshsn-icon,
   .dshsn-toolsWrap .dshsn-settings [data-dshsn-settings] {
     width: 28px;
@@ -367,7 +367,8 @@
   min-width: 24px;
 }
 
-/* 320px 级窄屏：再收一档，避免品牌标记被挤压。 */
+/* 超窄屏（视口 ≤340px，抽屉约 240px）：整行按钮统一收到 26px；右侧头部控件在
+ * ui-workspace 的同档规则里同步收缩，两边不混用尺寸。 */
 @media (max-width: 340px) and (pointer: coarse) {
   .dshsn-icon,
   .dshsn-toolsWrap .dshsn-settings [data-dshsn-settings] {
@@ -506,15 +507,11 @@
   display: none;
 }
 
-/* 窄屏收口第一档：抽屉只有 280px，常驻入口与折叠按钮之间的间距按 4px 走，
+/* 窄屏收口第一档：抽屉只有 280px，行内相邻间距统一 4px（与右侧头部控件一致），
    工具行保底一枚 28px 入口，其余靠自己横向滚动。 */
 @media (width <= 380px) {
   [data-window-drag]:has(> .dshsn-toolsWrap) {
     gap: 4px;
-  }
-
-  .dshsn-lead {
-    gap: 2px;
   }
 
   .dshsn-toolsWrap,

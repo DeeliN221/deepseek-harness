@@ -90,6 +90,18 @@ describe('WorkspaceBrowser.module.css list', () => {
     expect(declarations('.searchExpanded')?.get('margin-inline')).toBe('0')
   })
 
+  it('shrinks the header controls with the shell launchers on the narrowest coarse row', () => {
+    const [base = '', narrow = ''] = css.split('@media (width <= 340px) and (pointer: coarse)')
+    expect(declarationsFrom(base, '.iconButton')?.get('width')).toBe('28px')
+    expect(declarationsFrom(base, '.searchButton')?.get('width')).toBe('28px')
+    expect(declarationsFrom(base, '.searchSlot')?.get('max-width')).toBe('28px')
+    expect(declarationsFrom(narrow, '.iconButton')?.get('width')).toBe('26px')
+    expect(declarationsFrom(narrow, '.iconButton')?.get('height')).toBe('26px')
+    expect(declarationsFrom(narrow, '.searchButton')?.get('width')).toBe('26px')
+    expect(declarationsFrom(narrow, '.searchButton')?.get('height')).toBe('26px')
+    expect(declarationsFrom(narrow, '.searchSlot')?.get('max-width')).toBe('26px')
+  })
+
   it('keeps 2px between rows and 4px between workspace groups', () => {
     expect(declarations('.flatList > * + *')?.get('margin-top')).toBe('2px')
     expect(declarations(".searchTree > [role='treeitem'] + [role='treeitem']")?.get('margin-top')).toBe('2px')

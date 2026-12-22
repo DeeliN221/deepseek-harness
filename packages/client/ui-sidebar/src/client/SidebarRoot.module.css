@@ -419,6 +419,16 @@
   }
 }
 
+/* The toggle joins the narrow coarse row: at ≤340px the header launchers and
+   workspace header controls all shrink to 26px together. Rail and logo-row
+   sizes stay owned by their higher-specificity rules above. */
+@media (width <= 340px) and (pointer: coarse) {
+  .iconButton {
+    width: 26px;
+    height: 26px;
+  }
+}
+
 .collapsed .iconButton {
   width: 36px;
   height: 36px;
@@ -758,6 +768,17 @@
   font-size: 12px;
   line-height: 18px;
   font-variant-numeric: tabular-nums;
+}
+
+/* A launcher button carries the trailing seat only as the target of its
+   aria-describedby. Inside an icon-only button the auto margin would push the
+   glyph to the leading edge, so pin any real trailing content to the corner
+   over the icon like the collapsed rail does. */
+:global(.dshsn-icon) .panelTrailing {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  margin-left: 0;
 }
 
 .collapsed .panelTrailing {

@@ -1423,7 +1423,7 @@ export function WorkspaceBrowser({
                     requestSearch()
                   }}
                 >
-                  <IconSearchOutlineRegular size={searchExpanded ? 11 : 14} />
+                  <IconSearchOutlineRegular size={searchExpanded ? 11 : 16} />
                 </button>
               </Tooltip>
               <input
