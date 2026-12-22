@@ -20,6 +20,12 @@ describe('sidebar panel order', () => {
     expect(rest).toEqual([])
   })
 
+  it('gives the installed Super-agent panel a sidebar launcher', () => {
+    const { lead, rest } = splitToolPanels([{ id: 'super-agent' }])
+    expect(lead).toEqual([])
+    expect(rest.map(panel => panel.id)).toEqual(['super-agent'])
+  })
+
   it('keeps the registry order inside the strip', () => {
     const { lead, rest } = splitToolPanels([
       { id: 'task-board' }, { id: 'dsh-context' }, { id: 'dsh-task-center' },

@@ -17,9 +17,10 @@ export const LEAD_PANEL_IDS: readonly string[] = []
 /**
  * Panels rendered in the scrollable strip in the order the registry reports
  * them. `schedules` is the native Automation tasks page, restored here for a
- * trial alongside the task-center panels.
+ * trial alongside the task-center panels. `super-agent` is the installed
+ * Router/Worker plugin panel.
  */
-export const REST_PANEL_IDS: readonly string[] = ['dsh-task-center', 'task-board', 'schedules']
+export const REST_PANEL_IDS: readonly string[] = ['dsh-task-center', 'task-board', 'schedules', 'super-agent']
 
 /**
  * Panels reachable from the Settings dialog's Pages section instead of the
