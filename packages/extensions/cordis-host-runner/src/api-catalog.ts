@@ -4052,6 +4052,48 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'projectTasks',
+    summary: 'Host service behind the `projectTasks` Remote namespace and owner of the durable task ledger.',
+    description: 'Host service behind the `projectTasks` Remote namespace and owner of the durable task ledger.',
+    methods: [
+      {
+        signature: 'start(): void',
+        description: 'Register event listeners, start the watchdog, and begin restart recovery.',
+        parameters: [],
+      },
+      {
+        signature: 'whenRecovered(): Promise<void>',
+        description: 'Resolve once the startup recovery pass has settled, for callers and tests that need its outcome.',
+        parameters: [],
+        returns: 'completion of the startup recovery pass.',
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async *watch(signal: AbortSignal): AsyncIterable<ProjectTaskLedgerView>',
+        description: 'Stream the complete project task ledger view: one baseline, then every change.',
+        parameters: [{ name: 'signal', description: 'cancellation owned by the Remote stream carrier.' }],
+        returns: 'complete ledger views.',
+      },
+      {
+        signature: '@Remote(\'dismissAttention\') async dismissAttention(request: ProjectTaskDismissRequest): Promise<void>',
+        description: 'Dismiss the attention need of the named tasks. Unknown task identities are ignored.',
+        parameters: [{ name: 'request', description: 'task Session identities whose attention need to dismiss.' }],
+        returns: 'completion after the dismissal is durable.',
+      },
+      {
+        signature: 'async registerTask(sessionId: SessionId, record: ProjectTaskRecord): Promise<void>',
+        description: 'Record an accepted dispatch before its first message enters the task inbox.',
+        parameters: [{ name: 'sessionId', description: 'task Session identity used as the ledger key.' }, { name: 'record', description: 'complete initial ledger record keyed by the task Session.' }],
+        returns: 'completion after the record is durable.',
+      },
+      {
+        signature: 'async forgetTask(sessionId: SessionId): Promise<void>',
+        description: 'Remove a task whose dispatch was not accepted, so late events cannot report for it.',
+        parameters: [{ name: 'sessionId', description: 'task Session whose record to remove.' }],
+        returns: 'completion after the deletion is durable.',
+      },
+    ],
+  },
+  {
     key: 'ptcRuntime',
     summary: 'Registers one `ctx.ptcRuntime` implementation.',
     description: 'Registers one `ctx.ptcRuntime` implementation. Program, budget, abort, and substrate failures resolve in PtcRunResult; only Service Definition contract misuse rejects, with PtcRuntimeError. Implementations bridge structured-cloneable bindings, materialize each declared namespace rejection class, treat programs as hostile peers, isolate distinct state owners, and terminate and await in-flight runs during disposal.',
@@ -11680,6 +11722,30 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ProjectionStateMeta',
     declaration: 'export interface ProjectionStateMeta {\n    seq: SessionSeqCursor;\n    stateVersion: number;\n    registered: boolean;\n    error: boolean;\n}',
+  },
+  {
+    name: 'ProjectTaskDismissRequest',
+    declaration: 'export interface ProjectTaskDismissRequest {\n    readonly sessionIds: readonly SessionId[];\n}',
+  },
+  {
+    name: 'ProjectTaskLedgerView',
+    declaration: 'export interface ProjectTaskLedgerView {\n    readonly tasks: readonly ProjectTaskView[];\n}',
+  },
+  {
+    name: 'ProjectTaskRecord',
+    declaration: 'export type ProjectTaskRecord = z.infer<typeof projectTaskRecordSchema>;',
+  },
+  {
+    name: 'ProjectTaskReport',
+    declaration: 'export interface ProjectTaskReport {\n    readonly messageId: string;\n    readonly turn: number;\n    readonly reason: string;\n}',
+  },
+  {
+    name: 'ProjectTaskStatus',
+    declaration: 'export type ProjectTaskStatus = \'running\' | \'resumable\' | \'interrupted\' | \'completed\' | \'blocked\' | \'failed\' | \'canceled\' | \'lost\';',
+  },
+  {
+    name: 'ProjectTaskView',
+    declaration: 'export interface ProjectTaskView {\n    readonly sessionId: SessionId;\n    readonly parentSessionId: SessionId;\n    readonly title: string;\n    readonly cwd: string;\n    readonly status: ProjectTaskStatus;\n    readonly lastReport?: ProjectTaskReport | undefined;\n    readonly attentionDismissed: boolean;\n    readonly steerCount: number;\n    readonly updatedAt: number;\n}',
   },
   {
     name: 'PromptAssembly',

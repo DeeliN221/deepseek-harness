@@ -11,6 +11,7 @@ import type { ChatAsideOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { SessionPanelActivityItem, SessionPanelActivityItemStatus } from './activities.ts'
+import type { ProjectTaskLedgerView } from '@deepseek-ai/dsh-tool-session-control/types'
 import type { NS } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -365,13 +366,19 @@ export type EnvironmentSectionProps =
 /** Session files with localized section and action labels. */
 export type TurnFilesSectionProps = PropsRuntime<'conversation.session.panel.section'> & PropsLocale<typeof NS>
 
-/** Navigation action shared by the task rows. */
+/** Navigation, ledger access, and actions shared by the task rows. */
 export interface TasksSectionInjected {
   /** Reveal the task in the main conversation. */
   readonly openTask: (sessionId: SessionId) => void
+  /** Dismiss the attention need of the named task Sessions; resolves false when the Host refuses. */
+  readonly dismissAttention: (sessionIds: readonly SessionId[]) => Promise<boolean>
+  /** Send one steering instruction to a running task through the existing Session prompt path; resolves false when refused. */
+  readonly steerTask: (sessionId: SessionId, text: string) => Promise<boolean>
+  /** Durable project task ledger, bound as the `useTaskLedger` hook. */
+  readonly hooks: { readonly taskLedger: ObservableSnapshot<ProjectTaskLedgerView> }
 }
 
-/** Session catalog, live status and navigation for direct task Sessions. */
+/** Session catalog, live status, durable task ledger, and actions for direct task Sessions. */
 export type TasksSectionProps = PropsRuntime<'conversation.session.panel.section'>
   & PropsLocale<typeof NS> & InjectFace<TasksSectionInjected>
 

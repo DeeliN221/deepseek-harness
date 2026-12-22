@@ -20,7 +20,7 @@
 | 工具包 | 模型可见名称 | 依赖 | 写入／影响 | 随产品发布的别名 | 部署说明 |
 | --- | --- | --- | --- | --- | --- |
 | `@deepseek-ai/dsh-im` | `im_history`, `im_members`, `im_read`, `im_read_file`, `im_read_image`, `im_reply`, `im_send`, `im_send_file` | `ctx.tools`, `ctx.im`, `ctx.systemPrompt`, `ctx.fs + ctx.workingDirectory (im_send_file)` | `tool/call`, `IM send receipts for publication`, `tool/result` | - | 读取调用方可使用的聊天中的消息、历史页与媒体，显式发布 markdown 消息、回复或文件，并读取消息中的一张图片或一个文件。`tools.readOnly` 只注册读取工具。除非会话以流式方式回复，否则助手输出保持私有；结果不确定的发送绝不会自动重试。 |
-| `@deepseek-ai/dsh-tool-session-control` | `dispatch_project`、`session_send_message` | `ctx.tools`、`ctx.sessionController`、`ctx.workspaceRegistry`、调用 Agent | `tool/call`、接收方的 `agent/inbox/spliced`、`tool/result` | - | Web 组合包默认禁用该行。本目录在默认的 `sendMessage` 之外启用了 `dispatchProject`。派发项目需要根会话、用户请求和一致的权限设置。 |
+| `@deepseek-ai/dsh-tool-session-control` | `dispatch_project`、`session_send_message` | `ctx.tools`、`ctx.sessionController`、`ctx.workspaceRegistry`、`ctx.storageDomain` 与 `ctx.agents`（dispatchProject）、调用 Agent | `tool/call`、接收方的 `agent/inbox/spliced`、`tool/result`、`project_tasks` 存储更新 | - | Web 组合包默认禁用该行。本目录在默认的 `sendMessage` 之外启用了 `dispatchProject`。派发项目需要根会话、用户请求和一致的权限设置；它还会在 `ctx.storageDomain` 中保存持久项目任务账本（`$DSH_HOME/storages` 下的 `project_tasks` 域）。 |
 | `@deepseek-ai/dsh-plugin-manager` | `plugin_manager` | `ctx.tools`, `ctx.pluginManager`, `ctx.sandboxPolicy` | `tool/call`, `tool/result`, `user/message` | - | - |
 | `@deepseek-ai/dsh-plugin-market` | `plugin_market` | `ctx.tools`, `ctx.pluginMarket` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-mcp-resources` | `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource` | `ctx.tools`, `ctx.mcpResources` | `tool/call`, `tool/result` | - | - |
@@ -290,7 +290,7 @@ Read messages, history pages and images of the chats the caller may use, explici
 
 ### `dispatch_project`
 
-仅当用户明确委派项目工作时，才启动独立会话。工具立即返回接收回执，首轮结果会回报到当前会话。
+仅当用户明确委派项目工作时，才启动独立会话。工具立即返回接收回执，每轮结束的结果都会回报到当前会话。
 
 ```json
 {
@@ -345,7 +345,7 @@ Read messages, history pages and images of the chats the caller may use, explici
 
 来源：[`packages/session/tool-session-control/src/index.ts`](../packages/session/tool-session-control/src/index.ts)
 
-Web 组合包默认禁用该行。本目录在默认的 `sendMessage` 之外启用了 `dispatchProject`。派发项目需要根会话、用户请求和一致的权限设置。
+Web 组合包默认禁用该行。本目录在默认的 `sendMessage` 之外启用了 `dispatchProject`。派发项目需要根会话、用户请求和一致的权限设置；它还会在 `ctx.storageDomain` 中保存持久项目任务账本（`$DSH_HOME/storages` 下的 `project_tasks` 域）。
 
 <a id="deepseek-aidsh-plugin-manager"></a>
 

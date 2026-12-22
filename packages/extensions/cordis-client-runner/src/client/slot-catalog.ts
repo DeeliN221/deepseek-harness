@@ -2964,7 +2964,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.session.panel.activity.icon\', () => ctx.slots.register(\n      { name: \'conversation.session.panel.activity.icon\', key: \'<one key the owner dispatches>\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-session-panel/src/client/slots.ts:22',
+    source: 'packages/client/ui-session-panel/src/client/slots.ts:23',
   },
   {
     key: 'conversation.session.panel.activity.item.actions',
@@ -3021,7 +3021,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.session.panel.activity.item.actions\', () => ctx.slots.register(\n      { name: \'conversation.session.panel.activity.item.actions\', key: \'<one key the owner dispatches>\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-session-panel/src/client/slots.ts:64',
+    source: 'packages/client/ui-session-panel/src/client/slots.ts:65',
   },
   {
     key: 'conversation.session.panel.activity.item.content',
@@ -3077,7 +3077,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.session.panel.activity.item.content\', () => ctx.slots.register(\n      { name: \'conversation.session.panel.activity.item.content\', key: \'<one key the owner dispatches>\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-session-panel/src/client/slots.ts:50',
+    source: 'packages/client/ui-session-panel/src/client/slots.ts:51',
   },
   {
     key: 'conversation.session.panel.activity.item.details',
@@ -3132,7 +3132,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.session.panel.activity.item.details\', () => ctx.slots.register(\n      { name: \'conversation.session.panel.activity.item.details\', key: \'<one key the owner dispatches>\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-session-panel/src/client/slots.ts:41',
+    source: 'packages/client/ui-session-panel/src/client/slots.ts:42',
   },
   {
     key: 'conversation.session.panel.activity.item.status',
@@ -3187,7 +3187,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     occupants: [],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.session.panel.activity.item.status\', () => ctx.slots.register(\n      { name: \'conversation.session.panel.activity.item.status\', key: \'<one key the owner dispatches>\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-session-panel/src/client/slots.ts:30',
+    source: 'packages/client/ui-session-panel/src/client/slots.ts:31',
   },
   {
     key: 'conversation.session.panel.environment.row',
@@ -3261,7 +3261,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.session.panel.environment.row\', () => ctx.slots.register(\n      { name: \'conversation.session.panel.environment.row\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-session-panel/src/client/slots.ts:91',
+    source: 'packages/client/ui-session-panel/src/client/slots.ts:92',
   },
   {
     key: 'conversation.session.panel.section',
@@ -3334,7 +3334,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.session.panel.section\', () => ctx.slots.register(\n      { name: \'conversation.session.panel.section\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-session-panel/src/client/slots.ts:78',
+    source: 'packages/client/ui-session-panel/src/client/slots.ts:79',
   },
   {
     key: 'conversation.session.panel.section.actions',
@@ -3387,7 +3387,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.session.panel.section.actions\', () => ctx.slots.register(\n      { name: \'conversation.session.panel.section.actions\', key: \'<one key the owner dispatches>\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-session-panel/src/client/slots.ts:89',
+    source: 'packages/client/ui-session-panel/src/client/slots.ts:90',
   },
   {
     key: 'conversation.trajectory.images',

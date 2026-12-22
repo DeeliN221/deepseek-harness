@@ -27,7 +27,7 @@ kind: "package-reference"
 
 `@deepseek-ai/dsh-web-app` 套件默认加载本包。开关是会话标题栏的第一个工具按钮，位于共享和计划任务目录之前。它是图标按钮：无障碍名称由面板名称和[会话岛上的运行中工作](#session-island)组成，提示文字说明按下后是显示还是隐藏面板（悬停 500ms 后显示，键盘聚焦时立即显示），`aria-expanded` 表示面板当前是否显示。
 
-「任务」列出当前会话直接创建的任务会话，包括其他工作区和历史记录中的任务。没有任务时隐藏该分栏。点击任务名称即可打开对应会话。已归档的任务保留在列表中并标为「已归档」，在侧栏取消归档后即可打开。需要交互时显示「需要处理」，运行时显示「运行中」。任务停止后，有未读的执行错误时显示「失败」，其余显示「空闲」。空闲仅表示当前没有运行，无法据此判断任务是否成功。
+「任务」列出当前会话直接创建的任务会话，包括其他工作区和历史记录中的任务，没有任务时隐藏该分栏。它跟随 Host 的 `projectTasks` Remote 命名空间推送的持久任务账本：任务行显示「运行中」「已完成」「已阻塞」「失败」「已取消」「可继续」「已中断」或「已丢失」，并在数据可用时以第二行显示上次回报、补指令次数，或等待中的审批、问题与计划审阅。需要交互时优先显示「需要处理」；已归档的任务保留并标为「已归档」，在侧栏取消归档后才能打开。没有账本记录的任务（例如旧任务或未启用 `dispatchProject` 的 Host）沿用实时会话状态：需要处理、运行中、有未读执行错误时为失败，其余为空闲。有记录的任务需要处理且尚未忽略时，顶部汇总行显示数量并提供「忽略」，把忽略写入账本。运行中的任务提供「补指令」，展开行内输入框，经现有会话提问 Remote 以 steer 模式发送；回车发送，Esc 关闭，失败时保留草稿并显示提示。每行保留可用键盘聚焦的主体按钮，所有控件都显示焦点环。
 
 <a id="docking"></a>
 ### 停靠与浮层
@@ -137,6 +137,8 @@ kind: "package-reference"
 | [`src/client/ProjectRow.tsx`](src/client/ProjectRow.tsx) | 工作目录行 |
 | [`src/client/PanelFold.tsx`](src/client/PanelFold.tsx) | 被收起自定义列表的收起控件，以 Component Factory 提供 |
 | [`src/client/PanelDetails.tsx`](src/client/PanelDetails.tsx) | 行的悬停卡片里的详情，以 Component Factory 提供 |
+| [`src/client/TasksSection.tsx`](src/client/TasksSection.tsx) | 带持久账本状态、需处理汇总与行内补指令表单的任务行 |
+| [`src/client/task-ledger.ts`](src/client/task-ledger.ts) | 将 Host 的项目任务账本流同步为客户端快照 |
 
 </details>
 

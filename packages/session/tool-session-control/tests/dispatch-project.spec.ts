@@ -8,10 +8,13 @@ import PermissionPresets from '@deepseek-ai/dsh-permission-presets'
 import PlanMode from '@deepseek-ai/dsh-plan-mode'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import Storage from '@deepseek-ai/dsh-storage'
+import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import Approval from '@deepseek-ai/dsh-user-approval'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as SessionControl from '../src/index.ts'
+import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 
 const parentId = brandString<SessionId>('caller')
 const childId = brandString<SessionId>('project')
@@ -34,7 +37,7 @@ class Replies extends LlmAdapter {
   }
 }
 
-async function setup(options: { relay?: boolean; activePlan?: boolean } = {}) {
+async function setup(options: { relay?: boolean; activePlan?: boolean; watchdogIntervalMs?: number } = {}) {
   const ctx = new Context()
   const replies = new Replies()
   onTestFinished(async () => {
@@ -42,6 +45,15 @@ async function setup(options: { relay?: boolean; activePlan?: boolean } = {}) {
     await ctx.fiber.dispose()
   })
   await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(Storage)
+  const backend = new MemoryStorageBackend(new MemoryMediaPool())
+  ctx.effect(() => ctx.storage.backend.register('fixture', backend))
+  const facility = new DomainFacility(ctx, { backend: 'fixture' })
+  ctx.effect(() => {
+    const unmount = ctx.storage.mount('domain', facility)
+    ctx.provide('storageDomain', facility)
+    return async () => { await facility.closeAll(); unmount() }
+  })
   const loop = await mountAgentLoopTestHarness(ctx)
   await ctx.plugin(SandboxPolicy, { mode: 'workspace-write' })
   await ctx.plugin(Approval, { policy: 'ask' })
@@ -66,7 +78,10 @@ async function setup(options: { relay?: boolean; activePlan?: boolean } = {}) {
   ctx.provide('sessionController', { create, rename, resolveAgent } as never)
   const resolveByPath = vi.fn(async (cwd: string) => cwd === args.cwd ? workspace : undefined)
   ctx.provide('workspaceRegistry', { archivedSessionIds, resolveByPath } as never)
-  const fiber = await ctx.plugin(SessionControl, { dispatchProject: true, sendMessage: false })
+  const fiber = await ctx.plugin(SessionControl, {
+    dispatchProject: true, sendMessage: false,
+    ...(options.watchdogIntervalMs === undefined ? {} : { watchdogIntervalMs: options.watchdogIntervalMs }),
+  })
   if (options.activePlan) ctx.planMode.set(parent, true)
   parent.followup(createUserMessage({
     content: [{ type: 'text', text: 'Delegate review to the project.' }],
@@ -112,10 +127,12 @@ describe('dispatch_project', () => {
     const reports = await messages(parent)
     expect(reports).toMatchObject([{ source: { senderSessionId: childId } }])
     expect(JSON.stringify(reports[0]?.content)).toContain('Reviewed the project.')
-    child.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Private follow-up.' }] }))
+    child.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Follow-up in the same task.' }] }))
     await child.whenIdle()
     await parent.whenIdle()
-    expect(await messages(parent)).toHaveLength(1)
+    const afterFollowUp = await messages(parent)
+    expect(afterFollowUp).toHaveLength(2)
+    expect(JSON.stringify(afterFollowUp[1]?.content)).toContain('Reviewed the project.')
     expect(parent.inbox.nextTurn).toEqual([])
     await fiber.dispose()
     expect(ctx.tools.get('dispatch_project')).toBeUndefined()
@@ -278,5 +295,14 @@ describe('dispatch_project', () => {
     const child = ctx.agents.get(childId)!
     expect(child.status).toBe('idle')
     expect(await messages(child)).toEqual([])
+  })
+
+  it('accepts a configured watchdog interval while the task runs', async () => {
+    const { ctx, parent, call, replies } = await setup({ watchdogIntervalMs: 20 })
+    ctx.permissionPresets.set(parent.session, 'danger-full-access')
+    expect(await call()).toMatchObject({ isError: false })
+    replies.release.resolve(undefined)
+    await ctx.agents.get(childId)!.whenIdle()
+    await parent.whenIdle()
   })
 })

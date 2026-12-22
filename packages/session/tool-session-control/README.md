@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-A Web Agent can send a message to an existing Session or start a separate project Session. Both tools return an inbox receipt so the caller can keep working. Project dispatch also queues a first-turn report for the caller. The Web bundle disables the plugin by default.
+A Web Agent can send a message to an existing Session or start a separate project Session. Both tools return an inbox receipt so the caller can keep working. Project dispatch also keeps a durable task ledger, reports each finished turn to the caller, recovers unfinished tasks after a Host restart, and notices lost tasks. The Web bundle disables the plugin by default.
 
 ## Table of Contents
 
@@ -38,7 +38,7 @@ Enable `sendMessage` to contact any ordinary Session across Workspaces, includin
   disabled: false
 ```
 
-An enabled row defaults to `sendMessage: true` and `dispatchProject: false`. It requires `ctx.tools`, `ctx.sessionController` from [API Session Controller](../../api/session-controller/README.md) and `ctx.workspaceRegistry` from [Workspace](../../workspace/workspace/README.md). To allow only project dispatch, use this patch instead.
+An enabled row defaults to `sendMessage: true` and `dispatchProject: false`. It requires `ctx.tools`, `ctx.sessionController` from [API Session Controller](../../api/session-controller/README.md) and `ctx.workspaceRegistry` from [Workspace](../../workspace/workspace/README.md). With `dispatchProject`, it also requires `ctx.storageDomain` from [Storage Domain](../../storage/storage-domain/README.md) and `ctx.agents`; the Host stores the ledger in the `project_tasks` domain under `$DSH_HOME/storages`. `watchdogIntervalMs` sets the lost-task check interval; it defaults to 30000 and zero disables the timer. To allow only project dispatch, use this patch instead.
 
 ```yaml
 - id: tool-session-control
@@ -54,7 +54,9 @@ Call `dispatch_project({ cwd: "/project", title: "Review", prompt: "Review the c
 
 The project inherits the caller’s native model selection, Agent preset, sandbox mode and approval policy. `workspace-write` restricts dispatch to the current sandbox workspace root. Active or pending plan mode blocks dispatch. Dispatch also fails if permission presets, sandbox policy, approval or plan mode services are unavailable.
 
-The receipt contains `status: "accepted"`, `parentSessionId`, `sessionId`, `cwd`, `title` and `messageId`. Cancellation or failure can leave a created Session. On `PROJECT_DISPATCH_UNCONFIRMED`, inspect the Session identified in the error before retrying.
+The receipt contains `status: "accepted"`, `parentSessionId`, `sessionId`, `cwd`, `title` and `messageId`. Cancellation or failure can leave a created Session; a failed inbox acceptance removes its task record. On `PROJECT_DISPATCH_UNCONFIRMED`, inspect the Session identified in the error before retrying.
+
+After acceptance, the caller receives one relay message for every finished turn of the task Session, not only the first. A Host stop that disposes the task turn keeps the record running so the next start can recover it. On start, each running record is resolved: a running Agent stays running, an idle task is marked resumable, and a missing or unresumable Session is marked interrupted; the caller gets one notice for each resumable or interrupted task and no interrupted turn is replayed. The watchdog marks a running record lost and notifies the caller once when its live Agent is gone. The `projectTasks` Remote namespace streams the complete ledger with `watch` and accepts `dismissAttention` for the named task Sessions; the Session panel reads it and reuses the Session prompt Remote to steer running tasks.
 
 ### Message an existing Session
 
@@ -87,7 +89,9 @@ The tool takes the sender from the runtime's calling Agent, so the model cannot 
 |---|---|
 | [`src/index.ts`](src/index.ts) | Configuration and delivery to existing Sessions |
 | [`src/dispatch-project.ts`](src/dispatch-project.ts) | Project checks, Session creation and permissions |
-| [`src/watch-project.ts`](src/watch-project.ts) | First-turn report and listener cleanup |
+| [`src/task-ledger.ts`](src/task-ledger.ts) | Task records, turn reports, startup recovery, the lost-task watchdog, and the `projectTasks` Remote namespace |
+| [`src/domain.ts`](src/domain.ts) | The durable `project_tasks` storage domain |
+| [`src/types.ts`](src/types.ts) | Browser-safe ledger view and request types |
 
 </details>
 
@@ -110,7 +114,7 @@ The tool takes the sender from the runtime's calling Agent, so the model cannot 
 
 #### What the model sees
 
-The [tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-tool-session-control) lists both schemas. Neither tool accepts a sender ID or permission overrides. Both descriptions require an explicit user request. `session_send_message` returns `{"message_id":"..."}`. `dispatch_project` also identifies the project and its Session. A receipt only confirms inbox acceptance.
+The [tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-tool-session-control) lists both schemas. Neither tool accepts a sender ID or permission overrides. Both descriptions require an explicit user request. `session_send_message` returns `{"message_id":"..."}`. `dispatch_project` also identifies the project and its Session. A receipt only confirms inbox acceptance. Each later task turn end, startup recovery notice, and lost-task notice arrives as a further caller message.
 
 #### Token effect
 
@@ -137,6 +141,9 @@ Append-only in the recipient; the message joins at its next input boundary witho
 ## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>
+
+- **Recovery notices need a reachable caller** — when the calling Session is archived or cannot be resolved, the task still records the new state, but the caller receives no notice and no retry is scheduled.
+- **An interrupted turn is not replayed** — startup recovery marks a task resumable and leaves its partial turn closed; the caller or the Session panel decides whether to continue it.
 
 - **One live report** — The current Host only reports the initial dispatched turn. Archiving either Session, disposing either Agent or restarting the Host can prevent delivery. The Host does not replay missed reports. Check the project Session for its full history.
 - **Web compositions only** — only the dsh-web-app bundle declares the row; the `headless`, `sdk`, `sdk-minimal`, and `acp` profiles mount no Session controller and offer no `session_send_message`.

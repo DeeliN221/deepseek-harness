@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-Web agent（智能体）可以向已有会话发消息，也可以启动独立的项目会话。两个工具都在消息入队后返回回执，调用方可继续工作。项目派发还会将首轮结果排入调用方的后续轮次。Web 组合包默认禁用本插件。
+Web agent（智能体）可以向已有会话发消息，也可以启动独立的项目会话。两个工具都在消息入队后返回回执，调用方可继续工作。项目派发还会保存持久任务账本，把每个结束的轮次回报给调用方，在 Host 重启后恢复未完成任务，并发现已丢失的任务。Web 组合包默认禁用本插件。
 
 ## 目录
 
@@ -38,7 +38,7 @@ Web agent（智能体）可以向已有会话发消息，也可以启动独立�
   disabled: false
 ```
 
-启用该行后，默认设置为 `sendMessage: true` 和 `dispatchProject: false`。插件需要 `ctx.tools`、[API Session Controller](../../api/session-controller/README.zh.md) 提供的 `ctx.sessionController` 和 [Workspace](../../workspace/workspace/README.zh.md) 提供的 `ctx.workspaceRegistry`。仅允许项目派发时，使用下面的补丁。
+启用该行后，默认设置为 `sendMessage: true` 和 `dispatchProject: false`。插件需要 `ctx.tools`、[API Session Controller](../../api/session-controller/README.zh.md) 提供的 `ctx.sessionController` 和 [Workspace](../../workspace/workspace/README.zh.md) 提供的 `ctx.workspaceRegistry`。启用 `dispatchProject` 时，还需要[存储域](../../storage/storage-domain/README.zh.md)的 `ctx.storageDomain` 与 `ctx.agents`；Host 在 `$DSH_HOME/storages` 下的 `project_tasks` 域保存账本。`watchdogIntervalMs` 设置丢失任务的检查间隔，默认 30000，设为 0 关闭定时器。仅允许项目派发时，使用下面的补丁。
 
 ```yaml
 - id: tool-session-control
@@ -54,7 +54,9 @@ Web agent（智能体）可以向已有会话发消息，也可以启动独立�
 
 项目会话沿用调用方的原生模型选择、agent 预设、沙盒模式和审批策略。`workspace-write` 仅允许派发到当前沙盒工作区根目录。计划模式生效或等待启用时禁止派发。缺少权限预设、沙盒、审批或计划模式服务时，工具拒绝派发。
 
-成功回执含 `status: "accepted"`、`parentSessionId`、`sessionId`、`cwd`、`title` 和 `messageId`。取消或失败可能留下已创建的会话。收到 `PROJECT_DISPATCH_UNCONFIRMED` 时，先检查错误中指明的会话，避免重复派发。
+成功回执含 `status: "accepted"`、`parentSessionId`、`sessionId`、`cwd`、`title` 和 `messageId`。取消或失败可能留下已创建的会话；收件箱接收失败会删除该任务记录。收到 `PROJECT_DISPATCH_UNCONFIRMED` 时，先检查错误中指明的会话，避免重复派发。
+
+接收之后，任务会话每个结束的轮次都会向调用方回报一条消息，不只是首轮。Host 停止时因释放而被中止的任务轮次会保持运行记录，供下次启动恢复。启动时逐条解析运行中的记录：仍在运行的 Agent 保持运行，空闲任务标为可继续，会话不存在或无法恢复的标为已中断；调用方对可继续和已中断的任务各收到一次提示，被中断的半轮不会重放。看门狗发现运行中的记录对应的在线 Agent 已消失时，将其标为已丢失并提示调用方一次。`projectTasks` Remote 命名空间用 `watch` 流式返回完整账本，并接受按任务会话调用的 `dismissAttention`；会话面板读取该视图，并复用现有会话提问 Remote 给运行中的任务发补指令。
 
 ### 向已有会话投递消息
 
@@ -87,7 +89,9 @@ Web agent（智能体）可以向已有会话发消息，也可以启动独立�
 |---|---|
 | [`src/index.ts`](src/index.ts) | 配置与已有会话的消息投递 |
 | [`src/dispatch-project.ts`](src/dispatch-project.ts) | 项目核验、会话创建和权限继承 |
-| [`src/watch-project.ts`](src/watch-project.ts) | 首轮回报与监听清理 |
+| [`src/task-ledger.ts`](src/task-ledger.ts) | 任务记录、轮次回报、启动恢复、丢失任务看门狗与 `projectTasks` Remote 命名空间 |
+| [`src/domain.ts`](src/domain.ts) | 持久 `project_tasks` 存储域 |
+| [`src/types.ts`](src/types.ts) | 浏览器可用的账本视图与请求类型 |
 
 </details>
 
@@ -110,7 +114,7 @@ Web agent（智能体）可以向已有会话发消息，也可以启动独立�
 
 #### 模型看到什么
 
-[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-session-control)列出了两个工具的 schema。两者都不接受发送者身份或权限覆盖参数，工具描述都要求用户明确提出请求。`session_send_message` 返回 `{"message_id":"..."}`，`dispatch_project` 还会标明项目及其会话。回执只确认消息已入队。
+[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-session-control)列出了两个工具的 schema。两者都不接受发送者身份或权限覆盖参数，工具描述都要求用户明确提出请求。`session_send_message` 返回 `{"message_id":"..."}`，`dispatch_project` 还会标明项目及其会话。回执只确认消息已入队。此后每个任务轮次结束、启动恢复提示和丢失任务提示都会作为新的调用方消息到达。
 
 #### Token 影响
 
@@ -137,6 +141,9 @@ Web agent（智能体）可以向已有会话发消息，也可以启动独立�
 ## 已知限制与后续工作
 
 <a id="known-limitations-and-deferred-work"></a>
+
+- **恢复提示需要调用方可达** — 调用方会话已归档或无法解析时，任务仍记录新状态，但调用方收不到提示，也不会安排重试。
+- **被中断的轮次不会重放** — 启动恢复只把任务标为可继续，并让未完成的半轮保持关闭；是否继续由调用方或会话面板决定。
 
 - **只回报一次** — 仅当前宿主会回报本次派发的首轮结果。任一会话归档、任一 agent 释放或宿主重启都可能导致回报未送达。宿主不会补发，完整记录可在项目会话中查看。
 - **仅限 Web 组合** — 只有 dsh-web-app bundle 声明该行；`headless`、`sdk`、`sdk-minimal` 和 `acp` profile 不挂载 Session 控制器，也不提供 `session_send_message`。

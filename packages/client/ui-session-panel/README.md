@@ -27,7 +27,7 @@ Use the Session header toggle to show or hide the current Session’s panel in C
 
 The `@deepseek-ai/dsh-web-app` bundle loads this package by default. The toggle is the first Session header utility, before sharing and the schedule catalog. It is an icon button with the panel name and any [work on the Session island](#session-island) as its accessible name, a tooltip that says whether a press shows or hides the panel, shown after 500ms of hover or at once on keyboard focus, and `aria-expanded` for whether the panel shows.
 
-The **Tasks** section lists task Sessions created directly by this Session, including older tasks and tasks in other Workspaces. It hides when the list is empty. Select a task to open its Session. Archived tasks stay visible with the **Archived** label. Restore the Session in the sidebar before opening it. **Action required** takes priority over **Running**. Once execution stops, the row shows **Failed** for an unread execution error and **Idle** otherwise. Idle tells you only that the task is not running. It does not confirm success.
+The **Tasks** section lists task Sessions created directly by this Session, including older tasks and tasks in other Workspaces, and hides when the list is empty. It follows the durable task ledger streamed by the Host's `projectTasks` Remote namespace: rows show Running, Done, Blocked, Failed, Canceled, Resumable, Interrupted, or Lost, with the last relayed report, steer count, or pending approval, question, or plan review as a second line when available. A pending interaction shows **Action required** first; an archived task stays visible with **Archived** and stays unselectable until restored in the sidebar. Tasks without a ledger record, such as older tasks or a Host without `dispatchProject`, fall back to the live Session status: Action required, Running, Failed for an unread execution error, or Idle. When a recorded task needs attention and is not dismissed, a summary row counts such tasks and offers **Dismiss**, which records the dismissal in the ledger. A running task offers **Steer**, which opens an inline text field and sends the instruction through the existing Session prompt Remote in steer mode; Enter sends, Escape closes, and the draft and an alert stay on failure. Each row keeps a keyboard-focusable body button and every control shows a focus ring.
 
 <a id="docking"></a>
 ### Docking and the overlay
@@ -137,6 +137,8 @@ The `sessionPanelActivities` service keeps registered activities and, for each S
 | [`src/client/ProjectRow.tsx`](src/client/ProjectRow.tsx) | The working folder row |
 | [`src/client/PanelFold.tsx`](src/client/PanelFold.tsx) | The fold control of a folded custom list, offered as a Component Factory |
 | [`src/client/PanelDetails.tsx`](src/client/PanelDetails.tsx) | The details in a row's hover card, offered as a Component Factory |
+| [`src/client/TasksSection.tsx`](src/client/TasksSection.tsx) | Task rows with durable ledger status, attention summary, and inline steering form |
+| [`src/client/task-ledger.ts`](src/client/task-ledger.ts) | Follows the Host project task ledger stream into a Client snapshot |
 
 </details>
 

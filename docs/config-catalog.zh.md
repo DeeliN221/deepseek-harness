@@ -6125,6 +6125,8 @@ export interface Config {
   sendMessage?: boolean
   /** Allow a root Agent to delegate a project in a registered Workspace. Defaults to false. */
   dispatchProject?: boolean
+  /** Milliseconds between lost-task watchdog checks while `dispatchProject` is enabled. Defaults to 30000; zero disables the timer. */
+  watchdogIntervalMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-session-control -->

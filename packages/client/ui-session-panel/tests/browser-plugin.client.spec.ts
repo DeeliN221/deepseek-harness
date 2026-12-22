@@ -89,15 +89,23 @@ async function bench() {
   ctx.provide('uiSession', { sessionStatus: statuses } as never)
   ctx.provide('uiSession.sessionStatus', statuses as never)
   const host = { home: '/Users/me', isLoopback: true }
+  const prompt = vi.fn(async () => ({ ok: true, value: { accepted: true } }))
+  const dismissAttention = vi.fn(async () => ({ ok: true, value: undefined }))
+  const projectTasks = { watch: vi.fn(), dismissAttention }
+  const $stream = vi.fn(() => ({
+    async *[Symbol.asyncIterator]() {},
+    dispose: vi.fn(async () => {}),
+  }))
   ctx.provide('connection', { api: { settings: {} }, isLoopback: false } as never)
-  ctx.provide('remote', { $on: () => () => {}, $host: host } as never)
+  ctx.provide('remote', { $on: () => () => {}, $host: host, session: { prompt }, projectTasks, $stream } as never)
+  ctx.provide('remote.projectTasks', projectTasks as never)
   ctx.provide('configForms', { developerTools: { enabled: createSnapshotStore(true) }, get: () => stubConfigForm().scope } as never)
   await ctx.plugin({ inject: localeInject, apply: applyLocale }).await()
   await ctx.plugin(StaticUiResponsive).await()
   ctx.locale.setLocale('zh')
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
-  return { ctx, fiber, host, openSession }
+  return { ctx, fiber, host, openSession, prompt, dismissAttention }
 }
 
 /** Inject face of one registration, called for the test Session. */
@@ -134,6 +142,30 @@ describe('ui-session-panel browser half', () => {
     const child = 'task-1' as SessionId
     tasks.openTask(child)
     expect(openSession).toHaveBeenCalledWith(child)
+  })
+
+  it('dismisses task attention and steers running tasks through the existing prompt Remote', async () => {
+    const { ctx, prompt, dismissAttention } = await bench()
+    const tasks = faceOf(ctx, 'conversation.session.panel.section', 'tasks') as TasksSectionInjected
+    expect(tasks.hooks.taskLedger.getSnapshot()).toEqual({ tasks: [] })
+    const child = 'task-1' as SessionId
+    await expect(tasks.dismissAttention([child])).resolves.toBe(true)
+    expect(dismissAttention).toHaveBeenCalledWith({ sessionIds: [child] })
+    dismissAttention.mockResolvedValueOnce({ ok: false, error: new Error('refused') } as never)
+    await expect(tasks.dismissAttention([child])).resolves.toBe(false)
+    dismissAttention.mockRejectedValueOnce(new Error('down'))
+    await expect(tasks.dismissAttention([child])).resolves.toBe(false)
+    await expect(tasks.steerTask(child, '   ')).resolves.toBe(false)
+    expect(prompt).not.toHaveBeenCalled()
+    await expect(tasks.steerTask(child, '  重点检查 ')).resolves.toBe(true)
+    expect(prompt).toHaveBeenCalledWith({
+      requestId: expect.any(String), sessionId: child, mode: 'steer',
+      content: [{ type: 'text', text: '重点检查' }],
+    })
+    prompt.mockResolvedValueOnce({ ok: false, error: new Error('refused') } as never)
+    await expect(tasks.steerTask(child, '继续')).resolves.toBe(false)
+    prompt.mockRejectedValueOnce(new Error('down'))
+    await expect(tasks.steerTask(child, '继续')).resolves.toBe(false)
   })
 
   it('hands the toggle the room to dock the panel tracks, and both the shared visibility', async () => {

@@ -16,7 +16,7 @@ This table connects model-visible tool names to the plugin package and service s
 | Tool package | Model-visible names | Requires | Writes / affects | Shipped aliases | Deployment note |
 | --- | --- | --- | --- | --- | --- |
 | `@deepseek-ai/dsh-im` | `im_history`, `im_members`, `im_read`, `im_read_file`, `im_read_image`, `im_reply`, `im_send`, `im_send_file` | `ctx.tools`, `ctx.im`, `ctx.systemPrompt`, `ctx.fs + ctx.workingDirectory (im_send_file)` | `tool/call`, `IM send receipts for publication`, `tool/result` | - | Read messages, history pages, and the media of the chats the caller may use, explicitly publish markdown messages, replies, or files, and read one image or one file of a message. `tools.readOnly` registers only the reads. Assistant output remains private unless the session streams replies; uncertain sends are never automatically repeated. |
-| `@deepseek-ai/dsh-tool-session-control` | `dispatch_project`, `session_send_message` | `ctx.tools`, `ctx.sessionController`, `ctx.workspaceRegistry`, `a calling Agent` | `tool/call`, `agent/inbox/spliced in the recipient`, `tool/result` | - | The Web bundle disables this row by default. This catalog enables `dispatchProject` alongside the default `sendMessage`. Dispatch requires a root Session, a user request and matching permission settings. |
+| `@deepseek-ai/dsh-tool-session-control` | `dispatch_project`, `session_send_message` | `ctx.tools`, `ctx.sessionController`, `ctx.workspaceRegistry`, `ctx.storageDomain and ctx.agents (dispatchProject)`, `a calling Agent` | `tool/call`, `agent/inbox/spliced in the recipient`, `tool/result`, `project_tasks storage updates` | - | The Web bundle disables this row by default. This catalog enables `dispatchProject` alongside the default `sendMessage`. Dispatch requires a root Session, a user request and matching permission settings; it also stores a durable project task ledger in `ctx.storageDomain` (the `project_tasks` domain under `$DSH_HOME/storages`). |
 | `@deepseek-ai/dsh-plugin-manager` | `plugin_manager` | `ctx.tools`, `ctx.pluginManager`, `ctx.sandboxPolicy` | `tool/call`, `tool/result`, `user/message` | - | - |
 | `@deepseek-ai/dsh-plugin-market` | `plugin_market` | `ctx.tools`, `ctx.pluginMarket` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-mcp-resources` | `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource` | `ctx.tools`, `ctx.mcpResources` | `tool/call`, `tool/result` | - | - |
@@ -286,7 +286,7 @@ Read messages, history pages, and the media of the chats the caller may use, exp
 
 ### `dispatch_project`
 
-Only when the user explicitly delegates project work, start a separate session. Returns an acceptance receipt immediately. The first turn reports back here.
+Only when the user explicitly delegates project work, start a separate session. Returns an acceptance receipt immediately. Each finished turn reports back here.
 
 ```json
 {
@@ -341,7 +341,7 @@ Send a message to an independent session. Use this tool only when the user expli
 
 Source: [`packages/session/tool-session-control/src/index.ts`](../packages/session/tool-session-control/src/index.ts)
 
-The Web bundle disables this row by default. This catalog enables `dispatchProject` alongside the default `sendMessage`. Dispatch requires a root Session, a user request and matching permission settings.
+The Web bundle disables this row by default. This catalog enables `dispatchProject` alongside the default `sendMessage`. Dispatch requires a root Session, a user request and matching permission settings; it also stores a durable project task ledger in `ctx.storageDomain` (the `project_tasks` domain under `$DSH_HOME/storages`).
 
 <a id="deepseek-aidsh-plugin-manager"></a>
 

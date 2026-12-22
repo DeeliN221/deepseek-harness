@@ -1143,6 +1143,56 @@ type SessionLogUploadExclusion = (request: SessionLogUploadRequest) => boolean
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.zh.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
+<a id="ctxprojecttasks--projecttaskledger"></a>
+
+### `ctx.projectTasks` — `ProjectTaskLedger`
+
+Host service behind the `projectTasks` Remote namespace and owner of the durable task ledger.
+
+```ts cordis-catalog
+/** Register event listeners, start the watchdog, and begin restart recovery. */
+start(): void
+
+/**
+ * Resolve once the startup recovery pass has settled, for callers and tests that need its outcome.
+ * @returns completion of the startup recovery pass.
+ */
+whenRecovered(): Promise<void>
+
+/**
+ * Stream the complete project task ledger view: one baseline, then every change.
+ * @param signal - cancellation owned by the Remote stream carrier.
+ * @returns complete ledger views.
+ */
+@Remote({ mode: 'stream' }) async *watch(signal: AbortSignal): AsyncIterable<ProjectTaskLedgerView>
+
+/**
+ * Dismiss the attention need of the named tasks. Unknown task identities are ignored.
+ * @param request - task Session identities whose attention need to dismiss.
+ * @returns completion after the dismissal is durable.
+ */
+@Remote('dismissAttention') async dismissAttention(request: ProjectTaskDismissRequest): Promise<void>
+
+/**
+ * Record an accepted dispatch before its first message enters the task inbox.
+ * @param sessionId - task Session identity used as the ledger key.
+ * @param record - complete initial ledger record keyed by the task Session.
+ * @returns completion after the record is durable.
+ */
+async registerTask(sessionId: SessionId, record: ProjectTaskRecord): Promise<void>
+
+/**
+ * Remove a task whose dispatch was not accepted, so late events cannot report for it.
+ * @param sessionId - task Session whose record to remove.
+ * @returns completion after the deletion is durable.
+ */
+async forgetTask(sessionId: SessionId): Promise<void>
+```
+
+Types: [SessionId](core.zh.md)
+
+Source: [`packages/session/tool-session-control/src/task-ledger.ts`](../../packages/session/tool-session-control/src/task-ledger.ts)
+
 <a id="ctxsessionautoresume--sessionautoresume"></a>
 
 ### `ctx.sessionAutoResume` — `SessionAutoResume`

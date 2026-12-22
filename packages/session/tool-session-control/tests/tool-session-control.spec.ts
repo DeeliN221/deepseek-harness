@@ -210,4 +210,15 @@ describe('Session message tool', () => {
     await fiber.dispose()
     expect(ctx.tools.get('session_send_message')).toBeUndefined()
   })
+
+  it('fails loud when dispatchProject lacks the storage domain or agents service', async () => {
+    const bare = new Context()
+    contexts.push(bare)
+    bare.provide('tools', {} as never)
+    bare.provide('sessionController', {} as never)
+    bare.provide('workspaceRegistry', { archivedSessionIds: [] } as never)
+    await expect(bare.plugin(ToolSessionControl, { dispatchProject: true })).rejects.toThrow('requires the storageDomain service')
+    bare.provide('storageDomain', {} as never)
+    await expect(bare.plugin(ToolSessionControl, { dispatchProject: true })).rejects.toThrow('requires the agents service')
+  })
 })

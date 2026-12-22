@@ -10,7 +10,7 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-approval'
-import { watchProject } from './watch-project.ts'
+import type { ProjectTaskLedger } from './task-ledger.ts'
 
 function denied(reason: string): never {
   throw new HarnessError(reason, 'PROJECT_DISPATCH_DENIED')
@@ -75,13 +75,14 @@ function fresh(agent: Agent): boolean {
 }
 
 /**
- * Register asynchronous project delivery and its first-turn report.
- * @param ctx - Plugin context owning the tool and report listeners.
+ * Register asynchronous project delivery and its durable task record.
+ * @param ctx - Plugin context owning the tool and the ledger service.
+ * @param ledger - Durable project task ledger that reports every turn to the caller.
  */
-export function registerDispatchProject(ctx: Context): void {
+export function registerDispatchProject(ctx: Context, ledger: ProjectTaskLedger): void {
   ctx.tools.register(defineTool({
     name: 'dispatch_project',
-    description: 'Only when the user explicitly delegates project work, start a separate session. Returns an acceptance receipt immediately. The first turn reports back here.',
+    description: 'Only when the user explicitly delegates project work, start a separate session. Returns an acceptance receipt immediately. Each finished turn reports back here.',
     parameters: {
       cwd: { type: 'string', required: true, description: 'Absolute directory of a registered workspace.' },
       title: { type: 'string', required: true, description: 'Short title for the new session.' },
@@ -158,11 +159,20 @@ export function registerDispatchProject(ctx: Context): void {
             { type: 'text', text: args.prompt },
           ],
         })
-        const stop = watchProject(ctx, parent, sessionId, message.id)
+        await ledger.registerTask(sessionId, {
+          parentSessionId: parent.id,
+          cwd,
+          title,
+          dispatchMessageId: message.id,
+          status: 'running',
+          attentionDismissed: false,
+          steerCount: 0,
+          updatedAt: Date.now(),
+        })
         try {
           child.send(message, 'next-turn', true)
         } catch (cause) {
-          stop()
+          await ledger.forgetTask(sessionId)
           throw cause
         }
         return { status: 'accepted' as const, parentSessionId: parent.id, sessionId, cwd, title, messageId: message.id }

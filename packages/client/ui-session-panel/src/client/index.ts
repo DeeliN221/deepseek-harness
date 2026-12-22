@@ -8,7 +8,8 @@
  * and Tasks sections.
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { createSnapshotStore, type ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
@@ -33,6 +34,10 @@ import type {
 } from './slots.ts'
 import { SessionPanelState } from './visibility.ts'
 import { de, en, es, fr, ja, NS, pt, ru, zh, type SessionPanelKey } from './locales.ts'
+import { followTaskLedger } from './task-ledger.ts'
+import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller/types'
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
+import type { ProjectTaskLedgerView } from '@deepseek-ai/dsh-tool-session-control/types'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
@@ -87,6 +92,41 @@ export function apply(ctx: ClientContext): void {
   const host: ObservableSnapshot<RemoteHostFacts> = {
     getSnapshot: () => ctx.remote.$host,
     subscribe: listener => ctx.on('connection/reset', listener),
+  }
+  const taskLedger = createSnapshotStore<ProjectTaskLedgerView>({ tasks: [] })
+  followTaskLedger(ctx, taskLedger)
+  const dismissAttention = async (sessionIds: readonly SessionId[]): Promise<boolean> => {
+    try {
+      const result = await ctx.remote.projectTasks.dismissAttention({ sessionIds })
+      if (!result.ok) {
+        ctx.logger.warn('ui-session-panel: dismissing task attention failed', result.error)
+        return false
+      }
+      return true
+    } catch (error) {
+      ctx.logger.warn('ui-session-panel: dismissing task attention failed', error)
+      return false
+    }
+  }
+  const steerTask = async (sessionId: SessionId, text: string): Promise<boolean> => {
+    const trimmed = text.trim()
+    if (trimmed === '') return false
+    try {
+      const result = await ctx.remote.session.prompt({
+        requestId: randomUUID() as SessionRequestId,
+        sessionId,
+        mode: 'steer',
+        content: [{ type: 'text', text: trimmed }],
+      })
+      if (!result.ok) {
+        ctx.logger.warn('ui-session-panel: steering a project task failed', result.error)
+        return false
+      }
+      return true
+    } catch (error) {
+      ctx.logger.warn('ui-session-panel: steering a project task failed', error)
+      return false
+    }
   }
 
   ctx.slots.registerFactory({ name: 'conversation.session.panel.fold', scope: 'root' }, PanelFold)
@@ -152,7 +192,12 @@ export function apply(ctx: ClientContext): void {
     order: 12,
     label: () => t('section.tasks'),
     locale: NS,
-    inject: (): TasksSectionInjected => ({ openTask: (id) => { ctx.uiWorkspace.openSession(id) } }),
+    inject: (): TasksSectionInjected => ({
+      openTask: (id) => { ctx.uiWorkspace.openSession(id) },
+      dismissAttention,
+      steerTask,
+      hooks: { taskLedger },
+    }),
   }, TasksSection))
 
   ctx.slots.inject('conversation.session.panel.environment.row', () => ctx.slots.register({

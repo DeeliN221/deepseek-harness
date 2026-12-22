@@ -244,15 +244,35 @@ const TOOL_PACKAGES: ToolPackage[] = [
       dispatch_project: 'packages/session/tool-session-control/src/dispatch-project.ts',
       session_send_message: 'packages/session/tool-session-control/src/index.ts',
     },
-    requires: ['ctx.tools', 'ctx.sessionController', 'ctx.workspaceRegistry', 'a calling Agent'],
-    writes: ['tool/call', 'agent/inbox/spliced in the recipient', 'tool/result'],
+    requires: [
+      'ctx.tools', 'ctx.sessionController', 'ctx.workspaceRegistry', 'ctx.storageDomain and ctx.agents (dispatchProject)',
+      'a calling Agent',
+    ],
+    writes: ['tool/call', 'agent/inbox/spliced in the recipient', 'tool/result', 'project_tasks storage updates'],
     async mount(ctx) {
-      // Schema harvest never executes a tool, so both Host services are empty stubs.
+      // Schema harvest never executes a tool, so Host services are empty in-memory stubs.
       ctx.provide('sessionController', {} as Context['sessionController'])
       ctx.provide('workspaceRegistry', {} as Context['workspaceRegistry'])
+      ctx.provide('agents', { get: () => undefined } as never)
+      const tasks = new Map<string, unknown>()
+      const table = {
+        get: (key: string) => tasks.get(key),
+        entries: () => tasks.entries(),
+        keys: () => tasks.keys(),
+        size: 0,
+        put: async (key: string, value: unknown) => { tasks.set(key, value) },
+        delete: async (key: string) => tasks.delete(key),
+        deleteMany: async (keys: readonly string[]) => keys.filter(key => tasks.delete(key)).length,
+        update: async (key: string, change: (current: unknown) => unknown) => {
+          const next = change(tasks.get(key))
+          tasks.set(key, next)
+          return next
+        },
+      }
+      ctx.provide('storageDomain', { open: async () => ({ table: () => table, close: async () => {} }) } as never)
       await ctx.plugin(ToolSessionControl, { dispatchProject: true })
     },
-    note: 'The Web bundle disables this row by default. This catalog enables `dispatchProject` alongside the default `sendMessage`. Dispatch requires a root Session, a user request and matching permission settings.',
+    note: 'The Web bundle disables this row by default. This catalog enables `dispatchProject` alongside the default `sendMessage`. Dispatch requires a root Session, a user request and matching permission settings; it also stores a durable project task ledger in `ctx.storageDomain` (the `project_tasks` domain under `$DSH_HOME/storages`).',
   },
   {
     pkg: '@deepseek-ai/dsh-plugin-manager',
