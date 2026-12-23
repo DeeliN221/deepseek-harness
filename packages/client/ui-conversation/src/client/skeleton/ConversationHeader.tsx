@@ -2,6 +2,7 @@
 import clsx from 'clsx'
 import type { ConversationHeaderProps } from '../contract/slots.ts'
 import { conversationPhase } from '../contract/snapshot.ts'
+import { resolveWorkspaceRelayChain } from '@deepseek-ai/dsh-api-session-controller/client/relay-chain'
 import css from './ConversationRoot.module.css'
 
 /**
@@ -9,11 +10,19 @@ import css from './ConversationRoot.module.css'
  * @param props - Optional Session sources and authorized header slots.
  * @returns The persistent header with any selected Session's title and views.
  */
-export function ConversationHeader({ sessionId, useSession, useConversation, renderSlot }: ConversationHeaderProps) {
+export function ConversationHeader({
+  sessionId, useSession, useConversation, useSessions, useWorkspaces, renderSlot,
+}: ConversationHeaderProps) {
   const session = useSession(s => s)
   const conversation = useConversation(s => s)
+  const sessions = useSessions(s => s)
+  const workspaces = useWorkspaces(s => s)
+  const chain = sessionId === undefined
+    ? undefined
+    : resolveWorkspaceRelayChain(sessions, workspaces.items, workspaces.archivedSessionIds, sessionId)
+  const chainContinuation = chain !== undefined && chain.members.length > 1 && chain.segments.length > 0
   const blank = session === undefined || conversation === undefined
-    || (session.blank && conversationPhase(session, conversation) === 'blank')
+    || (session.blank && !chainContinuation && conversationPhase(session, conversation) === 'blank')
   return (
     <header className={clsx(css.header, blank && css.headerBlank)} data-window-drag>
       <div className={css.headerLeading} data-conversation-header-leading="">

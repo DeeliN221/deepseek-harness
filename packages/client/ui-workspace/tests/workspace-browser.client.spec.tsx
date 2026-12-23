@@ -3198,4 +3198,25 @@ describe('model switch conversations', () => {
     expect(screen.queryByText('Gemini Neon · ACP')).toBeNull()
     b.view.unmount()
   })
+
+  it('keeps a conversation with an archived root openable through its unarchived head', () => {
+    const model = (provider: string, modelId: string, displayName: string, previous?: string) => ({
+      modelSelection: { next: { provider, model: modelId, displayName }, lastUsed: null },
+      ...(previous === undefined ? {} : {
+        sessionListMetadata: { blank: false, lastPromptAt: null, relayFromSessionId: sid(previous) },
+      }),
+    })
+    const b = mount({
+      useSessions: hook(sessionState([
+        summary('source', 10, { projectionValues: model('native', 'sol', 'GPT Sol') }),
+        summary('acp', 20, { title: 'source', projectionValues: model('acp:agy', 'neon', 'Gemini Neon', 'source') }),
+        summary('native', 30, { title: 'source', projectionValues: model('native', 'sol', 'GPT Sol', 'acp') }),
+      ], { main: sid('native') })),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['source', 'acp', 'native'])], [sid('source')])),
+    })
+    fireEvent.click(screen.getByText('source').closest('[role=treeitem]')!)
+    expect(b.props.open).toHaveBeenLastCalledWith(sid('native'))
+    expect(b.props.notifyArchivedNotOpenable).not.toHaveBeenCalled()
+    b.view.unmount()
+  })
 })

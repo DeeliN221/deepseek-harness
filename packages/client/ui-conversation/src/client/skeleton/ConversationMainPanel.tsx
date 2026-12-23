@@ -1,5 +1,6 @@
 import type { ConversationSlotProps } from '../contract/slots.ts'
 import { conversationPhase } from '../contract/snapshot.ts'
+import { resolveWorkspaceRelayChain } from '@deepseek-ai/dsh-api-session-controller/client/relay-chain'
 import { ConversationWidthControls } from './ConversationWidthControls.tsx'
 import css from './ConversationRoot.module.css'
 
@@ -11,9 +12,15 @@ const CONTENT_SLOTS = { widthControls: ConversationWidthControls }
  * @returns the unchanged root, Header, content, and width-control subtree.
  */
 export function ConversationMainPanel(props: ConversationSlotProps) {
-  const { sessionId, useSession, useSessions, useConversation, renderSlot, renderFactorySlot, openWorkspace } = props
+  const { sessionId, useSession, useSessions, useWorkspaces, useConversation, renderSlot, renderFactorySlot, openWorkspace } = props
   const session = useSession(s => s)
   const conversation = useConversation(s => s)
+  const sessions = useSessions(s => s)
+  const workspaces = useWorkspaces(s => s)
+  const chain = sessionId === undefined
+    ? undefined
+    : resolveWorkspaceRelayChain(sessions, workspaces.items, workspaces.archivedSessionIds, sessionId)
+  const chainContinuation = chain !== undefined && chain.members.length > 1 && chain.segments.length > 0
   const shellPhase = session === undefined || conversation === undefined
     ? 'blank'
     : conversationPhase(session, conversation)
@@ -29,9 +36,10 @@ export function ConversationMainPanel(props: ConversationSlotProps) {
   // The exemption is deliberately open-state-wide, not loading-only: a
   // summary-blank session is the hero before its open starts (`cold`) and
   // after one fails (`error`) for the same reason — there is no history.
-  const settling = sessionId !== undefined && shellPhase === 'blank' && openState === 'loading' && summaryBlank !== true
+  const settling = sessionId !== undefined && shellPhase === 'blank' && openState === 'loading'
+    && summaryBlank !== true && !chainContinuation
   const hero = sessionId === undefined
-    || (shellPhase === 'blank' && (openState === 'open' || summaryBlank === true))
+    || (shellPhase === 'blank' && !chainContinuation && (openState === 'open' || summaryBlank === true))
   const phase = settling ? 'settling' : hero ? 'hero' : 'active'
 
   return (

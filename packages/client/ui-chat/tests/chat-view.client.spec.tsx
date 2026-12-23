@@ -6537,3 +6537,32 @@ it('does not infer menu targets from links or data attributes inside a plugin fl
   expect(custom).toHaveBeenCalledOnce()
   expect(h.props.resolveFilePath).not.toHaveBeenCalled()
 })
+
+describe('model-switch chain segments', () => {
+  it('renders a historical segment read-only without its own history control or turn rail', () => {
+    const h = makeHarness({}, { hasMore: true }, chatSnapshotFixture({
+      nodes: [userInTurn(1, 'before the switch', 1), assistant(2, 'answer before the switch', 1, 1)],
+      turnTimings: new Map([[1, { startTime: 0 }]]),
+    }))
+    const view = render(
+      <h.ChatView {...h.props} chainSegment={{ role: 'history', inherited: true }} />,
+    )
+    expect(view.container.querySelector('[data-chain-segment-view="history"]')).not.toBeNull()
+    expect(view.getByText('before the switch')).toBeTruthy()
+    expect(view.getByText('answer before the switch')).toBeTruthy()
+    expect(view.container.querySelector('[data-chat-history]')).toBeNull()
+    expect(view.container.querySelector('[data-chat-turn-rail]')).toBeNull()
+  })
+
+  it('hides the head segment history control while a chain owns paging', () => {
+    const h = makeHarness({}, { hasMore: true }, chatSnapshotFixture({
+      nodes: [userInTurn(1, 'head prompt', 1), assistant(2, 'head answer', 1, 1)],
+      turnTimings: new Map([[1, { startTime: 0 }]]),
+    }))
+    const view = render(
+      <h.ChatView {...h.props} chainSegment={{ role: 'head', inherited: false }} />,
+    )
+    expect(view.getByText('head prompt')).toBeTruthy()
+    expect(view.container.querySelector('[data-chat-history]')).toBeNull()
+  })
+})

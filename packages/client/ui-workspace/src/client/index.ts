@@ -53,7 +53,7 @@ import {
 import { createWorkspaceShortcutControls, installWorkspaceShortcuts } from './shortcuts.ts'
 import { UiWorkspaceService } from './navigation.ts'
 import { createWorkspaceViewStore } from './stores.ts'
-import { relayChainIds } from './tree.ts'
+import { workspaceRelayChain } from './tree.ts'
 import { WorkspaceBrowser } from './rows/WorkspaceBrowser.tsx'
 import { ArchiveSessionRowButton, SessionArchiveConfirmDialog } from './session-actions/ArchiveSession.tsx'
 import { derive } from './session-actions/derived.ts'
@@ -213,7 +213,15 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
   const pinnedSet = derive(workspaces.list, snapshot => new Set<SessionId>(snapshot.pinnedSessionIds))
   const archivedSet = derive(workspaces.list, snapshot => new Set<SessionId>(snapshot.archivedSessionIds))
   const markSession = (sessionId: SessionId, unread: boolean): void => {
-    ctx.uiSession.sessionStatus.mark(sessionId, unread).catch(() => { notify({ kind: 'readingFailed' }) })
+    const workspaces = ctx.workspaces.list.getSnapshot()
+    const chain = workspaceRelayChain(
+      sessions.list.getSnapshot(), workspaces.items, workspaces.archivedSessionIds, sessionId,
+    )
+    const members = chain.members.length > 0 ? chain.members.map(member => member.id) : [sessionId]
+    const targets = unread ? [chain.members.length > 0 ? chain.head : sessionId] : members
+    for (const id of targets) {
+      ctx.uiSession.sessionStatus.mark(id, unread).catch(() => { notify({ kind: 'readingFailed' }) })
+    }
   }
   // Plugin-private facts the row actions and their overlay surfaces share:
   // the pending rename request and the notice on display. Each business
@@ -230,9 +238,16 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
    * @param stopActivity - stop running work instead of asking about it.
    * @returns resolution after the chain is durable; the first refusal or failure rejects.
    */
+  const chainMembers = (sessionId: SessionId): readonly SessionId[] => {
+    const workspaces = ctx.workspaces.list.getSnapshot()
+    const members = workspaceRelayChain(
+      sessions.list.getSnapshot(), workspaces.items, workspaces.archivedSessionIds, sessionId,
+    ).members.map(member => member.id)
+    return members.length > 0 ? members : [sessionId]
+  }
   const archiveChain = async (sessionId: SessionId, stopActivity: boolean): Promise<void> => {
     let archived = 0
-    for (const id of relayChainIds(sessions.list.getSnapshot(), sessionId)) {
+    for (const id of chainMembers(sessionId)) {
       try {
         if (stopActivity) await uiWorkspace.archiveSession(id, { stopActivity: true })
         else await uiWorkspace.archiveSession(id)
@@ -251,7 +266,7 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
    * @returns resolution after every member is restored.
    */
   const unarchiveChain = async (sessionId: SessionId): Promise<void> => {
-    for (const id of relayChainIds(sessions.list.getSnapshot(), sessionId)) {
+    for (const id of chainMembers(sessionId)) {
       await uiWorkspace.unarchiveSession(id)
     }
   }
@@ -261,12 +276,14 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     })
   }
   const renameSession: SessionRenameDialogInjected['renameSession'] = async (sessionId, title) => {
-    const result = await sessions.using(
-      sessionId,
-      { source: 'workspaceOperation' },
-      reference => reference.binding.session.rename(title),
-    )
-    if (!result.ok) throw new Error(result.error.message)
+    for (const id of chainMembers(sessionId)) {
+      const result = await sessions.using(
+        id,
+        { source: 'workspaceOperation' },
+        reference => reference.binding.session.rename(title),
+      )
+      if (!result.ok) throw new Error(result.error.message)
+    }
   }
   const pinInjected = (): PinSessionInjected => ({
     hooks: { pinned: pinnedSet, archived: archivedSet },

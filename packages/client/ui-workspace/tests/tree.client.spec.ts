@@ -169,9 +169,13 @@ describe('relayChainIds', () => {
     expect(relayChainIds(sessions, sid('native'))).toEqual(['root', 'acp', 'native'])
   })
 
-  it('orders later segments oldest first when one source switched engines twice', () => {
-    const sessions = list(summary('root', 1), segment('later', 9, 'root'), segment('earlier', 4, 'root'))
-    expect(relayChainIds(sessions, sid('root'))).toEqual(['root', 'earlier', 'later'])
+  it('orders linear segments from root to head, and keeps two switches from one source as single segments', () => {
+    const linear = list(summary('root', 1), segment('earlier', 4, 'root'), segment('later', 9, 'earlier'))
+    expect(relayChainIds(linear, sid('root'))).toEqual(['root', 'earlier', 'later'])
+    const branched = list(summary('root', 1), segment('later', 9, 'root'), segment('earlier', 4, 'root'))
+    expect(relayChainIds(branched, sid('root'))).toEqual(['root'])
+    expect(relayChainIds(branched, sid('earlier'))).toEqual(['earlier'])
+    expect(relayChainIds(branched, sid('later'))).toEqual(['later'])
   })
 
   it('leaves an ordinary Session alone and stops at a predecessor the snapshot does not hold', () => {
@@ -179,10 +183,10 @@ describe('relayChainIds', () => {
     expect(relayChainIds(list(segment('orphan', 1, 'purged')), sid('orphan'))).toEqual(['orphan'])
   })
 
-  it('visits every member of a cyclic link once', () => {
-    const chain = relayChainIds(list(segment('a', 1, 'b'), segment('b', 2, 'a')), sid('a'))
-    expect(new Set(chain)).toEqual(new Set(['a', 'b']))
-    expect(chain).toHaveLength(2)
+  it('falls back to a single segment on a cyclic link', () => {
+    const sessions = list(segment('a', 1, 'b'), segment('b', 2, 'a'))
+    expect(relayChainIds(sessions, sid('a'))).toEqual(['a'])
+    expect(relayChainIds(sessions, sid('b'))).toEqual(['b'])
   })
 })
 

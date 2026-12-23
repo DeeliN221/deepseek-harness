@@ -85,6 +85,8 @@ Chat 在 `MarkdownDelegateProvider.getTriggerProps` 接入处适配 Markdown 目
 
 分叉产生的会话（例如 fork 子智能体或分支出的对话）在最后一个继承的 `session/end-seed` 标记处显示一条标注“以上为继承的历史消息”的分隔线，把复制来的历史与该会话自己的消息分开。标注以“在新对话中分支”操作所用的分支图标开头。切点位于某个 Turn 内部时，分隔线留在该 Turn 的过程折叠之外。分隔线在包含标记的历史页加载后才出现，因此继承历史较长时，可能要向上滚动才能看到。没有继承历史的会话以及回退子会话（`origin: 'rewind'`，其继承前缀就是这段对话自己的历史）不显示分隔线。当 Conversation [折叠继承历史](../ui-conversation/README.zh.md#inherited-history-fold)时，Chat 从分隔线开始显示，隐藏**加载更早**控件，不请求更早的页，轮次导航也不合并整段日志的大纲。
 
+在模型切换链中，历史段只渲染普通只读 Chat 流程，不带自己的滚动区、轮次导航、继承分隔线、输入区或**加载更早**控件；翻页由链负责。链级翻页启用时，head 段隐藏自己的历史控件。
+
 -----
 
 <a id="turn-token-usage"></a>

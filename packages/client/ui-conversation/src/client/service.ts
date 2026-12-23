@@ -172,6 +172,7 @@ export class ConversationController extends Service implements IConversation {
   }> = []
   private activeFileUploads = 0
   private readonly maxConcurrentFileUploads: ObservableSnapshot<number | undefined>
+  private readonly chainLoadOlder: ((sessionId: SessionId) => Promise<void>) | undefined
 
   /**
    * @param ctx - owning root context (the plugin apply context; the service
@@ -185,11 +186,14 @@ export class ConversationController extends Service implements IConversation {
     blocks: ComposerBlocks
     /** Live upload concurrency limit, absent until the Host sends one; a raised limit starts queued uploads at once. */
     maxConcurrentFileUploads: ObservableSnapshot<number | undefined>
+    /** Chain-aware older-page loader; absent keeps direct scoped Session paging. */
+    loadOlder?: (sessionId: SessionId) => Promise<void>
   }) {
     super(ctx, 'conversation')
     this.input = config.input
     this.blocks = config.blocks
     this.maxConcurrentFileUploads = config.maxConcurrentFileUploads
+    this.chainLoadOlder = config.loadOlder
     ctx.effect(() => config.maxConcurrentFileUploads.subscribe(() => { this.pumpFileUploads() }), 'conversation: upload concurrency')
     ctx.effect(() => async () => {
       const operations = [...this.fileUploadOperations.values()]
@@ -557,8 +561,12 @@ export class ConversationController extends Service implements IConversation {
     if (!result.ok) throw new Error(`conversation.cancel failed: ${result.error.code}: ${result.error.message}`)
   }
 
-  /** Pull one older history page for the scoped Session. */
+  /** Pull one older history page for the scoped Session, or from its chain's oldest segment with more history. */
   async loadOlder(): Promise<void> {
+    if (this.chainLoadOlder !== undefined) {
+      await this.chainLoadOlder(this.scopeId('loadOlder'))
+      return
+    }
     await this.scopedSession('loadOlder').loadOlder()
   }
 

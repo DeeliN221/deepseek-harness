@@ -9,6 +9,12 @@ import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type {
   ArchiveSessionInjected, ForkSessionInjected, PinSessionInjected, RenameSessionInjected, SessionIdInjected,
 } from '../contract/slots.ts'
+import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
+import { workspaceRelayChain } from '../tree.ts'
+
+const EMPTY_SESSION_LIST: SessionListState = {
+  ids: [], byId: {}, phase: 'ready', projectionsBySession: {},
+}
 
 type Actions = Omit<PinSessionInjected & ArchiveSessionInjected, 'hooks'>
   & ForkSessionInjected & RenameSessionInjected & SessionIdInjected
@@ -39,10 +45,15 @@ export function registerSessionMenus(ctx: Context, actions: Actions): void {
   }
   const allowed = (target: ContextMenuTargetMap['session'], action: RemoteEndpoint): boolean =>
     ctx.remoteAccess.source('session', target.sessionId, action).getSnapshot()
-  const archived = (target: ContextMenuTargetMap['session']): boolean =>
-    ctx.workspaces.list.getSnapshot().archivedSessionIds.includes(target.sessionId)
+  const chainOf = (sessionId: SessionId) => {
+    const workspaces = ctx.workspaces.list.getSnapshot()
+    const list = ctx.get('sessions')?.list.getSnapshot() ?? EMPTY_SESSION_LIST
+    return workspaceRelayChain(list, workspaces.items, workspaces.archivedSessionIds, sessionId)
+  }
+  const archived = (target: ContextMenuTargetMap['session']): boolean => chainOf(target.sessionId).readOnly
   register('pin', 100, ['workspace/pinSession', 'workspace/unpinSession'], (target) => {
-    const pinned = ctx.workspaces.list.getSnapshot().pinnedSessionIds.includes(target.sessionId)
+    const chain = chainOf(target.sessionId)
+    const pinned = ctx.workspaces.list.getSnapshot().pinnedSessionIds.includes(chain.members.length > 0 ? chain.root : target.sessionId)
     if (archived(target) || !allowed(target, pinned ? 'workspace/unpinSession' : 'workspace/pinSession')) return []
     return [{
       id: 'pin', label: t(pinned ? 'menu.unpinSession' : 'menu.pinSession'), icon: { key: pinned ? 'workspace.unpin' : 'workspace.pin' },
@@ -57,7 +68,10 @@ export function registerSessionMenus(ctx: Context, actions: Actions): void {
     // Archived rows hide reminders and read as read, so they offer no reading mark.
     if (archived(target) || !allowed(target, 'sessionStatus/mark')) return []
     const status = ctx.uiSession.sessionStatus
-    const unread = status.getSnapshot().get(target.sessionId)?.completionUnread === true
+    const chain = chainOf(target.sessionId)
+    const members = chain.members.length > 0 ? chain.members.map(member => member.id) : [target.sessionId]
+    const current = status.getSnapshot()
+    const unread = members.some(id => current.get(id)?.completionUnread === true)
     return [{
       id: 'mark', label: t(unread ? 'menu.markRead' : 'menu.markUnread'),
       icon: { key: unread ? 'workspace.markRead' : 'workspace.markUnread' },

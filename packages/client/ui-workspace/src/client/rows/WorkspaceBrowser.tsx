@@ -40,6 +40,7 @@ import type { ArchivedFilter, GroupNode, SessionNode, SessionOrderBy, SessionRow
 import {
   currentRowSessionId, deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, sessionSearchIndex, owningGroupKey,
   owningParentFolder, flattenWorkspaceRoots, pinCurrentBlank, reconcileManualOrder, sessionMemberIds, UNGROUPED_KEY,
+  workspaceRelayChain,
 } from '../tree.ts'
 import { ProjectRowItem, SearchResultItem, SessionNodeItem } from './Rows.tsx'
 import { FLAT_SESSION_ORDER_KEY, type SessionGroupBy } from '../stores.ts'
@@ -1120,15 +1121,19 @@ export function WorkspaceBrowser({
   const hiddenWorkspaceIds = useStore(s => s.hiddenWorkspaceIds)
   const groupExpansion = useStore(s => s.groupExpansion)
   const sessionOrderByAccount = useStore(s => s.sessionOrderByAccount)
-  // Archived sessions are not openable: the row stays visible under the
-  // filter but a click explains instead of navigating.
+  const chainOf = useCallback((sessionId: SessionId) => workspaceRelayChain(
+    list, storedWorkspaces, archivedSessionIds, sessionId,
+  ), [archivedSessionIds, list, storedWorkspaces])
+  // Archived conversations are not openable: the row stays visible under the
+  // filter but a click explains instead of navigating. A model-switch chain
+  // stays openable while any member can still receive input.
   const guardedOpen = useCallback((sessionId: SessionId): void => {
-    if (archivedSessionIds.includes(sessionId)) {
+    if (chainOf(sessionId).readOnly) {
       notifyArchivedNotOpenable()
       return
     }
     open(sessionId)
-  }, [archivedSessionIds, notifyArchivedNotOpenable, open])
+  }, [chainOf, notifyArchivedNotOpenable, open])
   const leaveArchivedOnly = useCallback((): void => { actions.setArchivedFilter('default') }, [actions])
   const workspaceReady = workspacePhase === 'ready' && workspaceStreamState !== 'loading'
   const currentRowId = currentRowSessionId(list)
@@ -1274,7 +1279,7 @@ export function WorkspaceBrowser({
   const workspaceActionRequest = useWorkspaceActionRequest(value => value)
 
   const openSearchResult = useCallback((sessionId: SessionId): void => {
-    if (archivedSessionIds.includes(sessionId)) {
+    if (chainOf(sessionId).readOnly) {
       notifyArchivedNotOpenable()
       return
     }
@@ -1282,7 +1287,7 @@ export function WorkspaceBrowser({
     setQuery('')
     changeSearchExpanded(false)
     open(sessionId)
-  }, [archivedSessionIds, changeSearchExpanded, notifyArchivedNotOpenable, open])
+  }, [chainOf, changeSearchExpanded, notifyArchivedNotOpenable, open])
   const acknowledgeSessionReveal = useCallback((sessionId: SessionId): void => {
     setRevealSessionId(current => current === sessionId ? undefined : current)
   }, [])

@@ -22,6 +22,7 @@ import type { ComposerKeyboard, DraftSnapshot, EditSelection } from './draft-edi
 import type { createConversationStore } from '../stores.ts'
 import type { BusyEnterBehavior } from './composer-submission.ts'
 import type { ConversationSnapshot } from './snapshot.ts'
+import type { RelayChainPresentation } from './chain.ts'
 import type { ConversationFocus, ConversationViewRequest, ViewTab } from './views.ts'
 import type { ViewTabSelection } from '../../submission-settings.ts'
 import type { UserTextDocumentInput, UserTextEvaluator, UserTextId, UserTextNode } from './user-text.ts'
@@ -477,6 +478,13 @@ export interface ConvViewOwnerProps {
   openView: (view: string, focus: ConversationFocus) => void
   /** Acknowledge the current one-shot focus request. */
   completeViewRequest: () => void
+  /** Model-switch chain participation; absent for a single-Session view. */
+  readonly chainSegment?: {
+    /** The current head segment renders ordinary interactive Chat chrome; historical segments render read-only. */
+    readonly role: 'head' | 'history'
+    /** Whether the segment inherits and folds a relay predecessor's history prefix. */
+    readonly inherited: boolean
+  }
 }
 
 /** Base props of one target-owned Conversation View entry. */
@@ -519,11 +527,17 @@ export interface ConversationSessionInjected {
     readonly conversationViews: ObservableSnapshot<readonly ViewTab[]>
     readonly inspectCall: ObservableSnapshot<ConvViewOwnerProps['inspectCall']>
     readonly inspectRequest: ObservableSnapshot<ConvViewOwnerProps['inspectRequest']>
+    /** Model-switch chain resolved for the current Session scope. */
+    readonly relayChain: ObservableSnapshot<RelayChainPresentation>
   }
   /** Bind input draft persistence to the Session-owned store instance. */
   bindDraftPersistence: (write: (draft: DraftSnapshot) => void) => () => void
   /** Select and activate one View while addressing one Session entity focus to it; ignored unless that View accepts the focus kind. */
   openView: (view: string, focus: ConversationFocus) => void
+  /** Request the next older history page from the oldest chain segment that still has unloaded history. */
+  loadOlderChain: () => void
+  /** Acknowledge a chain segment locate request after the view reveals it. */
+  clearChainLocate: () => void
 }
 
 /** Business callbacks injected into the strict Session header. */
@@ -733,6 +747,7 @@ export type ConversationSessionSlotProps =
   & PropsRenderSlots<'conversation.view'>
   & PropsStore<ConversationStore>
   & InjectFace<ConversationSessionInjected>
+  & PropsLocale<'conversation'>
 
 /** Full props of the resident navigation header. */
 export type ConversationHeaderProps =

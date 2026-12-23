@@ -975,6 +975,20 @@ describe('Conversation registries', () => {
       expect(ids()).toEqual(['4', '5'])
       expect(folded()).toBe(true)
     })
+
+    it('can hide the inherited marker itself for a chain timeline boundary', async () => {
+      const { conversation, source, ids, folded } = await bootFold()
+      source.replace([row(1), row(2, true), row(3)], false)
+      conversation.setInheritedHistoryFolded(true, { hideMarker: true })
+      expect(ids()).toEqual(['3'])
+      expect(folded()).toBe(true)
+      conversation.setInheritedHistoryFolded(true)
+      expect(ids()).toEqual(['2', '3'])
+      expect(folded()).toBe(true)
+      conversation.setInheritedHistoryFolded(false)
+      expect(ids()).toEqual(['1', '2', '3'])
+      expect(folded()).toBe(false)
+    })
   })
 
   it('rejects duplicate Event Definitions and disposes an ordinary registration once', async () => {

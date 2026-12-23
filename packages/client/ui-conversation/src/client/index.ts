@@ -83,6 +83,7 @@ export type { ConversationLocationDataChange } from './conversation/location-ind
 export { ConversationViewRegistry } from './conversation/view-registry.ts'
 
 export type { ConversationKey } from './locales.ts'
+export type { RelayChainPresentation, RelayChainSegmentView } from './contract/chain.ts'
 export type {
   ComposerAttachment, ComposerAttachmentsOwnerProps, ComposerAttachmentsProps,
   ComposerFileAttachment, ComposerImageAttachment, DraftFileUpload, DraftFileUploads,

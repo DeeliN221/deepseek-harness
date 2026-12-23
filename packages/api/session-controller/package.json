@@ -34,6 +34,10 @@
       "types": "./lib/types/client/sessions/directories.d.ts",
       "default": "./lib/types/client/sessions/directories.js"
     },
+    "./client/relay-chain": {
+      "types": "./lib/types/client/sessions/relay-chain.d.ts",
+      "default": "./lib/types/client/sessions/relay-chain.js"
+    },
     "./typert": {
       "types": "./lib/typert.host.d.ts",
       "default": "./lib/typert.host.js"

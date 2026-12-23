@@ -70,8 +70,10 @@ export interface ConversationBinding {
    * assembled window, or let them back in; `snapshot.inheritedHistoryFolded` reports whether rows are withheld.
    * Changing the fold re-assembles the loaded window; pages loaded afterwards are not cut.
    * @param folded - whether inherited history stays out of the window.
+   * @param options - `hideMarker` also withholds the inherited marker row itself, so a
+   *   chain timeline shows only its own model-switch boundary.
    */
-  setInheritedHistoryFolded(folded: boolean): void
+  setInheritedHistoryFolded(folded: boolean, options?: { readonly hideMarker?: boolean }): void
 }
 
 class BoundConversation implements ConversationBinding {
@@ -89,6 +91,7 @@ class BoundConversation implements ConversationBinding {
   /** Whether the assembler holds the window at `revision`; a failed fold leaves nothing to extend incrementally. */
   private folded = false
   private foldInherited = false
+  private hideInheritedMarker = false
   /** Whether the last cut withheld rows; the Chat offers no older pages only then. */
   private inheritedHidden = false
   private disposeFeed: () => void = () => {}
@@ -157,9 +160,11 @@ class BoundConversation implements ConversationBinding {
     this.publishing(() => this.assembler.activateTarget(target))
   }
 
-  setInheritedHistoryFolded(folded: boolean): void {
-    if (folded === this.foldInherited) return
+  setInheritedHistoryFolded(folded: boolean, options?: { readonly hideMarker?: boolean }): void {
+    const hideMarker = folded && options?.hideMarker === true
+    if (folded === this.foldInherited && hideMarker === this.hideInheritedMarker) return
     this.foldInherited = folded
+    this.hideInheritedMarker = hideMarker
     if (this.following && this.folded) this.replace(this.feed.getSnapshot())
     if (this.snapshot.getSnapshot().inheritedHistoryFolded !== this.inheritedHidden) this.snapshot.set(this.currentSnapshot())
   }
@@ -240,7 +245,9 @@ class BoundConversation implements ConversationBinding {
     const marker = this.foldInherited
       ? window.entries.findLast(entry => entry.event.type === 'session/end-seed' && entry.event.data.inherited === true)?.event.seq
       : undefined
-    const entries = marker === undefined ? window.entries : window.entries.filter(entry => entry.event.seq >= marker)
+    const entries = marker === undefined ? window.entries
+      : window.entries.filter(entry => entry.event.seq >= marker)
+        .filter(entry => !this.hideInheritedMarker || entry.event.seq !== marker)
     this.inheritedHidden = entries.length < window.entries.length
     return { entries, hasMore: window.hasMore || this.inheritedHidden, revision: window.revision }
   }

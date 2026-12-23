@@ -20,6 +20,7 @@ import { turnProcessOpen } from '../stores.ts'
 import { turnProcessAlwaysOpen, turnProcessLockedOpen } from '../contract/turn-process.ts'
 import { markdownLabels } from '../markdown-labels.ts'
 import { TurnNavigator } from './TurnNavigator.tsx'
+import { ChainHistoryChatView } from './ChainHistoryChatView.tsx'
 import { ChatAside } from './ChatAside.tsx'
 import { mergeTurnRailItems, turnFileGroups } from './turn-rail-items.ts'
 import { useTextInteraction } from './text-interaction.ts'
@@ -71,12 +72,26 @@ const MOTION_TAIL_MS = 800
  * The chat view slot entry: pure component over the composed props; each
  * ordered business Node crosses the keyed renderer seat.
  */
-export function ChatView({
+export function ChatView(props: ChatViewSlotProps) {
+  return props.chainSegment?.role === 'history'
+    ? <ChainHistoryChatView {...props} />
+    : <PrimaryChatView {...props} />
+}
+
+/**
+ * The Chat view slot entry for the current/head Session: pure component over
+ * the composed props; each ordered business Node crosses the keyed renderer
+ * seat. A historical chain segment renders through {@link ChainHistoryChatView}.
+ * @param props - composed Chat view props.
+ * @returns the rendered Chat view.
+ */
+function PrimaryChatView({
   useSession, useChat, useConversation, useSessions, renderSlot, useStore,
   sessionId, onRevealRequest, openFile, openExternalLink, resolveFilePath, useContextMenu, useResource,
   loadOlder, historyPageId: readHistoryPageId, historyPageState: readHistoryPageState,
   historyPageConsumed, consumeOlder, loadThrough, loadImage, inspectCall, inspectRequest, chatScroll, forkAt,
   usePresentation, useProjection, useFilePathBase, useInteractionIds, dispatchInteraction, t, fileDrag,
+  chainSegment,
 }: ChatViewSlotProps) {
   const { getTriggerProps } = useContextMenu()
   const getMarkdownTriggerProps = useCallback((target: MarkdownMenuTarget) => getTriggerProps(() => {
@@ -211,7 +226,9 @@ export function ChatView({
   )
   // A folded Conversation withholds inherited history: the Chat requests no older pages and shows no history control.
   const inheritedFolded = useConversation(snapshot => snapshot.inheritedHistoryFolded === true)
-  const hasMore = useSession(s => s.hasMore) && !inheritedFolded
+  // A chain head pages the whole chain through the chain-level history control.
+  const chainMode = chainSegment !== undefined
+  const hasMore = useSession(s => s.hasMore) && !inheritedFolded && !chainMode
   const localHistory = historyWindow?.pending === true || renderBounds.start > 0
   const foldCompleted = usePresentation(policy => policy.foldCompletedTurns)
   const deferCompletedTurns = usePresentation(policy => policy.collapseTiming === 'next-input')
@@ -615,7 +632,7 @@ export function ChatView({
                 {t('chat.loadError', { message: openError.message, code: openError.code })}
               </div>
             )}
-            {!inheritedFolded && (hasMoreForUi || historyWasPartial) && (
+            {!chainMode && !inheritedFolded && (hasMoreForUi || historyWasPartial) && (
               <div className={css.older} data-chat-history={historyLoadStatus}>
                 <button type="button" disabled={!hasMoreForUi}
                   onClick={scroll.loadEarlier}>

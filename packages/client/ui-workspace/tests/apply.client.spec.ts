@@ -661,6 +661,41 @@ describe('ui-workspace apply', () => {
     expect(unarchiveSession.mock.calls).toEqual([['root'], ['acp'], ['native']])
   })
 
+  it('renames every segment of a model-switch chain as one conversation', async () => {
+    const b = await bench()
+    b.setWorkspaces(workspaceState([workspace('alpha', ['root', 'acp', 'native'])]))
+    b.setSessions(sessionState([summary('root', 1), segment('acp', 2, 'root'), segment('native', 3, 'acp')]))
+    declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
+    await b.ctx.plugin({ inject: [...inject], apply }, syncedConfig({ recentViewLimit: 10 })).await()
+    const dialog = faceOf(entry(b.slots, 'shell.overlay', 'workspace.session-rename')) as SessionRenameDialogInjected
+
+    await dialog.renameSession(sid('acp'), 'Shared title')
+    expect(b.using.mock.calls.map(call => call[0])).toEqual([sid('root'), sid('acp'), sid('native')])
+    expect(b.renameSession.mock.calls).toEqual([['Shared title'], ['Shared title'], ['Shared title']])
+  })
+
+  it('marks a chain read across every segment and unread on its latest head', async () => {
+    const b = await bench()
+    b.setWorkspaces(workspaceState([workspace('alpha', ['root', 'acp', 'native'])]))
+    b.setSessions(sessionState([summary('root', 1), segment('acp', 2, 'root'), segment('native', 3, 'acp')]))
+    declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
+    await b.ctx.plugin({ inject: [...inject], apply }, syncedConfig({ recentViewLimit: 10 })).await()
+    const action = sessionMenuActions(b.ctx)
+
+    b.status.setUnread(sid('acp'), true)
+    action.toggleRead(sid('root'))
+    await Promise.resolve()
+    expect(b.status.mark.mock.calls).toEqual([
+      [sid('root'), false], [sid('acp'), false], [sid('native'), false],
+    ])
+
+    b.status.mark.mockClear()
+    b.status.table.set(new Map())
+    action.toggleRead(sid('root'))
+    await Promise.resolve()
+    expect(b.status.mark.mock.calls).toEqual([[sid('native'), true]])
+  })
+
   it('keeps a partially archived chain reversible when a later segment fails', async () => {
     const b = await bench()
     b.setWorkspaces(workspaceState([workspace('alpha', ['root', 'acp', 'native'])]))

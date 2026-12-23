@@ -77,6 +77,17 @@ function summary(id: string, overrides: Partial<SessionSummary> = {}): SessionSu
   }
 }
 
+function chainSegment(id: string, updatedAt: number, relayFrom: string): SessionSummary {
+  return summary(id, {
+    updatedAt,
+    projectionValues: {
+      sessionListMetadata: {
+        blank: false, lastPromptAt: null, relayFromSessionId: sid(relayFrom), relayAt: updatedAt,
+      },
+    },
+  })
+}
+
 function sessionState(
   summaries: readonly SessionSummary[] = [],
   phase: SessionListState['phase'] = 'ready',
@@ -442,6 +453,55 @@ describe('UiWorkspaceService', () => {
     expect(b.selectPanel).toHaveBeenCalledWith(null)
     expect(b.sessions.retain).toHaveBeenCalledWith(sid('target'), { source: 'mainView', facets: { conversation: true } })
     expect(b.sessions.refreshProjections).not.toHaveBeenCalled()
+  })
+
+  it('opens any model-switch segment at its chain head and asks the chain view to locate the segment', () => {
+    const b = bench({
+      workspaces: workspaceState([workspace('alpha', [sid('root'), sid('acp'), sid('native')])]),
+      sessions: sessionState([summary('root', { updatedAt: 1 }), chainSegment('acp', 2, 'root'), chainSegment('native', 3, 'acp')]),
+    })
+    const locate = vi.fn()
+    b.ctx.on('conversation/chain-locate', locate)
+    b.uiWorkspace.openSession(sid('root'))
+    expect(b.sessions.retain).toHaveBeenLastCalledWith(
+      sid('native'), { source: 'mainView', facets: { conversation: true } },
+    )
+    expect(locate).toHaveBeenCalledWith({ sessionId: sid('native'), segmentId: sid('root') })
+
+    locate.mockClear()
+    b.uiWorkspace.openSession(sid('native'))
+    expect(b.sessions.retain).toHaveBeenLastCalledWith(
+      sid('native'), { source: 'mainView', facets: { conversation: true } },
+    )
+    expect(locate).not.toHaveBeenCalled()
+  })
+
+  it('follows a chain head when relay metadata arrives after the old head opened', () => {
+    const storage = persistSelection({})
+    const b = bench({
+      workspaces: workspaceState([workspace('alpha', [sid('root'), sid('acp')])]),
+      sessions: sessionState([summary('root', { updatedAt: 1 })]),
+    })
+    b.uiWorkspace.openSession(sid('root'))
+    b.sessions.list.set(sessionState([summary('root', { updatedAt: 1 }), chainSegment('acp', 2, 'root')]))
+    expect(b.sessions.retain.mock.calls).toContainEqual([
+      sid('acp'), { source: 'mainView', facets: { conversation: true } },
+    ])
+    expect(JSON.parse(storage.get('dsh.sessions.current') ?? '{}')).toEqual({ sessionId: sid('acp') })
+  })
+
+  it('pins a chain root and forks its current head from any segment', async () => {
+    const b = bench({
+      workspaces: workspaceState([workspace('alpha', [sid('root'), sid('acp'), sid('native')])]),
+      sessions: sessionState([summary('root', { updatedAt: 1 }), chainSegment('acp', 2, 'root'), chainSegment('native', 3, 'acp')]),
+    })
+    await b.uiWorkspace.pinSession(sid('acp'))
+    expect(b.workspaces.pinCalls).toEqual([sid('root')])
+    await b.uiWorkspace.unpinSession(sid('native'))
+    expect(b.workspaces.unpinCalls).toEqual([sid('root')])
+
+    await b.uiWorkspace.forkSession(sid('root'))
+    expect(b.sessions.fork).toHaveBeenCalledWith(expect.objectContaining({ sessionId: sid('native'), increaseTitle: true }))
   })
 
   it('keeps a left Session as a recent view until navigation returns to it or disposes', async () => {

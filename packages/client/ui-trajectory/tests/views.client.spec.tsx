@@ -19,7 +19,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {
   ConversationBinding, ConversationSnapshot, ConversationViewSnapshotMap, ConvViewProps,
-  InputActions, InputState, RequestView, ViewTab,
+  InputActions, InputState, RelayChainPresentation, RequestView, ViewTab,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { EMPTY_CHAT_SNAPSHOT } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {
@@ -367,6 +367,11 @@ function mount(fixture: Awaited<ReturnType<typeof bench>>) {
     pruneAttachments: vi.fn(),
     submit: vi.fn(),
   }
+  const emptyChain: RelayChainPresentation = {
+    requestedId: SID, root: SID, head: SID, segments: [], active: false,
+    readOnly: false, title: '', historyLoading: false,
+  }
+  const useRelayChain: ConversationSessionProps['useRelayChain'] = selector => selector(emptyChain)
   const standardProps = {
     sessionId: SID,
     useSession,
@@ -374,6 +379,7 @@ function mount(fixture: Awaited<ReturnType<typeof bench>>) {
     useChat,
     useConversation,
     useConversationViews,
+    useRelayChain,
     useSessions,
     usePanelInfo, useResource,
     useSessionStatus,
@@ -444,8 +450,11 @@ function mount(fixture: Awaited<ReturnType<typeof bench>>) {
         renderSlot={renderSlot}
         bindDraftPersistence={() => () => {}}
         openView={conversation.actions.openView}
+        loadOlderChain={() => {}}
+        clearChainLocate={() => {}}
         useInspectCall={selector => selector(undefined)}
         useInspectRequest={selector => selector(undefined)}
+        t={tConversation}
       />
     </>,
   )

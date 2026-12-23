@@ -7,6 +7,7 @@ import {
   type SessionListState, type SessionSearchResultItem, type SessionSummary,
 } from '@deepseek-ai/dsh-api-session-controller/client'
 import { selectSessionDirectory } from '@deepseek-ai/dsh-api-session-controller/client/directories'
+import { relayChainIds as resolveRelayChainIds, relayModelLabel, resolveRelayChain, resolveWorkspaceRelayChain, type RelayChainOptions } from '@deepseek-ai/dsh-api-session-controller/client/relay-chain'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {
   SessionStatusSnapshot,
@@ -62,47 +63,37 @@ export function currentRowSessionId(list: SessionListState): SessionId | undefin
 /**
  * Resolve every Session one conversation row groups as a model-switch chain:
  * the Session, each predecessor it relays from, and each later segment of the
- * same chain.
+ * same linear chain.
  * @param list - sessions list snapshot whose metadata records the relay links.
  * @param sessionId - Session whose chain is required.
+ * @param options - archive, visibility, and scope facts.
  * @returns the chain root first, then later segments oldest first; a Session
- *   outside a chain is returned alone.
+ *   outside a linear chain is returned alone.
  */
-export function relayChainIds(list: SessionListState, sessionId: SessionId): SessionId[] {
-  // A link to a Session this snapshot does not hold cannot be archived or
-  // opened from the row, so it ends the chain instead of extending it.
-  const relayOf = (id: SessionId): SessionId | undefined => {
-    const parent = list.byId[id]?.projectionValues?.sessionListMetadata?.relayFromSessionId
-    return parent === undefined || list.byId[parent] === undefined ? undefined : parent
-  }
-  const children = new Map<SessionId, SessionId[]>()
-  for (const summary of Object.values(list.byId)) {
-    const parent = relayOf(summary.id)
-    if (parent === undefined || parent === summary.id) continue
-    const siblings = children.get(parent)
-    if (siblings === undefined) children.set(parent, [summary.id])
-    else siblings.push(summary.id)
-  }
-  // Walk to the chain root: a segment row stands for the conversation it belongs to.
-  let root = sessionId
-  const lineage = new Set<SessionId>([root])
-  for (let parent = relayOf(root); parent !== undefined && !lineage.has(parent); parent = relayOf(root)) {
-    root = parent
-    lineage.add(root)
-  }
-  // Breadth first: appending while iterating visits each later segment of the chain once.
-  const chain: SessionId[] = [root]
-  const seen = new Set<SessionId>(chain)
-  for (const id of chain) {
-    const later = [...(children.get(id) ?? [])]
-    later.sort((left, right) => (list.byId[left]?.updatedAt ?? 0) - (list.byId[right]?.updatedAt ?? 0))
-    for (const child of later) {
-      if (seen.has(child)) continue
-      seen.add(child)
-      chain.push(child)
-    }
-  }
-  return chain
+export function relayChainIds(
+  list: SessionListState,
+  sessionId: SessionId,
+  options?: RelayChainOptions,
+): SessionId[] {
+  return resolveRelayChainIds(list, sessionId, options)
+}
+
+/**
+ * Resolve one conversation's linear model-switch chain inside the Workspace
+ * browser's visibility and ownership partition.
+ * @param list - sessions list snapshot.
+ * @param workspaces - registered Workspaces with session membership.
+ * @param archivedSessionIds - registry-global archive set.
+ * @param sessionId - any member of the conversation.
+ * @returns the resolved chain; cross-workspace links and branched links fall back to one segment.
+ */
+export function workspaceRelayChain(
+  list: SessionListState,
+  workspaces: readonly WorkspaceView[],
+  archivedSessionIds: readonly SessionId[],
+  sessionId: SessionId,
+): ReturnType<typeof resolveRelayChain> {
+  return resolveWorkspaceRelayChain(list, workspaces, archivedSessionIds, sessionId)
 }
 
 /** One top-level session row in a group or the flat list. */
@@ -492,66 +483,66 @@ function sessionNode(
   }
 }
 
-/** Group explicit model-switch links within one visible Workspace section. */
+/** Group explicit linear model-switch links within one visible Workspace section. */
 function groupModelSwitches(
-  nodes: readonly SessionNode[], list: SessionListState, owners?: ReadonlyMap<SessionId, string>,
+  nodes: readonly SessionNode[],
+  list: SessionListState,
+  owners?: ReadonlyMap<SessionId, string>,
+  archived?: ReadonlySet<SessionId>,
 ): SessionNode[] {
-  const byId = new Map(nodes.map(node => [node.id, node]))
-  const metadata = (id: SessionId) => list.byId[id]?.projectionValues?.sessionListMetadata
-  const from = (id: SessionId): SessionId | undefined => {
-    const parent = metadata(id)?.relayFromSessionId
-    return parent !== undefined && byId.has(parent) && owners?.get(id) === owners?.get(parent) ? parent : undefined
+  const archivedSet = archived ?? new Set(nodes.filter(node => node.archived).map(node => node.id))
+  const options: RelayChainOptions = {
+    archived: archivedSet,
+    ...(owners === undefined ? {} : { scopeOf: (id: SessionId) => owners.get(id) ?? UNGROUPED_KEY }),
   }
-  const branches = new Map<SessionId, SessionNode[]>()
-  const roots: SessionNode[] = []
+  const chains = new Map<SessionId, ReturnType<typeof resolveRelayChain>>()
+  const rootOf = new Map<SessionId, SessionId>()
   for (const node of nodes) {
-    const parent = from(node.id)
-    if (parent === undefined || parent === node.id) roots.push(node)
-    else {
-      const siblings = branches.get(parent)
-      if (siblings === undefined) branches.set(parent, [node])
-      else siblings.push(node)
-    }
+    const chain = resolveRelayChain(list, node.id, options)
+    chains.set(node.id, chain)
+    rootOf.set(node.id, chain.members.length > 1 ? chain.root : node.id)
   }
-  if (branches.size === 0) return [...nodes]
-  const seen = new Set<SessionId>()
-  const order = (node: SessionNode) => metadata(node.id)?.relayAt ?? node.updatedAt
-  const grouped = roots.map((root) => {
-    const queue = [root]
-    const segments: SessionNode[] = []
-    let latest: SessionNode | undefined
-    let openable: SessionNode | undefined
-    for (const node of queue) {
-      if (seen.has(node.id)) continue
-      seen.add(node.id)
-      const selection = list.byId[node.id]?.projectionValues?.modelSelection
-      const model = selection?.next ?? selection?.lastUsed ?? undefined
-      const label = model === undefined ? undefined : `${model.displayName || model.model.split('/').at(-1)} · ${model.provider.startsWith('acp:') ? 'ACP' : 'API'}`
-      segments.push(label === undefined ? node : { ...node, relayModel: label })
-      const children = branches.get(node.id) ?? []
-      for (const child of children) queue.push(child)
-      if (children.length === 0 && (latest === undefined || order(node) >= order(latest))) latest = node
-      if (!node.archived && (openable === undefined || order(node) >= order(openable))) openable = node
+  const groups = new Map<SessionId, SessionNode[]>()
+  for (const node of nodes) {
+    const key = rootOf.get(node.id) ?? node.id
+    const members = groups.get(key)
+    if (members === undefined) groups.set(key, [node])
+    else members.push(node)
+  }
+  const result: SessionNode[] = []
+  for (const node of nodes) {
+    const key = rootOf.get(node.id) ?? node.id
+    const members = groups.get(key) ?? []
+    if (members[0] !== node) continue
+    if (members.length < 2) {
+      result.push(node)
+      continue
     }
-    if (segments.length < 2) return root
-    const currentId = (latest?.archived === false ? latest : openable ?? latest ?? root).id
-    const history = segments.slice(1).sort((a, b) => order(a) - order(b))
-    const pending = segments.find(segment => segment.pendingInteraction !== undefined)?.pendingInteraction
-    return {
-      ...root,
+    const chain = chains.get(node.id) ?? resolveRelayChain(list, node.id, options)
+    const order = new Map(chain.members.map((member, index) => [member.id, index]))
+    const ordered = [...members].sort((left, right) =>
+      (order.get(left.id) ?? 0) - (order.get(right.id) ?? 0))
+    const labelled = ordered.map((segment): SessionNode => {
+      const summary = list.byId[segment.id]
+      const label = summary === undefined ? undefined : relayModelLabel(summary)
+      return label === undefined ? segment : { ...segment, relayModel: label }
+    })
+    const base = labelled[0] ?? node
+    const pending = labelled.find(segment => segment.pendingInteraction !== undefined)?.pendingInteraction
+    result.push({
+      ...base,
       blank: false,
-      title: root.title || segments.find(segment => segment.title !== '')?.title || '',
-      updatedAt: segments.reduce((time, segment) => Math.max(time, segment.updatedAt), root.updatedAt),
-      running: segments.some(segment => segment.running),
-      completed: segments.some(segment => segment.completed),
-      failed: segments.some(segment => segment.failed),
-      archived: segments.every(segment => segment.archived),
+      title: [...labelled].reverse().find(segment => segment.title !== '')?.title ?? '',
+      updatedAt: labelled.reduce((time, segment) => Math.max(time, segment.updatedAt), base.updatedAt),
+      running: labelled.some(segment => segment.running),
+      completed: labelled.some(segment => segment.completed),
+      failed: labelled.some(segment => segment.failed),
+      archived: labelled.every(segment => segment.archived),
       ...(pending === undefined ? {} : { pendingInteraction: pending }),
-      relay: { currentId, segments: [segments[0] ?? root, ...history] },
-    }
-  })
-  // Malformed/cyclic links have no root. Preserve their access as individual rows.
-  return [...grouped, ...nodes.filter(node => !seen.has(node.id))]
+      relay: { currentId: chain.head, segments: labelled },
+    })
+  }
+  return result
 }
 
 /**
@@ -594,6 +585,12 @@ export function deriveGroups(
         || folderContains(workspace.path, currentWorkspace.path)) requiredGroups.add(workspace.workspaceId)
     }
   }
+  const owners = new Map<SessionId, string>()
+  for (const workspace of workspaces) {
+    for (const id of workspace.sessionIds) {
+      if (!owners.has(id)) owners.set(id, workspace.workspaceId)
+    }
+  }
   for (const g of groupByWorkspace(list, workspaces, archived, rowState.archivedFilter, view.ungroupedOrder, requiredGroups)) {
     if (g.workspaceId !== undefined && hidden.has(g.key) && !requiredGroups.has(g.key)) continue
     const members = hidden.has(g.key)
@@ -611,7 +608,7 @@ export function deriveGroups(
       containsCurrent: g.key === currentGroup,
       sessions: expanded
         ? groupModelSwitches(sectionMembers(members, pinned, archived)
-          .map(session => sessionNode(session, list, statuses, pinned, archived)), list)
+          .map(session => sessionNode(session, list, statuses, pinned, archived)), list, owners, archived)
         : [],
     })
   }
@@ -684,7 +681,7 @@ export function deriveFlat(
     return sessionVisible(session, current, archived, rowState.archivedFilter) ? [session] : []
   })
   return groupModelSwitches(sectionMembers(members, pinned, archived)
-    .map(session => sessionNode(session, list, statuses, pinned, archived)), list, owners)
+    .map(session => sessionNode(session, list, statuses, pinned, archived)), list, owners, archived)
 }
 
 /** Display label of each Session's Workspace: its first Workspace's title, else its cwd label. */

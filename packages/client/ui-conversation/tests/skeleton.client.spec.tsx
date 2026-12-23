@@ -37,6 +37,7 @@ import type {
   ConversationViewsProps, HeroFrameOwnerProps,
 } from '../src/client/contract/slots.ts'
 import type { ViewTab } from '../src/client/contract/views.ts'
+import type { RelayChainPresentation } from '../src/client/contract/chain.ts'
 import { createComposerFileIntake } from '../src/client/input/file-intake.ts'
 
 // Every session-scope fixture carries the resource hook the resources plugin merges into GlobalStandardProps.
@@ -99,6 +100,7 @@ afterEach(() => {
 beforeEach(() => {
   localStorage.clear()
   vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+  Element.prototype.scrollIntoView = vi.fn()
 })
 
 const t: ConversationContentProps['t'] = makeTranslate(zh, commonZh)
@@ -106,6 +108,9 @@ const t: ConversationContentProps['t'] = makeTranslate(zh, commonZh)
 const sid = (id: string) => id as SessionId
 const wid = (id: string) => id as WorkspaceId
 const SID = sid('s1')
+const EMPTY_CHAIN: RelayChainPresentation = {
+  requestedId: SID, root: SID, head: SID, segments: [], active: false, readOnly: false, title: '', historyLoading: false,
+}
 
 type SessionSlotProps = ConversationSessionSlotProps
 
@@ -148,8 +153,18 @@ function mount(
     composerBlock?: { reason: string }
     /** Mutable view ledger used by registration-order regressions. */
     viewTabs?: ViewTab[]
+    /** Model-switch chain presentation returned by the injected chain hook. */
+    chain?: RelayChainPresentation
+    /** Unified Session status table read by chain activity notices. */
+    statuses?: SessionStatusSnapshot
   } = {},
 ) {
+  const relayChainSnapshot = options.chain ?? EMPTY_CHAIN
+  const useRelayChain: SessionSlotProps['useRelayChain'] = selector => selector(relayChainSnapshot)
+  const loadOlderChain = vi.fn()
+  const clearChainLocate = vi.fn()
+  const viewOwners: { owner: unknown; only?: string }[] = []
+  const providerSessions: SessionId[] = []
   const sessionId = 'sessionId' in options ? options.sessionId : SID
   const root = sid('root')
   const parent = sid('parent')
@@ -181,7 +196,7 @@ function mount(
   const conversation = createSnapshotStore<ConversationSnapshot>(EMPTY_CONVERSATION_SNAPSHOT)
   const useConversation = bindSnapshotSelector(conversation)
   const useSessionStatus = bindSnapshotSelector(
-    createSnapshotStore<SessionStatusSnapshot>(new Map()),
+    createSnapshotStore<SessionStatusSnapshot>(options.statuses ?? new Map()),
   )
   const store = createConversationStore().create()
   store.actions.setDraft('ordinary draft')
@@ -217,6 +232,10 @@ function mount(
     if (key === 'conversation.session.header.lineage') {
       lineageOwners.push(owner as ConversationHeaderLineageOwnerProps)
       return opts?.fallback ?? null
+    }
+    if (key === 'conversation.view') {
+      viewOwners.push({ owner, ...(opts?.only === undefined ? {} : { only: opts.only }) })
+      return <div data-testid={`view-${opts?.only ?? key}`} />
     }
     if (key === 'conversation.header') {
       return <ConversationHeader {...runtimeProps} renderSlot={renderSlot as never} />
@@ -257,7 +276,10 @@ function mount(
       return (
         <ConversationSession
           sessionId={SID}
-          SessionProvider={({ children }) => children}
+          SessionProvider={({ session, children }) => {
+            if (session !== undefined) providerSessions.push(session.sessionId)
+            return <>{children}</>
+          }}
           useSession={useSession}
           useConversation={useConversation}
           useConversationViews={useConversationViews}
@@ -278,8 +300,12 @@ function mount(
           useStore={bindSnapshotSelector(store)}
           actions={store.actions}
           renderSlot={renderSlot as never}
+          useRelayChain={useRelayChain}
+          loadOlderChain={loadOlderChain}
+          clearChainLocate={clearChainLocate}
           bindDraftPersistence={write => wiring.bindDraftPersistence(write)}
           openView={(view, focus) => { store.actions.openView(view, focus) }}
+          t={t}
         />
       )
     }
@@ -407,7 +433,7 @@ function mount(
   const view = render(<ConversationMainPanel {...props} />)
   return {
     view, store, wiring, sink, retargetWorkspace, moveDraft, session, conversation, slotCalls, headerFactory, lineageOwners, seatOwners,
-    open,
+    open, viewOwners, providerSessions, loadOlderChain, clearChainLocate,
     pickerOwner: () => pickerOwner,
     frameOwner: () => frameOwners.at(-1),
     rerender: () => { view.rerender(<ConversationMainPanel {...props} />) },
@@ -986,5 +1012,95 @@ describe('ConversationRoot resident composer', () => {
   it('hero phase renders no width handles (no transcript to size)', () => {
     const b = mount(sessionSnapshotOf({ blank: true }))
     expect(b.view.container.querySelector('[data-width-handle]')).toBeNull()
+  })
+})
+
+describe('model-switch chain timeline', () => {
+  const chainView = (overrides: Partial<RelayChainPresentation> = {}): RelayChainPresentation => ({
+    requestedId: SID,
+    root: sid('root'),
+    head: SID,
+    active: true,
+    readOnly: false,
+    title: 'Switched conversation',
+    historyLoading: false,
+    segments: [
+      {
+        id: sid('root'), title: 'Root', modelLabel: 'GPT Sol · API', archived: false, blank: false,
+        isHead: false, isRoot: true, inheritedPrefix: false,
+      },
+      {
+        id: sid('acp'), title: 'ACP', modelLabel: 'Neon · ACP', archived: false, blank: false,
+        isHead: false, isRoot: false, inheritedPrefix: true,
+      },
+      {
+        id: SID, title: 'Head', modelLabel: 'Sol · API', archived: false, blank: false,
+        isHead: true, isRoot: false, inheritedPrefix: true,
+      },
+    ],
+    ...overrides,
+  })
+
+  it('renders chain segments in order with one boundary between neighbours and no history view for the head', () => {
+    const b = mount(sessionSnapshotOf(), undefined, undefined, { chain: chainView() })
+    const segments = Array.from(b.view.container.querySelectorAll('[data-chain-segment]'))
+    expect(segments.map(segment => segment.getAttribute('data-chain-segment'))).toEqual(['root', 'acp', 's1'])
+    expect(segments.map(segment => segment.getAttribute('data-chain-role'))).toEqual(['history', 'history', 'head'])
+    const boundaries = Array.from(b.view.container.querySelectorAll('[data-chain-boundary]'))
+    expect(boundaries.map(boundary => boundary.textContent)).toEqual([
+      '切换到 Neon · ACP',
+      '切换到 Sol · API',
+    ])
+    const committed = b.viewOwners.slice(-3)
+    expect(committed.map(entry => (entry.owner as { chainSegment?: { role: string; inherited: boolean } }).chainSegment?.role))
+      .toEqual(['history', 'history', 'head'])
+    expect(committed[0]?.only).toBe('chat')
+    expect(committed[1]?.only).toBe('chat')
+    expect(committed[0]?.owner).toMatchObject({
+      chainSegment: { role: 'history', inherited: false },
+    })
+    expect(committed[1]?.owner).toMatchObject({
+      chainSegment: { role: 'history', inherited: true },
+    })
+    expect(committed[2]?.owner).toMatchObject({
+      chainSegment: { role: 'head', inherited: true },
+    })
+    expect(b.view.container.querySelectorAll('[data-composer-input]')).toHaveLength(1)
+  })
+
+  it('shows chain-level older paging, read-only, and older-segment activity notices', () => {
+    const statuses: SessionStatusSnapshot = new Map([
+      [sid('root'), { running: true, pendingInteraction: undefined, completionUnread: false, completionFailed: false }],
+      [sid('acp'), {
+        running: false,
+        pendingInteraction: { key: 'approval:1', kind: 'approval', sessionId: sid('acp') } as never,
+        completionUnread: false, completionFailed: false,
+      }],
+    ])
+    const b = mount(sessionSnapshotOf(), undefined, undefined, {
+      chain: chainView({ olderSegmentId: sid('root'), historyLoading: true, readOnly: true }),
+      statuses,
+    })
+    const notice = b.view.container.querySelector('[data-chain-notice="older-active"]')
+    expect(notice?.textContent).toBe('较早的段落仍在运行或等待审批；输入只会发送到最新段落')
+    expect(b.view.container.querySelector('[data-chain-notice="read-only"]')?.textContent)
+      .toBe('此对话已归档，仅供查看')
+    const history = b.view.container.querySelector('[data-chain-history]')
+    expect(history?.getAttribute('data-chain-history')).toBe('loading')
+    const button = history?.querySelector('button') as HTMLButtonElement
+    expect(button.textContent).toBe('正在加载')
+    expect(button.disabled).toBe(true)
+    b.rerender()
+  })
+
+  it('loads older chain history from the chain control and clears a locate request', () => {
+    const b = mount(sessionSnapshotOf(), undefined, undefined, {
+      chain: chainView({ olderSegmentId: sid('root'), locateSegmentId: sid('acp') }),
+    })
+    expect(b.clearChainLocate).toHaveBeenCalled()
+    const button = b.view.container.querySelector('[data-chain-history] button') as HTMLButtonElement
+    expect(button.textContent).toBe('加载更早')
+    fireEvent.click(button)
+    expect(b.loadOlderChain).toHaveBeenCalledOnce()
   })
 })

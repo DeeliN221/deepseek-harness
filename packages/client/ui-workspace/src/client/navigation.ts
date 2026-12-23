@@ -26,6 +26,7 @@ import type { RowToast } from './contract/slots.ts'
 import { mergeSidebarPolicies, type SidebarPolicy } from './sidebar-visibility.ts'
 import { pinOrderAccounts, pinOrderSource } from './pin-order.ts'
 import { RecentSessionViews } from './recent-views.ts'
+import { workspaceRelayChain } from './tree.ts'
 import { createWorkspaceSearchHandler } from './search-handler.ts'
 import type { WorkspaceViewStoreActions } from './stores.ts'
 
@@ -362,6 +363,23 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     this.replaceMain(target, navigation, 'reveal')
   }
 
+  /** Resolve the chain head one plain Session target displays through. */
+  private chainHead(sessionId: SessionId): SessionId {
+    const workspaces = this.workspaces.list.getSnapshot()
+    return workspaceRelayChain(
+      this.sessions.list.getSnapshot(), workspaces.items, workspaces.archivedSessionIds, sessionId,
+    ).head
+  }
+
+  /** Resolve the pinned root one plain Session target belongs to. */
+  private chainRoot(sessionId: SessionId): SessionId {
+    const workspaces = this.workspaces.list.getSnapshot()
+    const chain = workspaceRelayChain(
+      this.sessions.list.getSnapshot(), workspaces.items, workspaces.archivedSessionIds, sessionId,
+    )
+    return chain.members.length > 0 ? chain.root : sessionId
+  }
+
   openWorkspace(
     workspaceId: WorkspaceId,
     beforeOpen?: (sessionId: SessionId) => void,
@@ -395,12 +413,13 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     onCreated?: (childId: SessionId) => void,
     options?: Pick<Parameters<ISessions['fork']>[0], 'allowMigration' | 'atSeq'>,
   ): Promise<SessionId> {
+    const sourceId = this.chainHead(sessionId)
     return this.sessions.fork({
-      sessionId,
+      sessionId: sourceId,
       increaseTitle: true,
       onCreated: (childId) => {
         onCreated?.(childId)
-        this.placeFork(childId, sessionId)
+        this.placeFork(childId, sourceId)
       },
       ...options?.allowMigration === undefined ? {} : { allowMigration: options.allowMigration },
       ...options?.atSeq === undefined ? {} : { atSeq: options.atSeq },
@@ -485,17 +504,18 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   }
 
   async pinSession(sessionId: SessionId): Promise<void> {
-    await this.workspaces.pinSession(sessionId)
+    const root = this.chainRoot(sessionId)
+    await this.workspaces.pinSession(root)
     const { items, pinnedSessionIds, archivedSessionIds } = this.workspaces.list.getSnapshot()
     this.view.pinSessionOrder(
-      sessionId,
-      pinOrderAccounts(items, sessionId),
+      root,
+      pinOrderAccounts(items, root),
       pinOrderSource(items, this.sessions.list.getSnapshot(), { pinnedSessionIds, archivedSessionIds }),
     )
   }
 
   async unpinSession(sessionId: SessionId): Promise<void> {
-    await this.workspaces.unpinSession(sessionId)
+    await this.workspaces.unpinSession(this.chainRoot(sessionId))
   }
 
   async pickDirectory(): Promise<string | null> {
@@ -561,8 +581,41 @@ class UiWorkspaceService extends Service implements UiWorkspace {
 
   private watchNavigation(): () => void {
     let initial: 'waiting' | 'connecting' | 'done' = 'waiting'
+    const reconcileState = { running: false, pending: false }
+    const takePendingReconcile = (): boolean => {
+      const pending = reconcileState.pending
+      reconcileState.pending = false
+      return pending
+    }
     const reconcile = (): void => {
+      if (reconcileState.running) {
+        reconcileState.pending = true
+        return
+      }
+      reconcileState.running = true
+      try {
+        do {
+          reconcileState.pending = false
+          reconcileOnce()
+        } while (takePendingReconcile())
+      } finally {
+        reconcileState.running = false
+      }
+    }
+    const reconcileOnce = (): void => {
       if (this.lifetime.signal.aborted) return
+      const currentSession = this.mainReference?.sessionId
+      if (currentSession !== undefined) {
+        const workspaces = this.workspaces.list.getSnapshot()
+        const sessions = this.sessions.list.getSnapshot()
+        const chain = workspaceRelayChain(
+          sessions, workspaces.items, workspaces.archivedSessionIds, currentSession,
+        )
+        if (chain.members.length > 1 && chain.head !== currentSession) {
+          this.replaceMain(chain.head, this.lifetime.signal, 'preserve')
+          return
+        }
+      }
       if (this.clearArchivedCurrent()) return
       const workspace = this.workspaces.list.getSnapshot()
       const sessions = this.sessions.list.getSnapshot()
@@ -762,7 +815,10 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     beforeOpen?: (sessionId: SessionId) => void,
   ): void {
     signal.throwIfAborted()
-    const reference = this.sessions.retain(target, { source: 'mainView', facets: { conversation: true } })
+    const locateSegmentId = typeof target === 'string' ? target : undefined
+    const head = typeof target === 'string' ? this.chainHead(target) : undefined
+    const resolvedTarget: SessionTarget = head === undefined || head === target ? target : head
+    const reference = this.sessions.retain(resolvedTarget, { source: 'mainView', facets: { conversation: true } })
     try {
       signal.throwIfAborted()
       beforeOpen?.(reference.sessionId)
@@ -790,6 +846,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       this.discardBlank(previous.sessionId)
     }
     if (panel === 'reveal') this.ctx.layout.selectPanel(null)
+    if (locateSegmentId !== undefined && locateSegmentId !== reference.sessionId) {
+      this.ctx.emit('conversation/chain-locate', { sessionId: reference.sessionId, segmentId: locateSegmentId })
+    }
   }
 
 }

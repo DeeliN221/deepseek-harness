@@ -14,9 +14,11 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
+import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { ShortcutCommandId, ShortcutFixedCommand } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { UiConversation } from './conversation/assembly.ts'
+import { RelayChainController } from './conversation/relay-chain.ts'
 import { setSendGestureSource } from './input/send-gesture.ts'
 import { UserText, PlainUserText, SessionReference } from './user-text/UserText.tsx'
 import { sessionReferenceRule } from './user-text/session-reference-rule.ts'
@@ -336,6 +338,13 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
 
   const inputHub = new InputHub(ctx, t)
   const composerBlocks = new ComposerBlockRegistry()
+  const relayChain = new RelayChainController(
+    ctx, sessions, uiConversation, composerBlocks, () => t('chain.readOnly'),
+  )
+  ctx.effect(() => () => { relayChain.dispose() }, 'ui-conversation: relay chain')
+  ctx.inject(['workspaces'], (scope) => {
+    scope.effect(() => relayChain.attachWorkspaces(scope.workspaces), 'ui-conversation: relay chain workspaces')
+  })
 
   ctx.inject(['commandUi'], (scope) => {
     const commands = scope.get('commandUi') as FileCommandRegistry
@@ -433,6 +442,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
 
   const registerConversationSession = () => slots.register({
     name: 'conversation.session',
+    locale: NS,
     children: {
       'conversation.view': { kind: 'list', scope: 'session' },
     },
@@ -463,6 +473,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
       return {
         hooks: {
           conversationViews,
+          relayChain: relayChain.sourceFor(sessionId),
           inspectCall: {
             getSnapshot: () => inspectionTarget('tool-call') === undefined ? undefined : inspectCall,
             subscribe: subscribeInspection,
@@ -474,6 +485,8 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
         },
         bindDraftPersistence: write => inputHub.shell(sessionId).bindDraftPersistence(write),
         openView,
+        loadOlderChain: () => { void relayChain.loadOlder(sessionId) },
+        clearChainLocate: () => { relayChain.clearLocate(sessionId) },
       }
     },
   }, ConversationSession)
@@ -633,6 +646,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     input: inputHub,
     blocks: composerBlocks,
     maxConcurrentFileUploads: fileUploadLimit,
+    loadOlder: id => relayChain.loadOlder(id),
   })
   ctx.plugin(todoDockEntry)
   ctx.plugin(queueDockEntry)

@@ -800,3 +800,80 @@
 .embeddedBody[data-content-phase='settling'] :where(:scope, *) .composerSeat {
   visibility: hidden;
 }
+
+/* Model-switch chain timeline: one shared header and composer around
+   segmented transcripts. Boundaries separate adjacent segments without adding
+   a second title bar or input area. */
+.chainNotice {
+  margin: 12px auto 0;
+  max-width: var(--dsh-chat-content-width);
+  width: calc(100% - 32px);
+  padding: 8px 12px;
+  box-sizing: border-box;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.chainOlder {
+  display: flex;
+  justify-content: center;
+  max-width: var(--dsh-chat-content-width);
+  width: 100%;
+  margin: 12px auto 0;
+}
+
+.chainOlder button {
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 20px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.chainOlder button:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.chainOlder button:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.chainSegment {
+  min-width: 0;
+}
+
+.chainBoundary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: var(--dsh-chat-content-width);
+  margin: 24px auto 8px;
+  padding: 0 16px;
+  box-sizing: border-box;
+  color: var(--dsw-alias-label-caption);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.chainBoundaryLine {
+  flex: 1 1 auto;
+  height: 0.5px;
+  background: var(--dsw-alias-border-l2);
+}
+
+.chainBoundaryCaption {
+  flex: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 70%;
+}
