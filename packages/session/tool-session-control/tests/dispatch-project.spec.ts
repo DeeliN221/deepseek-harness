@@ -100,6 +100,30 @@ async function messages(agent: Agent) {
 }
 
 describe('dispatch_project', () => {
+  it('registers project_task_report for dispatched sessions and rejects other callers', async () => {
+    const { ctx, parent, call } = await setup()
+    expect(ctx.tools.get('project_task_report')).toBeDefined()
+    ctx.permissionPresets.set(parent.session, 'danger-full-access')
+    parent.model.select({ provider: 'fixture', model: 'chosen', fast: true })
+    expect(await call()).toMatchObject({ isError: false })
+    const child = ctx.agents.get(childId)!
+    const report = (input: Record<string, unknown>, agent: Agent) => executeToolFixture(ctx, {
+      name: 'project_task_report', callId: ToolCallId('report'), arguments: input, agent, signal: new AbortController().signal,
+    })
+    expect(await report({ state: 'ready', summary: '完成' }, child)).toMatchObject({
+      isError: false,
+      value: { reported: true, state: 'ready' },
+    })
+    expect(await report({ state: 'ready', summary: '完成', question: '需要决定' }, child)).toMatchObject({
+      isError: true,
+      error: { info: { name: 'ToolArgsError', code: 'INVALID_ARGS' } },
+    })
+    expect(await report({ state: 'progress', summary: '进展' }, parent)).toMatchObject({
+      isError: true,
+      error: { info: { name: 'ToolContextUnavailableError', code: 'TOOL_CONTEXT_UNAVAILABLE' } },
+    })
+  })
+
   it('accepts a titled project before its reply and reports that reply to the real sender', async () => {
     const { ctx, parent, replies, call, create, rename, fiber } = await setup()
     expect(ctx.tools.get('session_send_message')).toBeUndefined()
@@ -122,7 +146,10 @@ describe('dispatch_project', () => {
     await child.whenIdle()
     await parent.whenIdle()
     const [input] = await messages(child)
-    expect(input).toMatchObject({ source: { senderSessionId: parentId, form: 'relay' }, content: [expect.anything(), { text: args.prompt }] })
+    expect(input).toMatchObject({
+      source: { senderSessionId: parentId, form: 'relay' },
+      content: [expect.anything(), { text: args.prompt }, { text: expect.stringContaining('project_task_report') }],
+    })
     expect(result).toMatchObject({ value: { messageId: input!.id } })
     const reports = await messages(parent)
     expect(reports).toMatchObject([{ source: { senderSessionId: childId } }])

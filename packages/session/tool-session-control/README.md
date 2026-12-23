@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-A Web Agent can send a message to an existing Session or start a separate project Session. Both tools return an inbox receipt so the caller can keep working. Project dispatch also keeps a durable task ledger, reports each finished turn to the caller, recovers unfinished tasks after a Host restart, and notices lost tasks. The Web bundle disables the plugin by default.
+A Web Agent can send a message to an existing Session or start a separate project Session. Both tools return an inbox receipt so the caller can keep working. Project dispatch also keeps a durable task ledger, reports each finished turn to the caller, accepts structured worker reports and questions, recovers unfinished tasks after a Host restart, and notices lost tasks. The Web bundle disables the plugin by default.
 
 ## Table of Contents
 
@@ -58,6 +58,8 @@ The receipt contains `status: "accepted"`, `parentSessionId`, `sessionId`, `cwd`
 
 After acceptance, the caller receives one relay message for every finished turn of the task Session, not only the first. A Host stop that disposes the task turn keeps the record running so the next start can recover it. On start, each running record is resolved: a running Agent stays running, an idle task is marked resumable, and a missing or unresumable Session is marked interrupted; the caller gets one notice for each resumable or interrupted task and no interrupted turn is replayed. The watchdog marks a running record lost and notifies the caller once when its live Agent is gone. The `projectTasks` Remote namespace streams the complete ledger with `watch` and accepts `dismissAttention` for the named task Sessions; the Session panel reads it and reuses the Session prompt Remote to steer running tasks.
 
+A dispatched Session can call `project_task_report` with state `progress`, `waiting`, `ready`, `blocked`, `failed`, or `dropped`, a summary, and an optional question. Routine `progress` reports stay internal; a new question or a non-progress result is relayed to the calling Session, and `ready`, `blocked`, and `failed` raise the task's attention. A question stays open across later reports until a non-empty replacement, an empty question string, or a `ready` report clears it. A turn that ends after a `progress` report without a final report becomes `waiting`.
+
 ### Message an existing Session
 
 Call `session_send_message({ session_id: "target-id", message: "Please review the result." })` to obtain `{ "message_id": "accepted-message-id" }`. The receipt confirms that the target inbox accepted the message as steering input; it does not mean that the recipient ran or replied. The tool resolves the target with `ctx.sessionController.resolveAgent()`: a live Agent is reused, concurrent callers share one cold restoration, and the Session controller keeps a restored Agent resident like a Session opened in the GUI.
@@ -89,7 +91,8 @@ The tool takes the sender from the runtime's calling Agent, so the model cannot 
 |---|---|
 | [`src/index.ts`](src/index.ts) | Configuration and delivery to existing Sessions |
 | [`src/dispatch-project.ts`](src/dispatch-project.ts) | Project checks, Session creation and permissions |
-| [`src/task-ledger.ts`](src/task-ledger.ts) | Task records, turn reports, startup recovery, the lost-task watchdog, and the `projectTasks` Remote namespace |
+| [`src/report-project-task.ts`](src/report-project-task.ts) | Worker-facing structured progress, result, blocker and question reports |
+| [`src/task-ledger.ts`](src/task-ledger.ts) | Task records, turn reports, structured reports and questions, startup recovery, the lost-task watchdog, and the `projectTasks` Remote namespace |
 | [`src/domain.ts`](src/domain.ts) | The durable `project_tasks` storage domain |
 | [`src/types.ts`](src/types.ts) | Browser-safe ledger view and request types |
 
@@ -114,7 +117,7 @@ The tool takes the sender from the runtime's calling Agent, so the model cannot 
 
 #### What the model sees
 
-The [tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-tool-session-control) lists both schemas. Neither tool accepts a sender ID or permission overrides. Both descriptions require an explicit user request. `session_send_message` returns `{"message_id":"..."}`. `dispatch_project` also identifies the project and its Session. A receipt only confirms inbox acceptance. Each later task turn end, startup recovery notice, and lost-task notice arrives as a further caller message.
+The [tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-tool-session-control) lists the tool schemas. None accepts a sender ID or permission overrides; the message tools require an explicit user request. `session_send_message` returns `{"message_id":"..."}`. `dispatch_project` also identifies the project and its Session. `project_task_report` returns `{"reported":true,"state":"..."}` and is accepted only from a dispatched task Session. A receipt only confirms inbox acceptance or a recorded report. Each later task turn end, structured attention or result report, startup recovery notice, and lost-task notice arrives as a further caller message.
 
 #### Token effect
 
@@ -145,7 +148,7 @@ Append-only in the recipient; the message joins at its next input boundary witho
 - **Recovery notices need a reachable caller** — when the calling Session is archived or cannot be resolved, the task still records the new state, but the caller receives no notice and no retry is scheduled.
 - **An interrupted turn is not replayed** — startup recovery marks a task resumable and leaves its partial turn closed; the caller or the Session panel decides whether to continue it.
 
-- **One live report** — The current Host only reports the initial dispatched turn. Archiving either Session, disposing either Agent or restarting the Host can prevent delivery. The Host does not replay missed reports. Check the project Session for its full history.
+- **Relays are not durable delivery** — structured reports and questions are recorded in the ledger first, but a relay to an archived or unreachable caller is not retried. Check the project Session for its full history.
 - **Web compositions only** — only the dsh-web-app bundle declares the row; the `headless`, `sdk`, `sdk-minimal`, and `acp` profiles mount no Session controller and offer no `session_send_message`.
 - **Subagent targets are unavailable** — a subagent can send to an ordinary Session, but that Session cannot reply to it with this tool. The separate `send_message` tool can address only members of the caller's own subagent tree.
 - **Automatic reply loops** — automatic replies can repeatedly wake two Sessions and consume tokens. The explicit-user-request instruction relies on the model; the runtime applies no message-rate or hop limit.

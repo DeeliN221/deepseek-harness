@@ -174,6 +174,62 @@ describe('ProjectTaskLedger', () => {
     })
   })
 
+  it('records structured worker reports, questions and explicit results without duplicate turn-end relays', async () => {
+    const { ctx, ledger, parent } = await bench()
+    await ledger.registerTask(childId, initial())
+    const child = await createLiveSession(ctx, { id: childId })
+    child.append('turn/start', { turn: 1 })
+    let view = await ledger.reportWorkerTask(childId, { state: 'progress', summary: '正在检查导出' })
+    expect(view).toMatchObject({
+      status: 'running', workerReport: { state: 'progress', summary: '正在检查导出', turn: 1 }, attentionDismissed: false,
+    })
+    expect(parent.followup).not.toHaveBeenCalled()
+    view = await ledger.reportWorkerTask(childId, {
+      state: 'progress', summary: '需要确认环境', question: '用哪个环境验证？',
+    })
+    expect(view).toMatchObject({
+      status: 'running', question: { text: '用哪个环境验证？' }, attentionDismissed: false,
+    })
+    expect(parent.followup).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(parent.followup.mock.calls[0]?.[0]?.content)).toContain('用哪个环境验证？')
+    view = await ledger.reportWorkerTask(childId, { state: 'progress', summary: '继续检查' })
+    expect(view).toMatchObject({ status: 'running', question: { text: '用哪个环境验证？' } })
+    expect(parent.followup).toHaveBeenCalledTimes(1)
+    view = await ledger.reportWorkerTask(childId, { state: 'ready', summary: '已完成并验证' })
+    expect(view).toMatchObject({
+      status: 'ready', attentionDismissed: false, lastReport: { turn: 1, reason: 'ready' },
+    })
+    expect(view?.question).toBeUndefined()
+    expect(view?.workerReport).toMatchObject({ state: 'ready', summary: '已完成并验证', turn: 1 })
+    expect(parent.followup).toHaveBeenCalledTimes(2)
+    expect(JSON.stringify(parent.followup.mock.calls[1]?.[0]?.content)).toContain('reported ready')
+    child.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    view = await currentView(ledger).then(current => current.tasks[0])
+    expect(view?.status).toBe('ready')
+    expect(parent.followup).toHaveBeenCalledTimes(2)
+    expect(await ledger.reportWorkerTask(brandString<SessionId>('unknown'), { state: 'progress', summary: 'x' })).toBeUndefined()
+  })
+
+  it('turns a progress report into waiting when its turn ends and keeps the question until cleared', async () => {
+    const { ctx, ledger, parent } = await bench()
+    await ledger.registerTask(childId, initial())
+    const child = await createLiveSession(ctx, { id: childId })
+    child.append('turn/start', { turn: 1 })
+    await ledger.reportWorkerTask(childId, { state: 'progress', summary: '阶段完成', question: '继续吗？' })
+    child.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    await waitForView(ledger, current => current.tasks[0]?.status === 'waiting')
+    expect((await currentView(ledger)).tasks[0]).toMatchObject({
+      status: 'waiting', question: { text: '继续吗？' }, lastReport: { turn: 1, reason: 'waiting' },
+    })
+    expect(parent.followup).toHaveBeenCalledTimes(2)
+    child.append('turn/start', { turn: 2 })
+    await ledger.reportWorkerTask(childId, { state: 'progress', summary: '继续中', question: '' })
+    const view = await currentView(ledger)
+    expect(view.tasks[0]?.question).toBeUndefined()
+    expect(view.tasks[0]?.status).toBe('running')
+  })
+
   it('truncates long replies, drops interrupted assistant text, and maps every turn-end reason', async () => {
     const { ctx, ledger, parent } = await bench()
     await ledger.registerTask(childId, initial())

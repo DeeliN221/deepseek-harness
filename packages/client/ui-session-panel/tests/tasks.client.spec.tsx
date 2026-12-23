@@ -127,7 +127,8 @@ it('shows durable ledger statuses and report detail ahead of live session state'
   update({ ...idle, running: true, completionFailed: true })
   const row = (): string | null | undefined => container.querySelector('[data-task-session-id="child"] button[data-row-part="body"]')?.textContent
   const cases: Array<[ProjectTaskStatus, string]> = [
-    ['completed', '已完成'], ['blocked', '已阻塞'], ['failed', '失败'], ['canceled', '已取消'],
+    ['completed', '已完成'], ['dropped', '无需处理'], ['waiting', '等待触发'], ['ready', '等待审阅'],
+    ['blocked', '已阻塞'], ['failed', '失败'], ['canceled', '已取消'],
     ['resumable', '可继续'], ['interrupted', '已中断'], ['lost', '已丢失'], ['running', '运行中'],
   ]
   for (const [status, label] of cases) {
@@ -141,7 +142,8 @@ it('shows durable ledger statuses and report detail ahead of live session state'
   setLedger(record(child, { status: 'completed', steerCount: 3 }))
   expect(row()).toBe('Check exports已补指令 3 次已完成')
   const reasons: Array<[string, string]> = [
-    ['error', '失败'], ['aborted', '已取消'], ['interrupted', '已中断'], ['max-tokens', '达到上限'], ['custom', 'custom'],
+    ['error', '失败'], ['failed', '失败'], ['aborted', '已取消'], ['interrupted', '已中断'], ['max-tokens', '达到上限'],
+    ['waiting', '等待触发'], ['ready', '待审阅'], ['dropped', '无需处理'], ['custom', 'custom'],
   ]
   for (const [reason, label] of reasons) {
     setLedger(record(child, { status: 'completed', lastReport: { messageId: 'm', turn: 1, reason } }))
@@ -204,6 +206,22 @@ it('excludes archived tasks from the attention summary', () => {
   expect(screen.getByText('1 项需处理')).toBeTruthy()
   act(() => { workspaces.set({ phase: 'ready', archivedSessionIds: [child] }) })
   expect(screen.queryByText('1 项需处理')).toBeNull()
+})
+
+it('shows an open worker question ahead of the status and includes it in attention', () => {
+  const { container, setLedger, steerTask } = mount(task)
+  setLedger(record(child, {
+    status: 'blocked',
+    question: { text: '用哪个环境验证？', at: 1 },
+  }))
+  expect(container.querySelector('[data-task-session-id="child"] button[data-row-part="body"]')?.textContent)
+    .toBe('Check exports用哪个环境验证？等待回答')
+  expect(screen.getByText('1 项需处理')).toBeTruthy()
+  expect(screen.getByRole('button', { name: '给 Check exports 发补指令' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '给 Check exports 发补指令' }))
+  fireEvent.change(screen.getByRole('textbox', { name: '给 Check exports 的补指令' }), { target: { value: '先在测试环境' } })
+  fireEvent.submit(screen.getByRole('textbox', { name: '给 Check exports 的补指令' }).closest('form') as HTMLFormElement)
+  expect(steerTask).toHaveBeenCalledWith(child, '先在测试环境')
 })
 
 it('opens an inline steering form for running tasks and sends through the task action', async () => {
@@ -274,12 +292,17 @@ it('keeps the draft and shows a failure when steering is refused, and closes on 
   expect(screen.getByRole('button', { name: '给 Check exports 发补指令' }).getAttribute('aria-expanded')).toBe('false')
 })
 
-it('offers steering only for available running tasks', () => {
+it('offers steering for available tasks that can be continued or answered', () => {
   const { setLedger, workspaces } = mount(task)
-  setLedger(record(child, { status: 'completed' }))
-  expect(screen.queryByRole('button', { name: '给 Check exports 发补指令' })).toBeNull()
+  for (const status of ['completed', 'dropped', 'canceled', 'interrupted', 'lost'] as const) {
+    setLedger(record(child, { status }))
+    expect(screen.queryByRole('button', { name: '给 Check exports 发补指令' })).toBeNull()
+  }
+  for (const status of ['running', 'waiting', 'ready', 'blocked', 'failed'] as const) {
+    setLedger(record(child, { status }))
+    expect(screen.getByRole('button', { name: '给 Check exports 发补指令' })).toBeTruthy()
+  }
   setLedger(record(child, { status: 'running' }))
-  expect(screen.getByRole('button', { name: '给 Check exports 发补指令' })).toBeTruthy()
   act(() => { workspaces.set({ phase: 'ready', archivedSessionIds: [child] }) })
   expect(screen.queryByRole('button', { name: '给 Check exports 发补指令' })).toBeNull()
 })

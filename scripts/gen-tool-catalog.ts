@@ -243,6 +243,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
     source: {
       dispatch_project: 'packages/session/tool-session-control/src/dispatch-project.ts',
       session_send_message: 'packages/session/tool-session-control/src/index.ts',
+      project_task_report: 'packages/session/tool-session-control/src/report-project-task.ts',
     },
     requires: [
       'ctx.tools', 'ctx.sessionController', 'ctx.workspaceRegistry', 'ctx.storageDomain and ctx.agents (dispatchProject)',

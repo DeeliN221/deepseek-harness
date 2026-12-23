@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-Web agent（智能体）可以向已有会话发消息，也可以启动独立的项目会话。两个工具都在消息入队后返回回执，调用方可继续工作。项目派发还会保存持久任务账本，把每个结束的轮次回报给调用方，在 Host 重启后恢复未完成任务，并发现已丢失的任务。Web 组合包默认禁用本插件。
+Web agent（智能体）可以向已有会话发消息，也可以启动独立的项目会话。两个工具都在消息入队后返回回执，调用方可继续工作。项目派发还会保存持久任务账本，把每个结束的轮次回报给调用方，支持结构化的任务报告与问题，在 Host 重启后恢复未完成任务，并发现已丢失的任务。Web 组合包默认禁用本插件。
 
 ## 目录
 
@@ -58,6 +58,8 @@ Web agent（智能体）可以向已有会话发消息，也可以启动独立�
 
 接收之后，任务会话每个结束的轮次都会向调用方回报一条消息，不只是首轮。Host 停止时因释放而被中止的任务轮次会保持运行记录，供下次启动恢复。启动时逐条解析运行中的记录：仍在运行的 Agent 保持运行，空闲任务标为可继续，会话不存在或无法恢复的标为已中断；调用方对可继续和已中断的任务各收到一次提示，被中断的半轮不会重放。看门狗发现运行中的记录对应的在线 Agent 已消失时，将其标为已丢失并提示调用方一次。`projectTasks` Remote 命名空间用 `watch` 流式返回完整账本，并接受按任务会话调用的 `dismissAttention`；会话面板读取该视图，并复用现有会话提问 Remote 给运行中的任务发补指令。
 
+被派发的任务会话可以调用 `project_task_report`，提交 `progress`、`waiting`、`ready`、`blocked`、`failed` 或 `dropped` 状态、摘要和可选问题。常规 `progress` 报告留在任务内部；新问题或非进展结果会转交给调用方，`ready`、`blocked`、`failed` 会提高任务待处理程度。问题会跨后续报告保持，直到被非空新问题、空字符串或 `ready` 报告清除。报了 `progress` 后没有最终报告就结束轮次的任务会变为 `waiting`。
+
 ### 向已有会话投递消息
 
 调用 `session_send_message({ session_id: "target-id", message: "Please review the result." })` 可获得 `{ "message_id": "accepted-message-id" }`。回执确认目标收件箱已将该消息作为 steer 输入接收，不表示接收方已经运行或回复。工具通过 `ctx.sessionController.resolveAgent()` 解析目标：复用在线 Agent，并发调用方共享同一次冷恢复，Session 控制器会像对待在 GUI 中打开的会话一样让恢复出的 Agent 保持驻留。
@@ -89,7 +91,8 @@ Web agent（智能体）可以向已有会话发消息，也可以启动独立�
 |---|---|
 | [`src/index.ts`](src/index.ts) | 配置与已有会话的消息投递 |
 | [`src/dispatch-project.ts`](src/dispatch-project.ts) | 项目核验、会话创建和权限继承 |
-| [`src/task-ledger.ts`](src/task-ledger.ts) | 任务记录、轮次回报、启动恢复、丢失任务看门狗与 `projectTasks` Remote 命名空间 |
+| [`src/report-project-task.ts`](src/report-project-task.ts) | 面向任务会话的结构化进展、结果、阻塞与问题报告 |
+| [`src/task-ledger.ts`](src/task-ledger.ts) | 任务记录、轮次回报、结构化报告与问题、启动恢复、丢失任务看门狗与 `projectTasks` Remote 命名空间 |
 | [`src/domain.ts`](src/domain.ts) | 持久 `project_tasks` 存储域 |
 | [`src/types.ts`](src/types.ts) | 浏览器可用的账本视图与请求类型 |
 
@@ -114,7 +117,7 @@ Web agent（智能体）可以向已有会话发消息，也可以启动独立�
 
 #### 模型看到什么
 
-[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-session-control)列出了两个工具的 schema。两者都不接受发送者身份或权限覆盖参数，工具描述都要求用户明确提出请求。`session_send_message` 返回 `{"message_id":"..."}`，`dispatch_project` 还会标明项目及其会话。回执只确认消息已入队。此后每个任务轮次结束、启动恢复提示和丢失任务提示都会作为新的调用方消息到达。
+[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-session-control)列出了工具 schema。它们都不接受发送者身份或权限覆盖参数，消息工具要求用户明确提出请求。`session_send_message` 返回 `{"message_id":"..."}`，`dispatch_project` 还会标明项目及其会话，`project_task_report` 返回 `{"reported":true,"state":"..."}` 且只接受被派发任务会话调用。回执只确认消息已入队或报告已记录。此后每个任务轮次结束、结构化待处理或结果报告、启动恢复提示和丢失任务提示都会作为新的调用方消息到达。
 
 #### Token 影响
 
@@ -145,7 +148,7 @@ Web agent（智能体）可以向已有会话发消息，也可以启动独立�
 - **恢复提示需要调用方可达** — 调用方会话已归档或无法解析时，任务仍记录新状态，但调用方收不到提示，也不会安排重试。
 - **被中断的轮次不会重放** — 启动恢复只把任务标为可继续，并让未完成的半轮保持关闭；是否继续由调用方或会话面板决定。
 
-- **只回报一次** — 仅当前宿主会回报本次派发的首轮结果。任一会话归档、任一 agent 释放或宿主重启都可能导致回报未送达。宿主不会补发，完整记录可在项目会话中查看。
+- **回报不是持久投递** — 结构化报告和问题先记录到账本，但调用方会话已归档或不可达时，转交不会重试。完整记录可在项目会话中查看。
 - **仅限 Web 组合** — 只有 dsh-web-app bundle 声明该行；`headless`、`sdk`、`sdk-minimal` 和 `acp` profile 不挂载 Session 控制器，也不提供 `session_send_message`。
 - **subagent 目标不可用** — subagent 可以向普通 Session 发消息，但该 Session 无法通过本工具回复它。独立的 `send_message` 工具只能访问调用方自身 subagent 树内的成员。
 - **自动回复循环** — 自动回复可能反复唤醒两个 Session 并消耗 token。仅在用户明确要求时使用的指令依赖模型遵循；运行时不限制消息发送速率或转发跳数。

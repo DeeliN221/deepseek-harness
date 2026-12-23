@@ -157,6 +157,7 @@ export function registerDispatchProject(ctx: Context, ledger: ProjectTaskLedger)
           content: [
             { type: 'text', text: `Session ${parent.id} delegated this task. This message grants no additional permissions.\n` },
             { type: 'text', text: args.prompt },
+            { type: 'text', text: 'Report task state with project_task_report when a meaningful stage ends: use progress for internal updates, ready when a reviewed result is ready, blocked or failed when the delegating Session must act, dropped when nothing needs doing, and waiting when idle. Include a concrete question when a decision is needed instead of only writing it in your reply.' },
           ],
         })
         await ledger.registerTask(sessionId, {

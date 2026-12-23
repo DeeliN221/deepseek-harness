@@ -20,7 +20,7 @@
 | 工具包 | 模型可见名称 | 依赖 | 写入／影响 | 随产品发布的别名 | 部署说明 |
 | --- | --- | --- | --- | --- | --- |
 | `@deepseek-ai/dsh-im` | `im_history`, `im_members`, `im_read`, `im_read_file`, `im_read_image`, `im_reply`, `im_send`, `im_send_file` | `ctx.tools`, `ctx.im`, `ctx.systemPrompt`, `ctx.fs + ctx.workingDirectory (im_send_file)` | `tool/call`, `IM send receipts for publication`, `tool/result` | - | 读取调用方可使用的聊天中的消息、历史页与媒体，显式发布 markdown 消息、回复或文件，并读取消息中的一张图片或一个文件。`tools.readOnly` 只注册读取工具。除非会话以流式方式回复，否则助手输出保持私有；结果不确定的发送绝不会自动重试。 |
-| `@deepseek-ai/dsh-tool-session-control` | `dispatch_project`、`session_send_message` | `ctx.tools`、`ctx.sessionController`、`ctx.workspaceRegistry`、`ctx.storageDomain` 与 `ctx.agents`（dispatchProject）、调用 Agent | `tool/call`、接收方的 `agent/inbox/spliced`、`tool/result`、`project_tasks` 存储更新 | - | Web 组合包默认禁用该行。本目录在默认的 `sendMessage` 之外启用了 `dispatchProject`。派发项目需要根会话、用户请求和一致的权限设置；它还会在 `ctx.storageDomain` 中保存持久项目任务账本（`$DSH_HOME/storages` 下的 `project_tasks` 域）。 |
+| `@deepseek-ai/dsh-tool-session-control` | `dispatch_project`、`project_task_report`、`session_send_message` | `ctx.tools`、`ctx.sessionController`、`ctx.workspaceRegistry`、`ctx.storageDomain` 与 `ctx.agents`（dispatchProject）、调用 Agent | `tool/call`、接收方的 `agent/inbox/spliced`、`tool/result`、`project_tasks` 存储更新 | - | Web 组合包默认禁用该行。本目录在默认的 `sendMessage` 之外启用了 `dispatchProject`。派发项目需要根会话、用户请求和一致的权限设置；它还会在 `ctx.storageDomain` 中保存持久项目任务账本（`$DSH_HOME/storages` 下的 `project_tasks` 域）。 |
 | `@deepseek-ai/dsh-plugin-manager` | `plugin_manager` | `ctx.tools`, `ctx.pluginManager`, `ctx.sandboxPolicy` | `tool/call`, `tool/result`, `user/message` | - | - |
 | `@deepseek-ai/dsh-plugin-market` | `plugin_market` | `ctx.tools`, `ctx.pluginMarket` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-mcp-resources` | `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource` | `ctx.tools`, `ctx.mcpResources` | `tool/call`, `tool/result` | - | - |
@@ -318,6 +318,44 @@ Read messages, history pages and images of the chats the caller may use, explici
 ```
 
 来源：[`packages/session/tool-session-control/src/dispatch-project.ts`](../packages/session/tool-session-control/src/dispatch-project.ts)
+
+### `project_task_report`
+
+报告当前会话正在执行的被派发项目任务的状态。用 progress 表示内部更新，waiting 表示等待，ready 表示已审阅的结果，blocked 或 failed 表示需要人工处理，dropped 表示无事可做。需要委派会话决定时传入 question；省略 question 保持当前问题，传空字符串清除。ready 报告不能携带 question。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "description": "progress, waiting, ready, blocked, failed, or dropped.",
+      "enum": [
+        "progress",
+        "waiting",
+        "ready",
+        "blocked",
+        "failed",
+        "dropped"
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "description": "Concise, factual summary of what changed, what was verified, and what remains."
+    },
+    "question": {
+      "type": "string",
+      "description": "One concrete question for the delegating Session. Omit to keep the current question, or pass an empty string to clear it. A ready report cannot carry a question."
+    }
+  },
+  "required": [
+    "state",
+    "summary"
+  ]
+}
+```
+
+来源：[`packages/session/tool-session-control/src/report-project-task.ts`](../packages/session/tool-session-control/src/report-project-task.ts)
 
 ### `session_send_message`
 

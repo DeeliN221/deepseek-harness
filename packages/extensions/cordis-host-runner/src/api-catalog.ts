@@ -4091,6 +4091,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'sessionId', description: 'task Session whose record to remove.' }],
         returns: 'completion after the deletion is durable.',
       },
+      {
+        signature: 'async reportWorkerTask(sessionId: SessionId, report: { readonly state: ProjectTaskWorkerReportState readonly summary: string readonly question?: string | undefined }): Promise<ProjectTaskView | undefined>',
+        description: 'Record a structured report from a dispatched task Session and relay it to the caller when needed. Routine `progress` reports stay internal; a pending question or a non-progress result reaches the caller.',
+        parameters: [{ name: 'sessionId', description: 'task Session identity.' }, { name: 'report', description: 'worker report state, summary and optional question update (`\'\'` clears, omitted keeps).' }],
+        returns: 'the updated view, or undefined for an unknown task Session.',
+      },
     ],
   },
   {
@@ -11732,6 +11738,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ProjectTaskLedgerView {\n    readonly tasks: readonly ProjectTaskView[];\n}',
   },
   {
+    name: 'ProjectTaskQuestion',
+    declaration: 'export interface ProjectTaskQuestion {\n    readonly text: string;\n    readonly at: number;\n}',
+  },
+  {
     name: 'ProjectTaskRecord',
     declaration: 'export type ProjectTaskRecord = z.infer<typeof projectTaskRecordSchema>;',
   },
@@ -11741,11 +11751,19 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ProjectTaskStatus',
-    declaration: 'export type ProjectTaskStatus = \'running\' | \'resumable\' | \'interrupted\' | \'completed\' | \'blocked\' | \'failed\' | \'canceled\' | \'lost\';',
+    declaration: 'export type ProjectTaskStatus = \'running\' | \'waiting\' | \'ready\' | \'resumable\' | \'interrupted\' | \'completed\' | \'dropped\' | \'blocked\' | \'failed\' | \'canceled\' | \'lost\';',
   },
   {
     name: 'ProjectTaskView',
-    declaration: 'export interface ProjectTaskView {\n    readonly sessionId: SessionId;\n    readonly parentSessionId: SessionId;\n    readonly title: string;\n    readonly cwd: string;\n    readonly status: ProjectTaskStatus;\n    readonly lastReport?: ProjectTaskReport | undefined;\n    readonly attentionDismissed: boolean;\n    readonly steerCount: number;\n    readonly updatedAt: number;\n}',
+    declaration: 'export interface ProjectTaskView {\n    readonly sessionId: SessionId;\n    readonly parentSessionId: SessionId;\n    readonly title: string;\n    readonly cwd: string;\n    readonly status: ProjectTaskStatus;\n    readonly lastReport?: ProjectTaskReport | undefined;\n    readonly workerReport?: ProjectTaskWorkerReport | undefined;\n    readonly question?: ProjectTaskQuestion | undefined;\n    readonly attentionDismissed: boolean;\n    readonly steerCount: number;\n    readonly updatedAt: number;\n}',
+  },
+  {
+    name: 'ProjectTaskWorkerReport',
+    declaration: 'export interface ProjectTaskWorkerReport {\n    readonly state: ProjectTaskWorkerReportState;\n    readonly summary: string;\n    readonly at: number;\n    readonly turn: number;\n}',
+  },
+  {
+    name: 'ProjectTaskWorkerReportState',
+    declaration: 'export type ProjectTaskWorkerReportState = \'progress\' | \'waiting\' | \'ready\' | \'blocked\' | \'failed\' | \'dropped\';',
   },
   {
     name: 'PromptAssembly',

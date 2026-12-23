@@ -11,7 +11,12 @@ import css from './TasksSection.module.css'
 
 /** Ledger statuses that still need a person's attention until dismissed. */
 const ATTENTION_STATUSES: ReadonlySet<ProjectTaskStatus> = new Set([
-  'blocked', 'failed', 'interrupted', 'resumable', 'lost',
+  'ready', 'blocked', 'failed', 'interrupted', 'resumable', 'lost',
+])
+
+/** Ledger statuses whose task may be messaged from the panel to answer a question or continue work. */
+const STEERABLE_STATUSES: ReadonlySet<ProjectTaskStatus> = new Set([
+  'running', 'waiting', 'ready', 'blocked', 'failed',
 ])
 
 /** Whether a ledger status still needs a person's attention. */
@@ -39,8 +44,12 @@ type Translate = TasksSectionProps['t']
 function reportReasonLabel(reason: string, t: Translate): string {
   switch (reason) {
     case 'completed': return t('task.report.completed')
+    case 'waiting': return t('task.report.waiting')
+    case 'ready': return t('task.report.ready')
+    case 'dropped': return t('task.report.dropped')
     case 'blocked': return t('task.report.blocked')
-    case 'error': return t('task.report.error')
+    case 'error':
+    case 'failed': return t('task.report.error')
     case 'aborted':
     case 'canceled': return t('task.report.canceled')
     case 'interrupted': return t('task.report.interrupted')
@@ -92,54 +101,80 @@ export function taskRowModel(input: {
     detail = pendingDetail
     attention = true
   } else if (record !== undefined) {
-    switch (record.status) {
-      case 'running':
-        label = t('activity.status.running')
-        iconStatus = 'running'
-        canSteer = true
-        break
-      case 'completed':
-        label = t('activity.status.done')
-        iconStatus = 'done'
-        break
-      case 'blocked':
-        label = t('task.status.blocked')
-        iconStatus = 'attention'
-        attention = true
-        break
-      case 'failed':
-        label = t('activity.status.failed')
-        iconStatus = 'failed'
-        attention = true
-        break
-      case 'canceled':
-        label = t('activity.status.canceled')
-        iconStatus = 'canceled'
-        break
-      case 'resumable':
-        label = t('task.status.resumable')
-        iconStatus = 'attention'
-        attention = true
-        break
-      case 'interrupted':
-        label = t('task.status.interrupted')
-        iconStatus = 'attention'
-        attention = true
-        break
-      case 'lost':
-        label = t('task.status.lost')
-        iconStatus = 'attention'
-        attention = true
-        break
+    if (record.question !== undefined) {
+      label = t('task.status.question')
+      iconStatus = 'attention'
+      detail = record.question.text
+      attention = true
+      canSteer = true
+    } else {
+      switch (record.status) {
+        case 'running':
+          label = t('activity.status.running')
+          iconStatus = 'running'
+          canSteer = true
+          break
+        case 'waiting':
+          label = t('task.status.waiting')
+          iconStatus = 'waiting'
+          canSteer = true
+          break
+        case 'ready':
+          label = t('task.status.ready')
+          iconStatus = 'attention'
+          attention = true
+          canSteer = true
+          break
+        case 'completed':
+          label = t('activity.status.done')
+          iconStatus = 'done'
+          break
+        case 'dropped':
+          label = t('task.status.dropped')
+          iconStatus = 'done'
+          break
+        case 'blocked':
+          label = t('task.status.blocked')
+          iconStatus = 'attention'
+          attention = true
+          canSteer = true
+          break
+        case 'failed':
+          label = t('activity.status.failed')
+          iconStatus = 'failed'
+          attention = true
+          canSteer = true
+          break
+        case 'canceled':
+          label = t('activity.status.canceled')
+          iconStatus = 'canceled'
+          break
+        case 'resumable':
+          label = t('task.status.resumable')
+          iconStatus = 'attention'
+          attention = true
+          break
+        case 'interrupted':
+          label = t('task.status.interrupted')
+          iconStatus = 'attention'
+          attention = true
+          break
+        case 'lost':
+          label = t('task.status.lost')
+          iconStatus = 'attention'
+          attention = true
+          break
+      }
     }
-    if (record.lastReport !== undefined) {
+    if (detail === undefined && record.lastReport !== undefined) {
       const reason = reportReasonLabel(record.lastReport.reason, t)
       detail = record.lastReport.turn > 0
         ? t('task.detail.report', { turn: record.lastReport.turn, reason })
         : t('task.detail.reportNoTurn', { reason })
-    } else if (record.steerCount > 0 && detail === undefined) {
+    } else if (detail === undefined && record.steerCount > 0) {
       detail = t('task.detail.steerCount', { count: record.steerCount })
     }
+    if (available && STEERABLE_STATUSES.has(record.status)) canSteer = true
   } else if (running ?? false) {
     label = t('activity.status.running')
     iconStatus = 'running'
@@ -168,9 +203,10 @@ export function taskRowModel(input: {
 
 /** Whether a task row still contributes to the attention summary. */
 function countedAsAttention(record: ProjectTaskView | undefined, pending: SessionPendingInteraction | undefined): boolean {
-  if (pending !== undefined) return record === undefined ? false : !record.attentionDismissed
-  if (record === undefined || record.attentionDismissed) return false
-  return ledgerNeedsAttention(record.status)
+  if (record === undefined) return false
+  if (record.attentionDismissed) return false
+  if (pending !== undefined) return true
+  return record.question !== undefined || ledgerNeedsAttention(record.status)
 }
 
 /** One direct task row with its optional steering form. */

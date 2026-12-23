@@ -16,11 +16,13 @@ import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepsee
 import type {} from '@deepseek-ai/dsh-workspace'
 import z from '@deepseek-ai/schemastery'
 import { registerDispatchProject } from './dispatch-project.ts'
+import { registerProjectTaskReport } from './report-project-task.ts'
 import { projectTaskDomain } from './domain.ts'
 import { ProjectTaskLedger } from './task-ledger.ts'
 
 export type {
-  ProjectTaskDismissRequest, ProjectTaskLedgerView, ProjectTaskReport, ProjectTaskStatus, ProjectTaskView,
+  ProjectTaskDismissRequest, ProjectTaskLedgerView, ProjectTaskQuestion, ProjectTaskReport, ProjectTaskStatus,
+  ProjectTaskView, ProjectTaskWorkerReport, ProjectTaskWorkerReportState,
 } from './types.ts'
 export { projectTaskDomain }
 export { ProjectTaskLedger } from './task-ledger.ts'
@@ -102,6 +104,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     })
     ledger.start()
     registerDispatchProject(ctx, ledger)
+    registerProjectTaskReport(ctx, ledger)
   }
   if (config.sendMessage === false) return
 

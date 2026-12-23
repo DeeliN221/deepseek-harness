@@ -1187,6 +1187,15 @@ async registerTask(sessionId: SessionId, record: ProjectTaskRecord): Promise<voi
  * @returns completion after the deletion is durable.
  */
 async forgetTask(sessionId: SessionId): Promise<void>
+
+/**
+ * Record a structured report from a dispatched task Session and relay it to the caller when needed.
+ * Routine `progress` reports stay internal; a pending question or a non-progress result reaches the caller.
+ * @param sessionId - task Session identity.
+ * @param report - worker report state, summary and optional question update (`''` clears, omitted keeps).
+ * @returns the updated view, or undefined for an unknown task Session.
+ */
+async reportWorkerTask(sessionId: SessionId, report: { readonly state: ProjectTaskWorkerReportState readonly summary: string readonly question?: string | undefined }): Promise<ProjectTaskView | undefined>
 ```
 
 Types: [SessionId](core.zh.md)
